@@ -1,0 +1,58 @@
+"""All configuration comes from environment variables (set in render.yaml / the Render dashboard)."""
+
+from __future__ import annotations
+
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    # ---- access ---------------------------------------------------------
+    # Shared secret the Raspberry Pi sends in the X-API-Key header.
+    # Empty disables auth (local development only).
+    gateway_api_key: str = ""
+
+    # ---- OpenAI ---------------------------------------------------------
+    openai_api_key: str = ""
+    # Cheap, fast model that only picks which agent answers.
+    router_model: str = "gpt-5.4-nano"
+    # Model the specialist agents run on.
+    agent_model: str = "gpt-5.4-mini"
+    reasoning_effort: str = "low"
+    stt_model: str = "gpt-transcribe"
+    # "openai" speaks the answer with the Speech API; "none" returns text only
+    # and lets the Pi speak it locally (piper, espeak, ...).
+    tts_provider: str = "openai"
+    tts_model: str = "gpt-4o-mini-tts"
+    tts_voice: str = "alloy"
+    tts_format: str = "wav"  # wav plays directly with `aplay` on the Pi
+    tts_instructions: str = "Speak in a warm, natural and clear tone, at a relaxed pace."
+    openai_timeout: float = 60.0
+
+    # ---- qdrant-manager (knowledge base) --------------------------------
+    qdrant_manager_url: str = "https://qdrant-manager-ovky.onrender.com"
+    qdrant_cooking_collection: str = "recipes"
+    qdrant_general_collection: str = "documents"
+    qdrant_search_limit: int = 5
+    # A sleeping free Render instance takes ~30-60 s to wake up.
+    qdrant_timeout: float = 45.0
+
+    # ---- assistant behaviour --------------------------------------------
+    bot_name: str = "Bot"
+    bot_timezone: str = "UTC"
+    # Used when the user asks "what's the weather?" without naming a place.
+    bot_home_location: str = ""
+    # ISO-639-1 hint for speech recognition, e.g. "it". Empty = auto-detect.
+    stt_language: str = ""
+    memory_turns: int = 6
+    memory_ttl_seconds: int = 900
+    max_tool_rounds: int = 5
+    max_audio_bytes: int = 10 * 1024 * 1024
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return Settings()
