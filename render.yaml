@@ -1,0 +1,91 @@
+# Render Blueprint — https://render.com/docs/blueprint-spec
+#
+# One web service: the gateway the Raspberry Pi voice bot talks to.
+#
+#   Pi  --(audio / text, X-API-Key)-->  voice-bot-gateway
+#                                         ├─ OpenAI: speech-to-text, router, agents, web search, text-to-speech
+#                                         ├─ Open-Meteo: weather (free, no key)
+#                                         └─ qdrant-manager: recipes + personal knowledge base
+#
+# After the first deploy, open the service in the dashboard, copy the generated
+# GATEWAY_API_KEY and put it on the Pi together with the service URL.
+
+services:
+  - type: web
+    name: voice-bot-gateway
+    runtime: python
+    # Free instances sleep after 15 idle minutes and take ~30-60 s to wake,
+    # which the person talking to the bot will notice. `starter` stays awake.
+    plan: free
+    region: frankfurt
+    healthCheckPath: /health
+    buildCommand: pip install -r requirements.txt
+    # One worker on purpose: conversation memory lives in-process.
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1
+    autoDeploy: true
+
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.7"
+
+      # ---- access -------------------------------------------------------
+      # Render generates a random secret; the Pi sends it as X-API-Key.
+      - key: GATEWAY_API_KEY
+        generateValue: true
+
+      # ---- OpenAI -------------------------------------------------------
+      # sync:false -> Render asks for it when the Blueprint is created;
+      # it is never committed here.
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: ROUTER_MODEL
+        value: gpt-5.4-nano
+      - key: AGENT_MODEL
+        value: gpt-5.4-mini
+      # Leave empty if you switch AGENT_MODEL/ROUTER_MODEL to a non-reasoning model.
+      - key: REASONING_EFFORT
+        value: low
+      - key: STT_MODEL
+        value: gpt-transcribe
+      # "openai" returns spoken audio; "none" returns JSON text and the Pi
+      # speaks it locally (piper, espeak-ng...).
+      - key: TTS_PROVIDER
+        value: openai
+      # NOTE: OpenAI has announced the shutdown of the Speech API models
+      # (gpt-4o-mini-tts, tts-1, tts-1-hd) for 2027-01-06. Switch to its
+      # replacement, or TTS_PROVIDER=none, before then.
+      - key: TTS_MODEL
+        value: gpt-4o-mini-tts
+      - key: TTS_VOICE
+        value: alloy
+      - key: TTS_FORMAT
+        value: wav
+
+      # ---- qdrant-manager (knowledge base) ------------------------------
+      - key: QDRANT_MANAGER_URL
+        value: https://qdrant-manager-ovky.onrender.com
+      - key: QDRANT_COOKING_COLLECTION
+        value: recipes
+      - key: QDRANT_GENERAL_COLLECTION
+        value: documents
+      - key: QDRANT_SEARCH_LIMIT
+        value: "5"
+      # Long enough for a sleeping free qdrant-manager instance to wake up.
+      - key: QDRANT_TIMEOUT
+        value: "45"
+
+      # ---- assistant behaviour ------------------------------------------
+      - key: BOT_NAME
+        value: Bot
+      # IANA zone, used for "today"/"tomorrow" and the time of day.
+      - key: BOT_TIMEZONE
+        value: Europe/Rome
+      # Default place for "what's the weather?", e.g. "Milan". Set in the dashboard.
+      - key: BOT_HOME_LOCATION
+        sync: false
+      # Optional: add STT_LANGUAGE ("it", "en"...) to pin speech recognition
+      # to one language; unset means auto-detect.
+      - key: MEMORY_TURNS
+        value: "6"
+      - key: MEMORY_TTL_SECONDS
+        value: "900"
