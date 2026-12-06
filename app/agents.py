@@ -377,9 +377,15 @@ class Orchestrator:
         else:
             try:
                 result = await handler(args)
+            except httpx.HTTPStatusError as exc:
+                log.warning("tool %s: HTTP %s from %s", name, exc.response.status_code, exc.request.url)
+                result = {
+                    "error": f"{name} failed: HTTP {exc.response.status_code} from "
+                    f"{exc.request.url.host}: {exc.response.text[:300]}"
+                }
             except Exception as exc:
                 log.exception("tool %s failed", name)
-                result = {"error": f"{name} failed: {type(exc).__name__}"}
+                result = {"error": f"{name} failed: {type(exc).__name__}: {exc}"[:400]}
         output = json.dumps(result, ensure_ascii=False)
         call.ms = int((time.perf_counter() - started) * 1000)
         call.result = output

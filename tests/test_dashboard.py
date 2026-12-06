@@ -154,3 +154,15 @@ def test_admin_key_separate_from_pi_key(client, monkeypatch):  # noqa: F811
         assert r.status_code == 200, "dashboard can send test questions"
     finally:
         client.app.state.settings.admin_api_key = ""
+
+
+@pytest.mark.anyio
+async def test_tool_http_error_shows_status_and_body():
+    from app.agents import Orchestrator
+
+    async def handler(args):
+        req = httpx.Request("GET", "https://api.open-meteo.com/v1/forecast")
+        raise httpx.HTTPStatusError("x", request=req, response=httpx.Response(429, text="Too many requests", request=req))
+
+    out = json.loads(await Orchestrator._call_tool(None, {"get_weather": handler}, "get_weather", "{}"))
+    assert out["error"] == "get_weather failed: HTTP 429 from api.open-meteo.com: Too many requests"
