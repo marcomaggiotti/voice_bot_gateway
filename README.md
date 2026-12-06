@@ -7,22 +7,58 @@ The gateway transcribes it, hands it to the right agent and sends back a spoken 
 Raspberry Pi ──audio──▶ /v1/voice ──▶ speech-to-text (OpenAI)
                                        │
                                        ▼
-                               router (small model)
-             ┌──────────────┬──────────┴───┬──────────────┐
-          weather        cooking          web          general
-        Open-Meteo   qdrant-manager   OpenAI web     qdrant-manager
-                     "recipes" + web    search      "documents"
+                                     router (small model)
+             ┌──────────────┬──────────────┬───┴──────────┬──────────────┐
+          weather        transit         cooking          web          general
+        Open-Meteo   Zurich timetable  qdrant-manager  OpenAI web   qdrant-manager
+                     + disruptions     "recipes"+web    search      "documents"
                                        │
                                        ▼
 Raspberry Pi ◀──wav── text-to-speech (OpenAI)
 ```
 
+## Web dashboard
+
+`web/` is a React app, deployed by the same Blueprint as the static site `voice-bot-dashboard`.
+It asks for the gateway URL and the `ADMIN_API_KEY` when it opens, and keeps them only for that browser tab.
+
+- **Activity:** request counts, errors, answer times and OpenAI token use. Every question the bot
+  received, with the agent that answered, the answer, timings, web searches, and each tool call
+  with its arguments and result. It refreshes every 5 seconds.
+- **Transit:** live departures from the home stop, and current disruptions and accidents.
+- **Ask:** send the bot a question as text.
+- **Knowledge:** the qdrant-manager collections and how many chunks each holds.
+- **Settings:** choose the home tram stop from a search list, and set the home town used for weather.
+
+The request log and dashboard setting changes are kept in memory. They reset when the gateway
+restarts or redeploys, which on the free plan includes waking from sleep. Set `BOT_HOME_STOP` and
+`BOT_HOME_LOCATION` in Render for values that must survive that.
+
+Run it locally against a gateway:
+
+```bash
+cd web && npm install && VITE_GATEWAY_URL=http://localhost:8000 npm run dev
+```
+
+## Zurich public transport
+
+The `transit` agent answers "when is the next tram?", "next 11 from Bellevue", "how do I get to
+Oerlikon?" and "are there any accidents or disruptions?".
+
+- Departures and connections come from transport.opendata.ch, which is free and needs no key.
+  When no stop is named, the agent uses the home stop.
+- Disruptions and accidents come from the GTFS-RT service alerts at opentransportdata.swiss, which
+  needs a free key. Register there, subscribe to the service alerts, and put the key in
+  `OPENTRANSPORTDATA_API_KEY`. Without a key, the agent searches the web instead (VBZ, ZVV, city police).
+
 ## Deploy on Render
 
 1. Push this repo. In Render choose **New → Blueprint** and pick the repo. Render reads `render.yaml`.
 2. When prompted, enter `OPENAI_API_KEY` and `BOT_HOME_LOCATION` (for example `Milan`).
-3. When the deploy finishes, open the service's **Environment** tab and copy `GATEWAY_API_KEY`.
-   Render generated it.
+   You can also enter `BOT_HOME_STOP` (for example `Zürich, Paradeplatz`) and
+   `OPENTRANSPORTDATA_API_KEY`, or leave them empty.
+3. When the deploy finishes, open the gateway's **Environment** tab and copy `GATEWAY_API_KEY` (for
+   the Pi) and `ADMIN_API_KEY` (for the dashboard). Render generated both.
 4. On the Pi:
 
 ```bash
@@ -38,7 +74,8 @@ is missing or the service is down, the agents answer from their own knowledge in
 
 ## API
 
-Every `/v1` call needs the header `X-API-Key: <GATEWAY_API_KEY>`.
+Every `/v1` call needs the header `X-API-Key: <GATEWAY_API_KEY>`. `ADMIN_API_KEY` works too.
+The `/v1/admin/*` endpoints used by the dashboard accept only `ADMIN_API_KEY`.
 
 | Method | Path | Body | Returns |
 |---|---|---|---|
