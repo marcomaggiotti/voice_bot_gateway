@@ -14,6 +14,10 @@ class Settings(BaseSettings):
     # Shared secret the Raspberry Pi sends in the X-API-Key header.
     # Empty disables auth (local development only).
     gateway_api_key: str = ""
+    # Key for the dashboard (admin endpoints). Empty = reuse GATEWAY_API_KEY.
+    admin_api_key: str = ""
+    # Origins allowed to call the API from a browser (the dashboard), comma-separated.
+    cors_allow_origins: str = "*"
 
     # ---- OpenAI ---------------------------------------------------------
     openai_api_key: str = ""
@@ -45,8 +49,19 @@ class Settings(BaseSettings):
     bot_timezone: str = "UTC"
     # Used when the user asks "what's the weather?" without naming a place.
     bot_home_location: str = ""
+    # Default stop for "when is the next tram?", e.g. "Zürich, Paradeplatz".
+    bot_home_stop: str = ""
+    # Where dashboard changes to the two values above are saved.
+    runtime_settings_path: str = "/tmp/voice-gateway/settings.json"
     # ISO-639-1 hint for speech recognition, e.g. "it". Empty = auto-detect.
     stt_language: str = ""
+    # ---- public transport --------------------------------------------
+    transit_area: str = "Zürich"
+    # Free key from https://opentransportdata.swiss (GTFS-RT service alerts).
+    opentransportdata_api_key: str = ""
+    transit_alerts_url: str = "https://api.opentransportdata.swiss/la/gtfs-sa"
+
+    activity_capacity: int = 500
     memory_turns: int = 6
     memory_ttl_seconds: int = 900
     max_tool_rounds: int = 5

@@ -1,14 +1,19 @@
 # Render Blueprint — https://render.com/docs/blueprint-spec
 #
-# One web service: the gateway the Raspberry Pi voice bot talks to.
+# Two services:
 #
-#   Pi  --(audio / text, X-API-Key)-->  voice-bot-gateway
-#                                         ├─ OpenAI: speech-to-text, router, agents, web search, text-to-speech
-#                                         ├─ Open-Meteo: weather (free, no key)
-#                                         └─ qdrant-manager: recipes + personal knowledge base
+#   Pi  --(audio / text, GATEWAY_API_KEY)-->  voice-bot-gateway
+#                                               ├─ OpenAI: speech-to-text, router, agents, web search, text-to-speech
+#                                               ├─ Open-Meteo: weather (free, no key)
+#                                               ├─ transport.opendata.ch: Zurich timetables (free, no key)
+#                                               ├─ opentransportdata.swiss: disruptions/accidents (free key)
+#                                               └─ qdrant-manager: recipes + personal knowledge base
 #
-# After the first deploy, open the service in the dashboard, copy the generated
-# GATEWAY_API_KEY and put it on the Pi together with the service URL.
+#   Browser --(ADMIN_API_KEY)-->  voice-bot-dashboard (React, static) --> gateway /v1/admin/*
+#
+# After the first deploy, open voice-bot-gateway → Environment in Render and copy:
+#   GATEWAY_API_KEY  → the Pi (~/.config/drago/gateway-api-key)
+#   ADMIN_API_KEY    → typed into the dashboard when it opens
 
 services:
   - type: web
@@ -32,6 +37,14 @@ services:
       # Render generates a random secret; the Pi sends it as X-API-Key.
       - key: GATEWAY_API_KEY
         generateValue: true
+      # The dashboard's key: reads the request log and changes settings.
+      - key: ADMIN_API_KEY
+        generateValue: true
+      # Browser origins allowed to call the API. "*" is acceptable because every
+      # call needs a key header; tighten it to the dashboard's URL if you like,
+      # e.g. https://voice-bot-dashboard.onrender.com
+      - key: CORS_ALLOW_ORIGINS
+        value: "*"
 
       # ---- OpenAI -------------------------------------------------------
       # sync:false -> Render asks for it when the Blueprint is created;
@@ -80,8 +93,22 @@ services:
       # IANA zone, used for "today"/"tomorrow" and the time of day.
       - key: BOT_TIMEZONE
         value: Europe/Rome
-      # Default place for "what's the weather?", e.g. "Milan". Set in the dashboard.
+      # Default place for "what's the weather?", e.g. "Zurich". Set in the dashboard.
       - key: BOT_HOME_LOCATION
+        sync: false
+      # Default stop for "when is the next tram?", e.g. "Zürich, Paradeplatz".
+      # The web dashboard can change both values at runtime; those changes last
+      # until the next restart (free instances have no disk), these do not.
+      - key: BOT_HOME_STOP
+        sync: false
+
+      # ---- public transport ---------------------------------------------
+      - key: TRANSIT_AREA
+        value: Zürich
+      # Free key from https://opentransportdata.swiss (register, then subscribe
+      # to "GTFS-RT Service Alerts"). Without it, accident and disruption
+      # questions fall back to web search.
+      - key: OPENTRANSPORTDATA_API_KEY
         sync: false
       # Optional: add STT_LANGUAGE ("it", "en"...) to pin speech recognition
       # to one language; unset means auto-detect.
@@ -89,3 +116,24 @@ services:
         value: "6"
       - key: MEMORY_TTL_SECONDS
         value: "900"
+
+  # The web dashboard: a static React build, no server of its own.
+  - type: web
+    name: voice-bot-dashboard
+    runtime: static
+    rootDir: web
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    autoDeploy: true
+    headers:
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /*
+        name: Referrer-Policy
+        value: no-referrer
+    envVars:
+      # Pre-filled on the login screen (it can be changed there). Use the
+      # gateway's URL as Render shows it, if it differs.
+      - key: VITE_GATEWAY_URL
+        value: https://voice-bot-gateway.onrender.com
