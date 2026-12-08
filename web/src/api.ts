@@ -30,6 +30,35 @@ export type Knowledge = {
   summaries?: { name: string; points_count: number | null }[];
 };
 
+// ---- Raspberry Pi sentinel (air quality, agents, network) ----
+export type Severity = "info" | "low" | "medium" | "high" | "critical";
+export type AirPoint = { ts: number; pm25: number; pm10: number; pm25_max: number; pm10_max: number };
+export type AirStat = { avg: number; max: number } | null;
+export type Air = {
+  device_id: string; hours: number; since: number; until: number; count: number;
+  latest: { ts: number; pm25: number; pm10: number } | null;
+  summary: { pm25: AirStat; pm10: AirStat }; points: AirPoint[];
+};
+export type Finding = { severity: Severity; title: string; text: string; links?: string[] };
+export type NetPort = { port: number; proto: string; service: string | null; product: string | null };
+export type NetDevice = {
+  ip: string | null; mac: string; vendor: string | null; hostname: string | null; label: string | null;
+  first_seen: number | null; last_seen: number | null; ports: NetPort[] | null; last_portscan: number | null;
+  findings: Finding[]; worst: Severity | null;
+};
+export type NetSummary = {
+  id: string; ts: number; counts: Record<Severity, number>; devices: NetDevice[];
+  network: { id: string; name: string | null; cidr: string; gateway_ip: string; authorized_owner: string | null;
+             authorized_at: number | null; last_discovery: number | null; last_portscan: number | null };
+};
+export type NetEvent = { network_id: string; ts: number; severity: Severity; kind: string; message: string; ip: string | null; mac: string | null };
+export type PiAgent = { agent: string; state: string; updated?: string; last_error?: string | null; [key: string]: unknown };
+export type Sentinel = {
+  device_id: string;
+  status: { ts: number; collection: { publish_seconds: number; working_period_min: number }; agents: PiAgent[] } | null;
+  networks: NetSummary[]; events: NetEvent[];
+};
+
 const STORE = "voicebot.session";
 
 export type Session = { url: string; key: string };

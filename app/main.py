@@ -15,6 +15,8 @@ Dashboard endpoints (X-API-Key: ADMIN_API_KEY)
   GET  /v1/admin/stations?q=     stop search, for picking the home stop
   GET  /v1/admin/transit         live departures from the home stop + disruptions
   GET  /v1/admin/knowledge       qdrant-manager collections
+  GET  /v1/admin/sentinel        the Raspberry Pi sentinel: agents, collection frequency,
+                                 network devices, findings and events (from Cosmos DB)
 
 Air quality (X-API-Key: either key, or none when AIR_PUBLIC=true)
   GET  /air                 chart page of the Raspberry Pi's PM2.5 / PM10 readings
@@ -47,7 +49,7 @@ from app.agents import Orchestrator
 from app.config import Settings, get_settings
 from app.memory import ConversationMemory
 from app.runtime import RuntimeSettings
-from app.tools import air, knowledge, transit
+from app.tools import air, knowledge, sentinel, transit
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log = logging.getLogger("gateway")
@@ -379,4 +381,24 @@ async def air_readings(request: Request, hours: float = Query(24, gt=0, le=24 * 
         raise HTTPException(502, f"Cosmos DB unreachable: {type(exc).__name__}") from exc
     result = air.payload(rows, since, now, s.air_device_id, hours)
     cache[key] = (now, result)
+    return result
+
+
+@app.get("/v1/admin/sentinel", dependencies=[Admin])
+async def sentinel_overview(request: Request) -> dict:
+    s: Settings = request.app.state.settings
+    if not (s.cosmos_endpoint and s.cosmos_key):
+        raise HTTPException(503, "the sentinel is not configured (COSMOS_ENDPOINT / COSMOS_KEY)")
+    cache: dict = request.app.state.air_cache
+    now = air.now()
+    hit = cache.get("sentinel")
+    if hit and now - hit[0] < AIR_CACHE_SECONDS:
+        return hit[1]
+    try:
+        result = await sentinel.overview(request.app.state.http, s, now)
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(502, f"Cosmos DB answered {exc.response.status_code}") from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, f"Cosmos DB unreachable: {type(exc).__name__}") from exc
+    cache["sentinel"] = (now, result)
     return result

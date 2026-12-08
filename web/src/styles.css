@@ -7,6 +7,9 @@
   --text-secondary: #666666;
   --accent: #257de0;
   --series-1: #257de0;
+  --series-2: #f47230;
+  --serious: #f47230;
+  --low: #257de0;
   --track: #eef3fa;
   --good: #0aac23;
   --good-text: #006c10;
@@ -27,6 +30,8 @@
     --text-secondary: #9c9c9c;
     --accent: #338ced;
     --series-1: #338ced;
+    --series-2: #e76624;
+    --low: #338ced;
     --track: #1f2a38;
     --good-text: #0aac23;
     --selected: #1d2836;
@@ -132,3 +137,39 @@ pre { background: var(--surface-0); padding: .5rem; border-radius: 6px; overflow
 .chat .q { margin: 0; font-weight: 600; }
 .chat .a { margin: .25rem 0 0; padding: .5rem .7rem; background: var(--surface-0); border-radius: 6px; }
 .stack > h2, .stack > p { margin: 0; }
+
+/* ---- Raspberry Pi sentinel: Air and Network tabs ---- */
+.ranges { flex-wrap: wrap; }
+.unit { font-size: .9rem; font-weight: 400; color: var(--text-secondary); }
+.badge.sev { margin-left: 0; display: inline-flex; align-items: center; gap: .3rem; color: var(--text-primary);
+  background: transparent; border: 1px solid var(--border); font-weight: 500; }
+.badge.sev::before { content: ""; width: .55rem; height: .55rem; border-radius: 50%; background: var(--text-secondary); }
+.badge.sev.good::before { background: var(--good); }
+.badge.sev.low::before { background: var(--low); }
+.badge.sev.medium::before { background: var(--warning); }
+.badge.sev.high::before { background: var(--serious); }
+.badge.sev.critical::before { background: var(--critical); }
+.legend { display: flex; gap: 1rem; flex-wrap: wrap; font-size: .85rem; color: var(--text-secondary); margin-bottom: .4rem; }
+.legend .key { display: inline-block; width: 16px; height: 2px; vertical-align: middle; margin-right: .35rem; }
+.legend .key.dashed { background: none; border-top: 1px dashed var(--text-secondary); }
+.chart-wrap { position: relative; }
+.chart { display: block; width: 100%; height: auto; overflow: visible; }
+.chart text { fill: var(--text-secondary); font-size: 11px; font-variant-numeric: tabular-nums; }
+.chart text.end-label { fill: var(--text-primary); }
+.chart .grid { stroke: var(--border); stroke-width: 1; }
+.chart .guide { stroke: var(--text-secondary); stroke-dasharray: 4 4; opacity: .6; }
+.chart .hair { stroke: var(--text-secondary); opacity: .5; }
+.chart .ring { stroke: var(--surface-1); stroke-width: 2; }
+.chart rect:focus { outline: none; }
+.chart-tip { position: absolute; top: 8px; pointer-events: none; background: var(--surface-1); border: 1px solid var(--border);
+  border-radius: 8px; padding: .45rem .6rem; font-size: .8rem; box-shadow: 0 4px 14px rgba(0,0,0,.12); white-space: nowrap; }
+.tip-row { display: flex; align-items: center; gap: .4rem; }
+.tip-row strong { min-width: 3.2rem; font-variant-numeric: tabular-nums; }
+.tip-row .key { display: inline-block; width: 12px; height: 2px; }
+.table-scroll { max-height: 320px; overflow: auto; margin-top: .5rem; }
+details summary { cursor: pointer; color: var(--accent); }
+.agents { list-style: none; padding: 0; margin: .5rem 0 0; display: grid; gap: .45rem; }
+.agents li { display: flex; gap: .6rem; align-items: baseline; flex-wrap: wrap; }
+.findings { list-style: none; padding: 0; margin: 0; display: grid; gap: .7rem; }
+.findings p { margin: .25rem 0; font-size: .9rem; }
+.findings a { display: block; overflow-wrap: anywhere; }

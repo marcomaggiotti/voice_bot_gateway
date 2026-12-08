@@ -6,8 +6,10 @@ import Transit from "./Transit";
 import SettingsView from "./SettingsView";
 import Knowledge from "./Knowledge";
 import Ask from "./Ask";
+import Air from "./Air";
+import Network from "./Network";
 
-const TABS = ["Activity", "Transit", "Ask", "Knowledge", "Settings"] as const;
+const TABS = ["Activity", "Transit", "Air", "Network", "Ask", "Knowledge", "Settings"] as const;
 type Tab = (typeof TABS)[number];
 
 export default function App() {
@@ -35,6 +37,8 @@ export default function App() {
       <main>
         {tab === "Activity" && <Activity {...props} />}
         {tab === "Transit" && <Transit {...props} />}
+        {tab === "Air" && <Air {...props} />}
+        {tab === "Network" && <Network {...props} />}
         {tab === "Ask" && <Ask {...props} />}
         {tab === "Knowledge" && <Knowledge {...props} />}
         {tab === "Settings" && <SettingsView {...props} />}

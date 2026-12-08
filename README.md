@@ -26,6 +26,13 @@ It asks for the gateway URL and the `ADMIN_API_KEY` when it opens, and keeps the
   received, with the agent that answered, the answer, timings, web searches, and each tool call
   with its arguments and result. It refreshes every 5 seconds.
 - **Transit:** live departures from the home stop, and current disruptions and accidents.
+- **Air:** PM2.5 / PM10 from the Raspberry Pi's SDS011 (6 h to 30 days), the current values with
+  their European AQI band, and the Pi's status: each agent (air sensor, camera, network sentinel)
+  and the data collection frequency.
+- **Network:** the Pi's network sentinel. Devices on the network, their open ports and risk, the
+  findings for each (risky services, known advisories such as the 2026 Tapo camera flaws), and the
+  last 7 days of events: new devices, ports that opened, devices scanning the network, ARP spoofing.
+  Only networks the Pi has cloud sync turned on for appear here (`sentinel-net cloud on` on the Pi).
 - **Ask:** send the bot a question as text.
 - **Knowledge:** the qdrant-manager collections and how many chunks each holds.
 - **Settings:** choose the home tram stop from a search list, and set the home town used for weather.
@@ -102,6 +109,7 @@ The `/v1/admin/*` endpoints used by the dashboard accept only `ADMIN_API_KEY`.
 | GET | `/v1/agents` | none | agents the router can choose |
 | GET | `/v1/air?hours=24` | none | PM2.5 / PM10 from Cosmos DB: `latest`, `summary`, `points` |
 | GET | `/air` | none | the air quality chart page |
+| GET | `/v1/admin/sentinel` | none | the Pi's status, network summaries and events (admin key) |
 
 `session_id` keeps a short memory per device, so follow-ups like "and tomorrow?" work.
 
