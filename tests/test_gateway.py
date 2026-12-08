@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import httpx
@@ -163,3 +164,34 @@ async def test_weather_formats_forecast():
 @pytest.fixture
 def anyio_backend():
     return "asyncio"
+
+
+@pytest.mark.anyio
+async def test_weather_falls_back_to_met_norway_on_429():
+    seen = []
+
+    def handler(request: httpx.Request):
+        seen.append(request.url.host)
+        if "geocoding" in request.url.host:
+            return httpx.Response(200, json={"results": [{"name": "Zurich", "country": "Switzerland",
+                                                          "latitude": 47.36667, "longitude": 8.55, "timezone": "Europe/Zurich"}]})
+        if request.url.host == "api.open-meteo.com":
+            return httpx.Response(429, json={"error": True, "reason": "Daily API request limit exceeded."})
+        assert request.headers["User-Agent"].startswith("voice-bot-gateway")
+        assert request.url.params["lat"] == "47.3667"
+        now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+        series = [
+            {"time": (now + timedelta(hours=h)).isoformat().replace("+00:00", "Z"),
+             "data": {"instant": {"details": {"air_temperature": 3.0 + h, "wind_speed": 2.0, "relative_humidity": 80}},
+                      "next_1_hours": {"summary": {"symbol_code": "lightrain_day"}, "details": {"precipitation_amount": 0.5}}}}
+            for h in range(3)
+        ]
+        return httpx.Response(200, json={"properties": {"timeseries": series}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        result = await weather.get_weather(http, "Zurich")
+    assert seen == ["geocoding-api.open-meteo.com", "api.open-meteo.com", "api.met.no"]
+    assert result["source"] == "MET Norway" and result["location"] == "Zurich, Switzerland"
+    assert result["current"]["conditions"] == "light rain"
+    assert result["current"]["wind_speed_10m"] == 7.2
+    assert result["forecast"] and result["forecast"][0]["temp_min_c"] == 3.0
