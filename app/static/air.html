@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sentinel · air quality</title>
+<!--
+  One page, used in two places:
+    - the Pi's local web app (sentinel_sensor_gear) with data-api="/api/air" data-local="1"
+    - the cloud gateway's /air    (data-api="/v1/air": asks for an API key if needed)
+  Both read the same Cosmos DB documents.
+-->
+<style>
+:root {
+  color-scheme: light;
+  --surface-0: #f5f5f4; --surface-1: #ffffff; --border: #e4e4e2; --grid: #ececea;
+  --text-primary: #191919; --text-secondary: #666666; --accent: #257de0;
+  --series-1: #257de0; --series-2: #f47230;
+  --good: #0aac23; --good-text: #006c10; --warning: #fbb315; --warning-text: #8a5a00;
+  --serious: #f47230; --critical: #dc3c3d;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: var(--text-primary); background: var(--surface-0);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --surface-0: #111111; --surface-1: #191919; --border: #2c2c2c; --grid: #242424;
+    --text-primary: #efefef; --text-secondary: #9c9c9c; --accent: #338ced;
+    --series-1: #338ced; --series-2: #e76624;
+    --good-text: #0aac23; --warning-text: #fbb315;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+header { display: flex; align-items: center; gap: 1rem; padding: .8rem 1.2rem; border-bottom: 1px solid var(--border); background: var(--surface-1); flex-wrap: wrap; }
+h1 { font-size: 1.1rem; margin: 0; }
+h2 { font-size: 1rem; margin: 0 0 .75rem; }
+main { max-width: 1100px; margin: 0 auto; padding: 1rem; display: grid; gap: 1rem; }
+.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 1rem; }
+.muted { color: var(--text-secondary); }
+.small { font-size: .8rem; }
+.error { color: var(--critical); }
+.controls { display: flex; gap: .4rem; flex-wrap: wrap; align-items: center; }
+button { font: inherit; border: 1px solid var(--border); border-radius: 6px; padding: .35rem .8rem; cursor: pointer; background: var(--surface-1); color: var(--text-primary); }
+button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+input { font: inherit; padding: .4rem .6rem; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-1); color: var(--text-primary); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 1rem; }
+.tile .label { font-size: .85rem; color: var(--text-secondary); }
+.tile .value { font-size: 2rem; font-weight: 650; font-variant-numeric: tabular-nums; margin: .2rem 0; }
+.tile .unit { font-size: .9rem; font-weight: 400; color: var(--text-secondary); }
+.badge { display: inline-flex; gap: .3rem; align-items: center; font-size: .8rem; padding: .1rem .5rem; border-radius: 999px; border: 1px solid var(--border); }
+.badge .dot { width: .55rem; height: .55rem; border-radius: 50%; }
+.legend { display: flex; gap: 1rem; font-size: .85rem; color: var(--text-secondary); margin-bottom: .4rem; flex-wrap: wrap; }
+.legend .key { display: inline-block; width: 16px; height: 2px; vertical-align: middle; margin-right: .35rem; }
+.chart-wrap { position: relative; }
+svg { display: block; width: 100%; height: auto; overflow: visible; }
+svg text { fill: var(--text-secondary); font-size: 11px; font-variant-numeric: tabular-nums; }
+.tooltip { position: absolute; pointer-events: none; background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: .45rem .6rem; font-size: .8rem; box-shadow: 0 4px 14px rgba(0,0,0,.12); white-space: nowrap; display: none; }
+.tooltip .row { display: flex; align-items: center; gap: .4rem; }
+.tooltip .row strong { font-variant-numeric: tabular-nums; min-width: 3.5rem; }
+.tooltip .key { display: inline-block; width: 12px; height: 2px; }
+table { width: 100%; border-collapse: collapse; font-size: .85rem; }
+th, td { padding: .3rem .5rem; border-bottom: 1px solid var(--border); text-align: left; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+details summary { cursor: pointer; color: var(--accent); font-size: .85rem; }
+.table-scroll { max-height: 320px; overflow: auto; margin-top: .5rem; }
+.camera img { width: 100%; border-radius: 8px; display: block; background: var(--surface-0); min-height: 120px; }
+.agents { display: grid; gap: .5rem; }
+.agent { display: flex; gap: .6rem; align-items: baseline; flex-wrap: wrap; font-size: .9rem; }
+.hidden { display: none !important; }
+.login { display: flex; gap: .5rem; flex-wrap: wrap; }
+.login input { flex: 1; min-width: 220px; }
+</style>
+</head>
+<body data-api="/v1/air">
+<header>
+  <h1>Sentinel · air quality</h1>
+  <div class="controls" id="ranges" role="group" aria-label="Time range">
+    <button data-hours="6">6 h</button>
+    <button data-hours="24" class="active">24 h</button>
+    <button data-hours="168">7 days</button>
+    <button data-hours="720">30 days</button>
+  </div>
+  <span class="muted small" id="updated"></span>
+</header>
+<main>
+  <section class="card hidden" id="login">
+    <h2>API key</h2>
+    <p class="muted small">This page needs the gateway's API key. It is kept only for this browser tab.</p>
+    <form class="login" id="login-form">
+      <input type="password" id="key" placeholder="X-API-Key" autocomplete="off" required>
+      <button type="submit" class="active">Open</button>
+    </form>
+  </section>
+
+  <section class="tiles" id="tiles">
+    <div class="card tile"><div class="label">PM2.5 now</div><div class="value" id="now-pm25">—</div><div id="now-pm25-status"></div></div>
+    <div class="card tile"><div class="label">PM10 now</div><div class="value" id="now-pm10">—</div><div id="now-pm10-status"></div></div>
+    <div class="card tile"><div class="label" id="avg-label">PM2.5 average, 24 h</div><div class="value" id="avg-pm25">—</div><div class="muted small" id="avg-pm10"></div></div>
+  </section>
+
+  <section class="card">
+    <h2>Particulate matter <span class="muted small">µg/m³</span></h2>
+    <div class="legend">
+      <span><span class="key" style="background:var(--series-1)"></span>PM2.5</span>
+      <span><span class="key" style="background:var(--series-2)"></span>PM10</span>
+      <span><span class="key" style="background:none;border-top:1px dashed var(--text-secondary)"></span>WHO 24-hour guideline (PM2.5 15 · PM10 45)</span>
+    </div>
+    <div class="chart-wrap" id="chart-wrap">
+      <svg id="chart" viewBox="0 0 900 320" role="img" aria-label="PM2.5 and PM10 over time"></svg>
+      <div class="tooltip" id="tooltip"></div>
+    </div>
+    <p class="muted small" id="chart-note"></p>
+    <details>
+      <summary>Show as table</summary>
+      <div class="table-scroll">
+        <table><thead><tr><th>Time</th><th class="num">PM2.5</th><th class="num">PM10</th><th class="num">PM2.5 peak</th><th class="num">PM10 peak</th></tr></thead><tbody id="table"></tbody></table>
+      </div>
+    </details>
+  </section>
+
+  <section class="card camera local-only hidden">
+    <h2>Camera <span class="muted small" id="camera-info"></span></h2>
+    <img id="camera" alt="Latest camera snapshot">
+  </section>
+
+  <section class="card local-only hidden">
+    <h2>Agents</h2>
+    <div class="agents" id="agents"></div>
+  </section>
+</main>
+<script>
+(() => {
+  const API = document.body.dataset.api;
+  const LOCAL = document.body.dataset.local === "1";
+  const KEY_STORE = "sentinel.apikey";
+  const W = 900, H = 320, M = { top: 12, right: 56, bottom: 28, left: 40 };
+  const WHO = { pm25: 15, pm10: 45 };
+  const SERIES = [
+    { key: "pm25", name: "PM2.5", color: "var(--series-1)" },
+    { key: "pm10", name: "PM10", color: "var(--series-2)" },
+  ];
+  let hours = 24, data = null;
+
+  const $ = (id) => document.getElementById(id);
+  const fmt = (v) => (v == null ? "—" : v.toFixed(1));
+  const svgEl = (tag, attrs = {}) => {
+    const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    return el;
+  };
+  const timeLabel = (ts, long) => new Date(ts * 1000).toLocaleString(undefined,
+    long || hours > 24 ? { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" } : { hour: "2-digit", minute: "2-digit" });
+
+  // European Air Quality Index bands (µg/m³), simplified to four states.
+  function level(key, v) {
+    const bands = key === "pm25" ? [10, 25, 50] : [20, 50, 100];
+    if (v == null) return null;
+    if (v <= bands[0]) return { label: "Good", color: "var(--good)" };
+    if (v <= bands[1]) return { label: "Moderate", color: "var(--warning)" };
+    if (v <= bands[2]) return { label: "Poor", color: "var(--serious)" };
+    return { label: "Very poor", color: "var(--critical)" };
+  }
+  function badge(target, key, v) {
+    target.replaceChildren();
+    const l = level(key, v);
+    if (!l) return;
+    const b = document.createElement("span"); b.className = "badge";
+    const d = document.createElement("span"); d.className = "dot"; d.style.background = l.color;
+    b.append(d, document.createTextNode(l.label));
+    target.append(b);
+  }
+  function setValue(el, v) {
+    el.replaceChildren(document.createTextNode(fmt(v) + " "));
+    const u = document.createElement("span"); u.className = "unit"; u.textContent = "µg/m³";
+    el.append(u);
+  }
+
+  async function fetchJSON(path) {
+    const headers = {};
+    const key = sessionStorage.getItem(KEY_STORE);
+    if (key) headers["X-API-Key"] = key;
+    const res = await fetch(path, { headers });
+    if (res.status === 401) { const e = new Error("auth"); e.auth = true; throw e; }
+    if (!res.ok) {
+      let detail = "HTTP " + res.status;
+      try { detail = (await res.json()).detail || detail; } catch (_) {}
+      throw new Error(detail);
+    }
+    return res.json();
+  }
+
+  async function loadAir() {
+    try {
+      data = await fetchJSON(`${API}?hours=${hours}`);
+      $("login").classList.add("hidden");
+      $("chart-note").textContent = data.count
+        ? `${data.count} readings from Cosmos DB, device ${data.device_id}. Points are averages; the table also shows each period's peak.`
+        : "No readings in this period yet.";
+      $("chart-note").classList.remove("error");
+      $("updated").textContent = "Updated " + new Date().toLocaleTimeString();
+      render();
+    } catch (e) {
+      if (e.auth) { $("login").classList.remove("hidden"); return; }
+      $("chart-note").textContent = "Could not load air data: " + e.message;
+      $("chart-note").classList.add("error");
+    }
+  }
+
+  function render() {
+    const latest = data.latest;
+    setValue($("now-pm25"), latest?.pm25); badge($("now-pm25-status"), "pm25", latest?.pm25);
+    setValue($("now-pm10"), latest?.pm10); badge($("now-pm10-status"), "pm10", latest?.pm10);
+    const rangeName = hours < 168 ? `${hours} h` : `${hours / 24} days`;
+    $("avg-label").textContent = `PM2.5 average, ${rangeName}`;
+    setValue($("avg-pm25"), data.summary.pm25?.avg);
+    $("avg-pm10").textContent = data.summary.pm10 ? `PM10 average ${fmt(data.summary.pm10.avg)} · peak PM2.5 ${fmt(data.summary.pm25.max)}` : "";
+    if (latest) $("now-pm25").title = "Measured " + timeLabel(latest.ts, true);
+    drawChart(data.points);
+    const body = $("table"); body.replaceChildren();
+    for (const p of [...data.points].reverse()) {
+      const tr = document.createElement("tr");
+      for (const v of [timeLabel(p.ts, true), fmt(p.pm25), fmt(p.pm10), fmt(p.pm25_max), fmt(p.pm10_max)]) {
+        const td = document.createElement("td"); td.textContent = v;
+        if (tr.children.length) td.className = "num";
+        tr.append(td);
+      }
+      body.append(tr);
+    }
+  }
+
+  // Top of the y axis: four gridline steps of 1, 2 or 5 x 10^n, so labels stay whole numbers.
+  function niceMax(v) {
+    const raw = v / 4, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+    for (const m of [1, 2, 5, 10]) if (m * mag >= raw) return Math.max(4, m * mag * 4);
+    return 40 * mag;
+  }
+
+  function drawChart(points) {
+    const svg = $("chart"); svg.replaceChildren();
+    const x0 = data.since, x1 = data.until;
+    const maxV = niceMax(Math.max(20, WHO.pm25 * 1.2, ...points.map((p) => Math.max(p.pm25, p.pm10))) * 1.05);
+    const X = (ts) => M.left + (ts - x0) / (x1 - x0) * (W - M.left - M.right);
+    const Y = (v) => H - M.bottom - v / maxV * (H - M.top - M.bottom);
+
+    // Grid and y axis (recessive).
+    for (let i = 0; i <= 4; i++) {
+      const v = maxV * i / 4, y = Y(v);
+      svg.append(svgEl("line", { x1: M.left, x2: W - M.right, y1: y, y2: y, stroke: "var(--grid)", "stroke-width": 1 }));
+      const t = svgEl("text", { x: M.left - 6, y: y + 4, "text-anchor": "end" }); t.textContent = Math.round(v); svg.append(t);
+    }
+    // X axis labels.
+    const ticks = 6;
+    for (let i = 0; i <= ticks; i++) {
+      const ts = x0 + (x1 - x0) * i / ticks;
+      const t = svgEl("text", { x: X(ts), y: H - 8, "text-anchor": i === 0 ? "start" : i === ticks ? "end" : "middle" });
+      t.textContent = timeLabel(ts); svg.append(t);
+    }
+    // WHO guidelines.
+    for (const s of SERIES) {
+      if (WHO[s.key] > maxV) continue;
+      svg.append(svgEl("line", { x1: M.left, x2: W - M.right, y1: Y(WHO[s.key]), y2: Y(WHO[s.key]),
+        stroke: "var(--text-secondary)", "stroke-dasharray": "4 4", "stroke-width": 1, opacity: .6 }));
+    }
+    if (!points.length) return;
+
+    // Lines; a gap longer than 3 steps (sensor or Pi offline) breaks the line.
+    const step = points.length > 1 ? Math.min(...points.slice(1).map((p, i) => p.ts - points[i].ts)) : 60;
+    for (const s of SERIES) {
+      let d = "", prev = null;
+      for (const p of points) {
+        d += (prev && p.ts - prev.ts <= step * 3 ? "L" : "M") + X(p.ts).toFixed(1) + " " + Y(p[s.key]).toFixed(1);
+        prev = p;
+      }
+      svg.append(svgEl("path", { d, fill: "none", stroke: s.color, "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+    }
+    // Direct labels at the line ends, nudged apart.
+    const last = points[points.length - 1];
+    let ys = SERIES.map((s) => Y(last[s.key]));
+    if (Math.abs(ys[0] - ys[1]) < 14) { const mid = (ys[0] + ys[1]) / 2; const up = ys[0] <= ys[1] ? -1 : 1; ys = [mid + up * 7, mid - up * 7]; }
+    SERIES.forEach((s, i) => {
+      svg.append(svgEl("circle", { cx: X(last.ts), cy: Y(last[s.key]), r: 4, fill: s.color, stroke: "var(--surface-1)", "stroke-width": 2 }));
+      const t = svgEl("text", { x: X(last.ts) + 8, y: ys[i] + 4 }); t.style.fill = "var(--text-primary)";
+      t.textContent = s.name; svg.append(t);
+    });
+
+    // Crosshair + tooltip.
+    const hair = svgEl("line", { y1: M.top, y2: H - M.bottom, stroke: "var(--text-secondary)", "stroke-width": 1, opacity: 0 });
+    const dots = SERIES.map((s) => svgEl("circle", { r: 4, fill: s.color, stroke: "var(--surface-1)", "stroke-width": 2, opacity: 0 }));
+    svg.append(hair, ...dots);
+    const hit = svgEl("rect", { x: M.left, y: 0, width: W - M.left - M.right, height: H, fill: "transparent", tabindex: 0 });
+    svg.append(hit);
+    const tip = $("tooltip");
+    let idx = points.length - 1;
+    const show = (i) => {
+      idx = Math.max(0, Math.min(points.length - 1, i));
+      const p = points[idx], x = X(p.ts);
+      hair.setAttribute("x1", x); hair.setAttribute("x2", x); hair.setAttribute("opacity", .5);
+      dots.forEach((dot, k) => { dot.setAttribute("cx", x); dot.setAttribute("cy", Y(p[SERIES[k].key])); dot.setAttribute("opacity", 1); });
+      tip.replaceChildren();
+      const head = document.createElement("div"); head.className = "muted"; head.textContent = timeLabel(p.ts, true); tip.append(head);
+      for (const s of SERIES) {
+        const row = document.createElement("div"); row.className = "row";
+        const strong = document.createElement("strong"); strong.textContent = fmt(p[s.key]);
+        const key = document.createElement("span"); key.className = "key"; key.style.background = s.color;
+        const name = document.createElement("span"); name.className = "muted"; name.textContent = `${s.name} (peak ${fmt(p[s.key + "_max"])})`;
+        row.append(strong, key, name); tip.append(row);
+      }
+      tip.style.display = "block";
+      const box = svg.getBoundingClientRect(), px = x / W * box.width;
+      tip.style.top = "8px";
+      tip.style.left = (px + tip.offsetWidth + 16 > box.width ? px - tip.offsetWidth - 12 : px + 12) + "px";
+    };
+    const hide = () => { tip.style.display = "none"; hair.setAttribute("opacity", 0); dots.forEach((d) => d.setAttribute("opacity", 0)); };
+    hit.addEventListener("pointermove", (ev) => {
+      const box = svg.getBoundingClientRect();
+      const ts = x0 + ((ev.clientX - box.left) / box.width * W - M.left) / (W - M.left - M.right) * (x1 - x0);
+      let best = 0;
+      points.forEach((p, i) => { if (Math.abs(p.ts - ts) < Math.abs(points[best].ts - ts)) best = i; });
+      show(best);
+    });
+    hit.addEventListener("pointerleave", hide);
+    hit.addEventListener("focus", () => show(idx));
+    hit.addEventListener("blur", hide);
+    hit.addEventListener("keydown", (ev) => {
+      if (ev.key === "ArrowLeft") { show(idx - 1); ev.preventDefault(); }
+      if (ev.key === "ArrowRight") { show(idx + 1); ev.preventDefault(); }
+    });
+  }
+
+  async function loadLocal() {
+    if (!LOCAL) return;
+    document.querySelectorAll(".local-only").forEach((el) => el.classList.remove("hidden"));
+    try {
+      const st = await fetchJSON("/api/status");
+      const list = $("agents"); list.replaceChildren();
+      for (const a of st.agents) {
+        const row = document.createElement("div"); row.className = "agent";
+        const name = document.createElement("strong"); name.textContent = a.agent;
+        const state = document.createElement("span"); state.className = "badge";
+        const dot = document.createElement("span"); dot.className = "dot";
+        dot.style.background = a.state === "running" ? "var(--good)" : a.state === "error" ? "var(--critical)" : "var(--warning)";
+        state.append(dot, document.createTextNode(a.state));
+        const info = document.createElement("span"); info.className = "muted small";
+        const bits = [`updated ${new Date(a.updated).toLocaleTimeString()}`];
+        if (a.cosmos) bits.push(`Cosmos: ${a.cosmos}`);
+        if (a.outbox) bits.push(`${a.outbox} waiting to upload`);
+        if (a.mode) bits.push(`${a.mode} mode`);
+        if (a.state === "error" && a.last_error) bits.push(a.last_error);
+        info.textContent = bits.join(" · ");
+        row.append(name, state, info); list.append(row);
+        if (a.agent === "camera" && a.last_capture) {
+          $("camera-info").textContent = `${new Date(a.last_capture).toLocaleString()} · ${a.mode || ""} mode`;
+        }
+      }
+      if (!st.agents.length) $("agents").textContent = "No agent has reported yet.";
+    } catch (e) { $("agents").textContent = "Status unavailable: " + e.message; }
+    $("camera").src = "/api/camera/latest.jpg?t=" + Date.now();
+  }
+
+  $("camera").addEventListener("error", () => { $("camera").classList.add("hidden"); $("camera-info").textContent = "No image yet."; });
+  $("camera").addEventListener("load", () => $("camera").classList.remove("hidden"));
+  $("ranges").addEventListener("click", (ev) => {
+    const b = ev.target.closest("button"); if (!b) return;
+    hours = Number(b.dataset.hours);
+    document.querySelectorAll("#ranges button").forEach((x) => x.classList.toggle("active", x === b));
+    loadAir();
+  });
+  $("login-form").addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    sessionStorage.setItem(KEY_STORE, $("key").value.trim());
+    loadAir();
+  });
+  window.addEventListener("resize", () => data && render());
+
+  loadAir(); loadLocal();
+  setInterval(loadAir, 60_000);
+  setInterval(loadLocal, 60_000);
+})();
+</script>
+</body>
+</html>

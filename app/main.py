@@ -16,6 +16,10 @@ Dashboard endpoints (X-API-Key: ADMIN_API_KEY)
   GET  /v1/admin/transit         live departures from the home stop + disruptions
   GET  /v1/admin/knowledge       qdrant-manager collections
 
+Air quality (X-API-Key: either key, or none when AIR_PUBLIC=true)
+  GET  /air                 chart page of the Raspberry Pi's PM2.5 / PM10 readings
+  GET  /v1/air?hours=24     the readings from Cosmos DB, averaged for the chart
+
 GET /health needs no key.
 """
 
@@ -27,13 +31,14 @@ import hmac
 import logging
 import time
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import quote
 
 import httpx
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from openai import AsyncOpenAI
 from pydantic import BaseModel, Field
 
@@ -42,7 +47,7 @@ from app.agents import Orchestrator
 from app.config import Settings, get_settings
 from app.memory import ConversationMemory
 from app.runtime import RuntimeSettings
-from app.tools import knowledge, transit
+from app.tools import air, knowledge, transit
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log = logging.getLogger("gateway")
@@ -63,6 +68,7 @@ async def lifespan(app: FastAPI):
     app.state.openai = openai
     app.state.runtime = runtime
     app.state.activity = activity.ActivityLog(settings.activity_capacity)
+    app.state.air_cache = {}
     app.state.orchestrator = Orchestrator(
         settings, openai, http,
         ConversationMemory(settings.memory_turns, settings.memory_ttl_seconds), runtime,
@@ -333,3 +339,44 @@ async def knowledge_status(request: Request) -> dict:
         return {"url": s.qdrant_manager_url, "reachable": True, **resp.json()}
     except httpx.HTTPError as exc:
         return {"url": s.qdrant_manager_url, "reachable": False, "error": type(exc).__name__}
+
+
+# ---------------------------------------------------------------- air quality
+
+AIR_PAGE = Path(__file__).parent / "static" / "air.html"
+AIR_CACHE_SECONDS = 30
+
+
+def require_air_access(request: Request, x_api_key: Annotated[str | None, Header()] = None) -> None:
+    if request.app.state.settings.air_public:
+        return
+    require_key(request, x_api_key)
+
+
+@app.get("/air", response_class=HTMLResponse, include_in_schema=False)
+async def air_page() -> HTMLResponse:
+    # The page itself holds no data; it asks for the key when /v1/air answers 401.
+    return HTMLResponse(AIR_PAGE.read_text(), headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/v1/air", dependencies=[Depends(require_air_access)])
+async def air_readings(request: Request, hours: float = Query(24, gt=0, le=24 * 31)) -> dict:
+    s: Settings = request.app.state.settings
+    if not (s.cosmos_endpoint and s.cosmos_key):
+        raise HTTPException(503, "air quality is not configured (COSMOS_ENDPOINT / COSMOS_KEY)")
+    cache: dict = request.app.state.air_cache
+    now = air.now()
+    key = round(hours, 2)
+    hit = cache.get(key)
+    if hit and now - hit[0] < AIR_CACHE_SECONDS:
+        return hit[1]
+    since = now - int(hours * 3600)
+    try:
+        rows = await air.air_since(request.app.state.http, s, since)
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(502, f"Cosmos DB answered {exc.response.status_code}") from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, f"Cosmos DB unreachable: {type(exc).__name__}") from exc
+    result = air.payload(rows, since, now, s.air_device_id, hours)
+    cache[key] = (now, result)
+    return result
