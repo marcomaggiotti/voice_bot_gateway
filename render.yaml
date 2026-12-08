@@ -11,6 +11,9 @@
 #
 #   Browser --(ADMIN_API_KEY)-->  voice-bot-dashboard (React, static) --> gateway /v1/admin/*
 #
+#   Raspberry Pi (sentinel_sensor_gear) --SDS011 readings--> Azure Cosmos DB
+#   Browser --> gateway /air (chart page) --> /v1/air --> Azure Cosmos DB (read-only key)
+#
 # After the first deploy, open voice-bot-gateway → Environment in Render and copy:
 #   GATEWAY_API_KEY  → the Pi (~/.config/drago/gateway-api-key)
 #   ADMIN_API_KEY    → typed into the dashboard when it opens
@@ -112,6 +115,23 @@ services:
         sync: false
       # Optional: add STT_LANGUAGE ("it", "en"...) to pin speech recognition
       # to one language; unset means auto-detect.
+      # ---- air quality (Raspberry Pi SDS011 via Azure Cosmos DB) ---------
+      # Chart at https://<gateway>/air. Use the Cosmos account's READ-ONLY key.
+      - key: COSMOS_ENDPOINT
+        sync: false
+      - key: COSMOS_KEY
+        sync: false
+      - key: COSMOS_DATABASE
+        value: sentinel
+      - key: COSMOS_CONTAINER
+        value: readings
+      # Must match SENTINEL_DEVICE_ID on the Pi.
+      - key: AIR_DEVICE_ID
+        value: sentinel-pi
+      # "true" opens /air and /v1/air without a key.
+      - key: AIR_PUBLIC
+        value: "false"
+
       - key: MEMORY_TURNS
         value: "6"
       - key: MEMORY_TTL_SECONDS

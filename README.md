@@ -40,6 +40,22 @@ Run it locally against a gateway:
 cd web && npm install && VITE_GATEWAY_URL=http://localhost:8000 npm run dev
 ```
 
+## Air quality chart
+
+The Raspberry Pi in [sentinel_sensor_gear](https://github.com/marcomaggiotti/sentinel_sensor_gear)
+stores one averaged SDS011 reading (PM2.5, PM10) per minute in Azure Cosmos DB. The gateway reads
+them back:
+
+- **`/air`**: a chart page (6 h, 24 h, 7 days, 30 days) with the current values, their European AQI
+  band, the WHO 24-hour guidelines, a hover readout and a table view. It asks for an API key
+  (`GATEWAY_API_KEY` or `ADMIN_API_KEY`) and keeps it only for that browser tab.
+- **`GET /v1/air?hours=24`**: the same data as JSON, averaged to at most 360 points.
+
+Set `COSMOS_ENDPOINT` and `COSMOS_KEY` in Render. Use the account's **read-only** key
+(Azure portal → Cosmos DB account → Keys → Read-only Keys): the gateway never writes.
+`AIR_DEVICE_ID` must match `SENTINEL_DEVICE_ID` on the Pi. Set `AIR_PUBLIC=true` to open the page
+and the JSON to anyone with the URL. Results are cached for 30 seconds.
+
 ## Zurich public transport
 
 The `transit` agent answers "when is the next tram?", "next 11 from Bellevue", "how do I get to
@@ -84,6 +100,8 @@ The `/v1/admin/*` endpoints used by the dashboard accept only `ADMIN_API_KEY`.
 | POST | `/v1/ask` | `{"text": "...", "session_id": "kitchen", "agent": null}` | `{"agent", "answer"}` |
 | POST | `/v1/reset` | form `session_id` | clears that conversation |
 | GET | `/v1/agents` | none | agents the router can choose |
+| GET | `/v1/air?hours=24` | none | PM2.5 / PM10 from Cosmos DB: `latest`, `summary`, `points` |
+| GET | `/air` | none | the air quality chart page |
 
 `session_id` keeps a short memory per device, so follow-ups like "and tomorrow?" work.
 

@@ -61,6 +61,18 @@ class Settings(BaseSettings):
     opentransportdata_api_key: str = ""
     transit_alerts_url: str = "https://api.opentransportdata.swiss/la/gtfs-sa"
 
+    # ---- air quality (Raspberry Pi SDS011, stored in Azure Cosmos DB) ---
+    # Account URI and a READ-ONLY key (Azure portal → Cosmos DB → Keys → Read-only keys).
+    cosmos_endpoint: str = ""
+    cosmos_key: str = ""
+    cosmos_database: str = "sentinel"
+    cosmos_container: str = "readings"
+    # SENTINEL_DEVICE_ID of the Pi (the container's partition key).
+    air_device_id: str = "sentinel-pi"
+    # true: /air and /v1/air need no API key (the readings are not secret, but the page is
+    # then open to anyone with the URL).
+    air_public: bool = False
+
     activity_capacity: int = 500
     memory_turns: int = 6
     memory_ttl_seconds: int = 900
