@@ -1,25 +1,31 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AuthError, Session, call } from "./api";
 
-/** Fetch `path`, optionally re-fetching every `everyMs`. A rejected key logs out. */
+/** Fetch `path`, optionally re-fetching every `everyMs`. A rejected key logs out.
+ * `stale` is true while the data shown still belongs to a previous `path`. */
 export function usePoll<T>(session: Session, path: string | null, everyMs: number, onAuthError: () => void) {
-  const [data, setData] = useState<T | null>(null);
+  const [state, setState] = useState<{ data: T | null; path: string | null }>({ data: null, path: null });
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const authRef = useRef(onAuthError);
   authRef.current = onAuthError;
+  const latest = useRef(0);
 
   const load = useCallback(async () => {
     if (!path) return;
+    const id = ++latest.current;
     setLoading(true);
     try {
-      setData(await call<T>(session, path));
+      const data = await call<T>(session, path);
+      if (id !== latest.current) return; // a newer request (another path) is on its way
+      setState({ data, path });
       setError(null);
     } catch (e) {
+      if (id !== latest.current) return;
       if (e instanceof AuthError) authRef.current();
       else setError((e as Error).message);
     } finally {
-      setLoading(false);
+      if (id === latest.current) setLoading(false);
     }
   }, [session, path]);
 
@@ -30,7 +36,8 @@ export function usePoll<T>(session: Session, path: string | null, everyMs: numbe
     return () => clearInterval(id);
   }, [load, everyMs]);
 
-  return { data, error, loading, reload: load };
+  const { data } = state;
+  return { data, error, loading, stale: data !== null && state.path !== path, reload: load };
 }
 
 export function ago(iso: string): string {
@@ -47,4 +54,11 @@ export function compact(n: number): string {
 
 export function seconds(ms: number): string {
   return ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${ms} ms`;
+}
+
+export function duration(minutes: number): string {
+  if (minutes < 60) return `${Math.round(minutes)} min`;
+  const h = Math.floor(minutes / 60), m = Math.round(minutes % 60);
+  if (h < 48) return m ? `${h} h ${m} min` : `${h} h`;
+  return `${Math.round(h / 24)} days`;
 }

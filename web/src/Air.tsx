@@ -1,11 +1,36 @@
 import { useState } from "react";
 import type { ViewProps } from "./App";
-import { Air as AirData, AirPoint, PiAgent, Sentinel } from "./api";
-import { ago, usePoll } from "./hooks";
+import {
+  Air as AirData, AirPoint, AuthError, Metric, PiAgent, PmAlarm, Sentinel, SentinelSettings, Session,
+  saveSentinelSettings,
+} from "./api";
+import { ago, duration, usePoll } from "./hooks";
 
 const RANGES = [
   { hours: 6, label: "6 h" }, { hours: 24, label: "24 h" }, { hours: 168, label: "7 days" }, { hours: 720, label: "30 days" },
 ];
+const MAX_RANGE_DAYS = 31;
+const NAMES: Record<Metric, string> = { pm25: "PM2.5", pm10: "PM10" };
+
+type Range = { kind: "preset"; hours: number } | { kind: "custom"; start: number; end: number };
+type ValueFilter = { metric: Metric; min: number | null; max: number | null };
+
+/** "YYYY-MM-DDTHH:MM" in local time, the format of <input type="datetime-local">. */
+function localInput(ts: number): string {
+  const d = new Date(ts * 1000);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+const shortDate = (ts: number) => new Date(ts * 1000).toLocaleString(undefined,
+  { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+
+function filterText(f: ValueFilter): string {
+  const name = NAMES[f.metric];
+  if (f.min != null && f.max != null) return `${name} ${fmt(f.min)}–${fmt(f.max)} µg/m³`;
+  if (f.min != null) return `${name} ≥ ${fmt(f.min)} µg/m³`;
+  return `${name} ≤ ${fmt(f.max)} µg/m³`;
+}
+const parseNumber = (text: string): number | null => (text.trim() === "" ? null : Number(text));
 const WHO = { pm25: 15, pm10: 45 }; // WHO 24-hour guidelines, µg/m³
 const SERIES = [
   { key: "pm25", name: "PM2.5", color: "var(--series-1)" },
@@ -25,21 +50,30 @@ function level(key: "pm25" | "pm10", v: number | null | undefined) {
 }
 
 export default function Air({ session, onAuthError }: ViewProps) {
-  const [hours, setHours] = useState(24);
-  const air = usePoll<AirData>(session, `/v1/air?hours=${hours}`, 60000, onAuthError);
+  const [range, setRange] = useState<Range>({ kind: "preset", hours: 24 });
+  const [filter, setFilter] = useState<ValueFilter | null>(null);
+  const params = new URLSearchParams();
+  if (range.kind === "preset") params.set("hours", String(range.hours));
+  else { params.set("start", String(range.start)); params.set("end", String(range.end)); }
+  if (filter) {
+    params.set("metric", filter.metric);
+    if (filter.min != null) params.set("min", String(filter.min));
+    if (filter.max != null) params.set("max", String(filter.max));
+  }
+  const air = usePoll<AirData>(session, `/v1/air?${params}`, range.kind === "preset" ? 60000 : 0, onAuthError);
   const pi = usePoll<Sentinel>(session, "/v1/admin/sentinel", 60000, onAuthError);
+  const settings = usePoll<SentinelSettings>(session, "/v1/admin/sentinel/settings", 30000, onAuthError);
+  const effective = { ...(settings.data?.settings ?? {}), ...(settings.data?.pending ?? {}) };
+  const alarms = { pm25: effective.pm25_alarm ?? null, pm10: effective.pm10_alarm ?? null };
   const d = air.data;
-  const range = RANGES.find((r) => r.hours === hours)!.label;
+  const rangeLabel = range.kind === "preset" ? RANGES.find((r) => r.hours === range.hours)!.label
+    : `${shortDate(range.start)} – ${shortDate(range.end)}`;
 
   return (
     <div className="stack">
-      <div className="row ranges" role="group" aria-label="Time range">
-        {RANGES.map((r) => (
-          <button key={r.hours} className={r.hours === hours ? "tab active" : "tab"} onClick={() => setHours(r.hours)}>{r.label}</button>
-        ))}
-      </div>
+      <Filters range={range} onRange={setRange} filter={filter} onFilter={setFilter} />
       {air.error && <p className="error">{air.error}</p>}
-      <section className="tiles">
+      <section className={air.stale ? "tiles refreshing" : "tiles"}>
         {SERIES.map((s) => {
           const v = d?.latest?.[s.key];
           const l = level(s.key, v);
@@ -53,18 +87,28 @@ export default function Air({ session, onAuthError }: ViewProps) {
           );
         })}
         <div className="tile">
-          <div className="tile-label">PM2.5 average, {range}</div>
+          <div className="tile-label">PM2.5 average, {rangeLabel}</div>
           <div className="tile-value">{fmt(d?.summary.pm25?.avg)} <span className="unit">µg/m³</span></div>
           {d?.summary.pm10 && <div className="muted small">PM10 average {fmt(d.summary.pm10.avg)} · peak PM2.5 {fmt(d.summary.pm25?.max)}</div>}
         </div>
+        {d?.filter && (
+          <div className="tile">
+            <div className="tile-label">{filterText(d.filter)}</div>
+            <div className="tile-value">{duration(d.filter.minutes)}</div>
+            <div className="muted small">{d.filter.count} readings · {d.filter.share}% of the time</div>
+          </div>
+        )}
       </section>
-      <section className="card">
-        <h2>Particulate matter <span className="muted small">µg/m³ · from the Raspberry Pi's SDS011, via Cosmos DB</span></h2>
+      <section className={air.stale ? "card refreshing" : "card"}>
+        <h2>Particulate matter <span className="muted small">µg/m³ · {rangeLabel} · from the Raspberry Pi's SDS011, via Cosmos DB</span></h2>
         <div className="legend">
           {SERIES.map((s) => <span key={s.key}><span className="key" style={{ background: s.color }} />{s.name}</span>)}
           <span><span className="key dashed" />WHO 24-hour guideline (PM2.5 15 · PM10 45)</span>
+          {(alarms.pm25 != null || alarms.pm10 != null) && <span><span className="key dashed" />Your alarms (labelled)</span>}
+          {filter && <span><span className="key band" />Filter: {filterText(filter)}</span>}
         </div>
-        {d && d.points.length > 0 ? <Chart data={d} /> : <p className="muted">{d ? "No readings in this period." : "Loading…"}</p>}
+        {d && d.points.length > 0 ? <Chart data={d} band={filter} alarms={alarms} />
+          : <p className="muted">{d ? "No readings in this period." : "Loading…"}</p>}
         {d && d.points.length > 0 && (
           <details>
             <summary className="small">Show as table</summary>
@@ -82,8 +126,194 @@ export default function Air({ session, onAuthError }: ViewProps) {
           </details>
         )}
       </section>
+      {d?.filter && <Matches data={d} rangeLabel={rangeLabel} />}
+      <Alarms session={session} onAuthError={onAuthError} view={settings.data} error={settings.error}
+              reload={settings.reload} />
       <PiStatus data={pi.data} error={pi.error} />
     </div>
+  );
+}
+
+/** One row of filters above everything they scope: the time range first, then the µg/m³ range. */
+function Filters({ range, onRange, filter, onFilter }: {
+  range: Range; onRange: (r: Range) => void; filter: ValueFilter | null; onFilter: (f: ValueFilter | null) => void;
+}) {
+  const now = Math.floor(Date.now() / 1000);
+  const [custom, setCustom] = useState(range.kind === "custom");
+  const [from, setFrom] = useState(localInput(now - 86400));
+  const [to, setTo] = useState(localInput(now));
+  const [metric, setMetric] = useState<Metric>(filter?.metric ?? "pm25");
+  const [min, setMin] = useState(filter?.min != null ? String(filter.min) : "");
+  const [max, setMax] = useState(filter?.max != null ? String(filter.max) : "");
+  const [problem, setProblem] = useState<string | null>(null);
+
+  function applyRange(e: React.FormEvent) {
+    e.preventDefault();
+    const start = Math.floor(new Date(from).getTime() / 1000), end = Math.floor(new Date(to).getTime() / 1000);
+    if (!start || !end || end <= start) return setProblem("The end must be after the start.");
+    if (end - start > MAX_RANGE_DAYS * 86400) return setProblem(`Choose at most ${MAX_RANGE_DAYS} days.`);
+    setProblem(null);
+    onRange({ kind: "custom", start, end: Math.min(end, now) });
+  }
+  function applyFilter(e: React.FormEvent) {
+    e.preventDefault();
+    const lo = parseNumber(min), hi = parseNumber(max);
+    if ((lo != null && !(lo >= 0)) || (hi != null && !(hi >= 0))) return setProblem("µg/m³ values must be numbers, 0 or more.");
+    if (lo != null && hi != null && hi < lo) return setProblem("The upper µg/m³ value must not be below the lower one.");
+    setProblem(null);
+    onFilter(lo == null && hi == null ? null : { metric, min: lo, max: hi });
+  }
+
+  return (
+    <div className="filters">
+      <div className="group" role="group" aria-label="Time range">
+        {RANGES.map((r) => (
+          <button key={r.hours} className={!custom && range.kind === "preset" && r.hours === range.hours ? "tab active" : "tab"}
+                  onClick={() => { setCustom(false); onRange({ kind: "preset", hours: r.hours }); }}>{r.label}</button>
+        ))}
+        <button className={custom ? "tab active" : "tab"} onClick={() => setCustom(true)}>Custom</button>
+      </div>
+      {custom && (
+        <form className="group" onSubmit={applyRange} aria-label="Custom time range">
+          <label>From<input type="datetime-local" value={from} max={to} onChange={(e) => setFrom(e.target.value)} required /></label>
+          <label>To<input type="datetime-local" value={to} min={from} onChange={(e) => setTo(e.target.value)} required /></label>
+          <button type="submit" className="ghost">Show</button>
+        </form>
+      )}
+      <form className="group" onSubmit={applyFilter} aria-label="µg/m³ filter">
+        <label>
+          Pollutant
+          <select value={metric} onChange={(e) => setMetric(e.target.value as Metric)}>
+            <option value="pm25">PM2.5</option>
+            <option value="pm10">PM10</option>
+          </select>
+        </label>
+        <label>From µg/m³<input type="number" min={0} step="any" value={min} placeholder="any" onChange={(e) => setMin(e.target.value)} /></label>
+        <label>To µg/m³<input type="number" min={0} step="any" value={max} placeholder="any" onChange={(e) => setMax(e.target.value)} /></label>
+        <button type="submit" className="ghost">Filter</button>
+        {filter && <button type="button" className="ghost" onClick={() => { setMin(""); setMax(""); setProblem(null); onFilter(null); }}>Clear</button>}
+      </form>
+      {problem && <p className="error small" role="alert">{problem}</p>}
+    </div>
+  );
+}
+
+/** The readings (not the chart's averages) within the µg/m³ filter. */
+function Matches({ data, rangeLabel }: { data: AirData; rangeLabel: string }) {
+  const f = data.filter!;
+  return (
+    <section className="card">
+      <h2>{filterText(f)} <span className="muted small">{rangeLabel}</span></h2>
+      <p>
+        <strong>{f.count}</strong> of {data.count} readings, about <strong>{duration(f.minutes)}</strong> ({f.share}% of the time).
+        {f.count > 0 && <span className="muted small"> Newest first{f.truncated ? `; the latest ${f.rows.length} are listed` : ""}.</span>}
+      </p>
+      {f.count > 0 && (
+        <div className="table-scroll">
+          <table>
+            <thead><tr><th>Time</th><th className="num">PM2.5</th><th className="num">PM10</th></tr></thead>
+            <tbody>
+              {f.rows.map((r) => (
+                <tr key={r.ts}>
+                  <td>{new Date(r.ts * 1000).toLocaleString()}</td>
+                  <td className="num">{f.metric === "pm25" ? <strong>{fmt(r.pm25)}</strong> : fmt(r.pm25)}</td>
+                  <td className="num">{f.metric === "pm10" ? <strong>{fmt(r.pm10)}</strong> : fmt(r.pm10)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** Alarm thresholds (sent to the Pi, which raises the alarms) and the list of alarms. */
+function Alarms({ session, onAuthError, view, error, reload }: {
+  session: Session; onAuthError: () => void; view: SentinelSettings | null; error: string | null; reload: () => void;
+}) {
+  const list = usePoll<{ alarms: PmAlarm[] }>(session, "/v1/admin/sentinel/alarms?days=30", 60000, onAuthError);
+  const [draft, setDraft] = useState<Partial<Record<Metric, string>>>({});
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const effective = { ...(view?.settings ?? {}), ...(view?.pending ?? {}) };
+  const current: Record<Metric, number | null> = { pm25: effective.pm25_alarm ?? null, pm10: effective.pm10_alarm ?? null };
+  const shown = (m: Metric) => draft[m] ?? (current[m] == null ? "" : String(current[m]));
+  const pending = Object.keys(view?.pending ?? {}).filter((k) => k === "pm25_alarm" || k === "pm10_alarm");
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    const changes: Record<string, number | null> = {};
+    for (const m of ["pm25", "pm10"] as Metric[]) {
+      if (draft[m] === undefined) continue;
+      const v = parseNumber(draft[m]!);
+      if (v != null && !(v >= 1 && v <= 2000)) return setMessage(`${NAMES[m]}: choose 1 to 2000 µg/m³, or leave it empty for no alarm.`);
+      changes[`${m}_alarm`] = v == null ? null : Math.round(v * 10) / 10;
+    }
+    if (!Object.keys(changes).length) return;
+    setSaving(true);
+    setMessage(null);
+    try {
+      await saveSentinelSettings(session, changes);
+      setDraft({});
+      reload();
+    } catch (err) {
+      if (err instanceof AuthError) onAuthError();
+      else setMessage((err as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const alarms = list.data?.alarms ?? [];
+  const now = Date.now() / 1000;
+  return (
+    <section className="card">
+      <h2>PM alarms <span className="muted small">raised by the Pi, sent to Telegram, last 30 days</span></h2>
+      <form className="filters" onSubmit={save}>
+        {(["pm25", "pm10"] as Metric[]).map((m) => (
+          <label key={m}>
+            {NAMES[m]} alarm at (µg/m³)
+            <input type="number" min={1} max={2000} step="any" placeholder="off" value={shown(m)} disabled={!view}
+                   onChange={(e) => setDraft((d) => ({ ...d, [m]: e.target.value }))} />
+          </label>
+        ))}
+        <button type="submit" disabled={saving || !Object.keys(draft).length}>{saving ? "Sending…" : "Save"}</button>
+        {Object.keys(draft).length > 0 && <button type="button" className="ghost" onClick={() => setDraft({})}>Undo</button>}
+      </form>
+      <p className="muted small">
+        An alarm starts when a reading reaches the value and ends when it falls below 90% of it. Empty means no alarm.
+        {" "}For reference, the WHO 24-hour guidelines are PM2.5 15 and PM10 45 µg/m³.
+      </p>
+      {(error || message || list.error) && <p className="error small">{message ?? error ?? list.error}</p>}
+      {pending.length > 0 && (
+        <p className="muted small" role="status">
+          {view?.online ? "Waiting for the Pi to apply the new alarm values." : "The Pi is offline. It applies the new alarm values when it is back."}
+        </p>
+      )}
+      {list.data && alarms.length === 0 && <p className="muted">No alarms in the last 30 days.</p>}
+      {alarms.length > 0 && (
+        <div className="table-scroll">
+          <table>
+            <thead>
+              <tr><th>Started</th><th>Ended</th><th>Pollutant</th><th className="num">Alarm at</th><th className="num">Peak</th><th className="num">Lasted</th></tr>
+            </thead>
+            <tbody>
+              {alarms.map((a) => (
+                <tr key={a.id}>
+                  <td>{new Date(a.start * 1000).toLocaleString()}</td>
+                  <td>{a.active ? <span className="badge sev high">ongoing, now {fmt(a.value)}</span> : a.end ? new Date(a.end * 1000).toLocaleString() : "—"}</td>
+                  <td>{a.label ?? NAMES[a.metric] ?? a.metric}</td>
+                  <td className="num">{fmt(a.threshold)}</td>
+                  <td className="num">{fmt(a.peak)}</td>
+                  <td className="num">{duration(((a.active ? now : a.end ?? now) - a.start) / 60)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -94,7 +324,9 @@ function every(seconds: number) {
 }
 
 const STATE_CLS: Record<string, string> = { running: "good", error: "critical", stopped: "medium", starting: "medium" };
-const AGENT_NAMES: Record<string, string> = { air: "Air quality (SDS011)", camera: "Camera", net: "Network sentinel" };
+const AGENT_NAMES: Record<string, string> = {
+  air: "Air quality (SDS011)", camera: "Camera", net: "Network sentinel", alerts: "Alerts (Telegram, lights, gateway)",
+};
 
 function agentDetail(a: PiAgent): string {
   const bits: string[] = [];
@@ -104,7 +336,14 @@ function agentDetail(a: PiAgent): string {
   }
   if (a.agent === "camera") {
     if (a.mode) bits.push(`${a.mode} mode`);
+    if (a.motion) bits.push(`movement alerts ${a.motion}`);
     if (a.last_capture) bits.push(`last image ${ago(String(a.last_capture))}`);
+    if (a.last_motion) bits.push(`last movement ${ago(String(a.last_motion))}`);
+  }
+  if (a.agent === "alerts") {
+    for (const k of ["telegram", "gateway"] as const) if (a[k]) bits.push(`${k === "telegram" ? "Telegram" : "gateway"}: ${a[k]}`);
+    if (a.lights) bits.push(`${a.lights} light${a.lights === 1 ? "" : "s"}${a.lights_on ? " (on)" : ""}`);
+    if (a.pending) bits.push(`${a.pending} deliveries waiting`);
   }
   if (a.agent === "net") {
     bits.push(a.authorized ? "scanning an authorized network" : "idle: current network not authorized");
@@ -121,7 +360,7 @@ function PiStatus({ data, error }: { data: Sentinel | null; error: string | null
     <section className="card">
       <h2>Raspberry Pi {st && <span className="muted small">reported {ago(new Date(st.ts * 1000).toISOString())}</span>}</h2>
       {error && <p className="error">{error}</p>}
-      {data && !st && <p className="muted">The Pi has not reported its status yet (it does every 5 minutes).</p>}
+      {data && !st && <p className="muted">The Pi has not reported its status yet (it does every minute).</p>}
       {st && (
         <>
           <p>
@@ -148,21 +387,33 @@ const W = 900, H = 300, M = { top: 12, right: 56, bottom: 28, left: 40 };
 
 function niceMax(v: number) {
   const raw = v / 4, mag = Math.pow(10, Math.floor(Math.log10(raw)));
-  for (const m of [1, 2, 5, 10]) if (m * mag >= raw) return Math.max(4, m * mag * 4);
+  for (const m of [1, 2, 2.5, 5, 10]) if (m * mag >= raw) return Math.max(4, m * mag * 4);
   return 40 * mag;
 }
 
-/** Two lines on one µg/m³ axis, crosshair readout, gaps where the Pi was offline. */
-function Chart({ data }: { data: AirData }) {
+/** Two lines on one µg/m³ axis, crosshair readout, gaps where the Pi was offline. The µg/m³ filter
+ * is a neutral band; alarm thresholds are labelled reference lines (shown when they are not far
+ * above the data, so they cannot flatten it). */
+function Chart({ data, band, alarms }: {
+  data: AirData; band: ValueFilter | null; alarms: Record<Metric, number | null>;
+}) {
   const [hover, setHover] = useState<number | null>(null);
   const pts = data.points;
   const x0 = data.since, x1 = data.until;
-  const maxV = niceMax(Math.max(20, WHO.pm25 * 1.2, ...pts.map((p) => Math.max(p.pm25, p.pm10))) * 1.05);
+  const dataMax = Math.max(20, WHO.pm25 * 1.2, ...pts.map((p) => Math.max(p.pm25, p.pm10)));
+  const lines = SERIES.flatMap((s) => {
+    const v = alarms[s.key];
+    return v != null && v <= dataMax * 1.5 ? [{ key: s.key, v, label: `${s.name} alarm ${fmt(v)}` }] : [];
+  });
+  const maxV = niceMax(Math.max(dataMax, ...lines.map((l) => l.v)) * 1.05);
   const X = (ts: number) => M.left + ((ts - x0) / (x1 - x0)) * (W - M.left - M.right);
   const Y = (v: number) => H - M.bottom - (v / maxV) * (H - M.top - M.bottom);
-  const long = data.hours > 24;
+  // Axis labels short enough not to run into each other: the time for a day, the weekday and time
+  // for up to three days, the date beyond. The readout always shows the full date and time.
+  const axis: Intl.DateTimeFormatOptions = data.hours <= 24 ? { hour: "2-digit", minute: "2-digit" }
+    : data.hours <= 72 ? { weekday: "short", hour: "2-digit", minute: "2-digit" } : { month: "short", day: "numeric" };
   const label = (ts: number, full = false) => new Date(ts * 1000).toLocaleString(undefined,
-    full || long ? { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" } : { hour: "2-digit", minute: "2-digit" });
+    full ? { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" } : axis);
   const step = pts.length > 1 ? Math.min(...pts.slice(1).map((p, i) => p.ts - pts[i].ts)) : 60;
   const path = (key: "pm25" | "pm10") => pts.map((p, i) =>
     `${i && p.ts - pts[i - 1].ts <= step * 3 ? "L" : "M"}${X(p.ts).toFixed(1)} ${Y(p[key]).toFixed(1)}`).join("");
@@ -202,9 +453,27 @@ function Chart({ data }: { data: AirData }) {
           const ts = x0 + ((x1 - x0) * i) / 6;
           return <text key={i} x={X(ts)} y={H - 8} textAnchor={i === 0 ? "start" : i === 6 ? "end" : "middle"}>{label(ts)}</text>;
         })}
+        {band && (() => {
+          const top = Y(Math.min(band.max ?? maxV, maxV)), bottom = Y(Math.max(band.min ?? 0, 0));
+          return bottom > top && (
+            <g>
+              <rect x={M.left} y={top} width={W - M.left - M.right} height={bottom - top} className="band" />
+              <text x={W - M.right - 4} y={top + 12} textAnchor="end" className="ref">{filterText(band)}</text>
+            </g>
+          );
+        })()}
         {SERIES.map((s) => WHO[s.key] <= maxV && (
           <line key={s.key} x1={M.left} x2={W - M.right} y1={Y(WHO[s.key])} y2={Y(WHO[s.key])} className="guide" />
         ))}
+        {lines.map((l, i) => {
+          const near = lines.some((o, j) => j < i && Math.abs(Y(o.v) - Y(l.v)) < 14);
+          return (
+            <g key={l.key}>
+              <line x1={M.left} x2={W - M.right} y1={Y(l.v)} y2={Y(l.v)} className="guide alarm" />
+              <text x={M.left + 4} y={Y(l.v) + (near ? 13 : -5)} className="ref">{l.label}</text>
+            </g>
+          );
+        })}
         {SERIES.map((s) => <path key={s.key} d={path(s.key)} fill="none" stroke={s.color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />)}
         {SERIES.map((s, i) => (
           <g key={s.key}>
