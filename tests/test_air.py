@@ -59,11 +59,11 @@ def test_air_endpoint(client, monkeypatch):
     monkeypatch.setattr(s, "cosmos_key", KEY)
     seen = {}
 
-    async def fake_since(http, settings, since_ts):
+    async def fake_between(http, settings, since_ts, until_ts=None):
         seen["since"] = since_ts
         return [{"ts": since_ts + 60, "pm25": 4.0, "pm10": 8.0}, {"ts": since_ts + 120, "pm25": 6.0, "pm10": 9.0}]
 
-    monkeypatch.setattr(air, "air_since", fake_since)
+    monkeypatch.setattr(air, "air_between", fake_between)
     assert client.get("/v1/air").status_code == 401
     body = client.get("/v1/air?hours=6", headers={"X-API-Key": "secret"}).json()
     assert body["count"] == 2 and body["latest"]["pm25"] == 6.0 and body["summary"]["pm25"]["avg"] == 5.0
@@ -74,3 +74,42 @@ def test_air_endpoint(client, monkeypatch):
 
     page = client.get("/air")
     assert page.status_code == 200 and 'data-api="/v1/air"' in page.text
+
+
+def test_sentinel_endpoint(client, monkeypatch):
+    from app.tools import sentinel
+
+    s = client.app.state.settings
+    admin = {"X-API-Key": "secret"}  # no ADMIN_API_KEY in the fixture: the gateway key is the admin key
+    assert client.get("/v1/admin/sentinel", headers=admin).status_code == 503
+
+    monkeypatch.setattr(s, "cosmos_endpoint", "https://acct.documents.azure.com/")
+    monkeypatch.setattr(s, "cosmos_key", KEY)
+    queries = []
+
+    def handler(request: httpx.Request):
+        body = json.loads(request.content)
+        queries.append(body)
+        q = body["query"]
+        if "pi_status" in q:
+            docs = [{"type": "pi_status", "ts": 10, "_rid": "x", "agents": [{"agent": "air", "state": "running"}],
+                     "collection": {"publish_seconds": 60, "working_period_min": 0}}]
+        elif "net_summary" in q:
+            docs = [{"type": "net_summary", "ts": 5, "network": {"name": "Home"}, "devices": [], "counts": {}},
+                    {"type": "net_summary", "ts": 9, "network": {"name": "Luca"}, "devices": [], "counts": {}}]
+        else:
+            docs = [{"ts": 1, "kind": "new_device"}, {"ts": 3, "kind": "port_scan"}]
+        return httpx.Response(200, json={"Documents": docs})
+
+    real_http = client.app.state.http
+    client.app.state.http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    try:
+        body = client.get("/v1/admin/sentinel", headers=admin).json()
+    finally:
+        client.app.state.http = real_http
+    assert body["status"]["collection"]["publish_seconds"] == 60 and "_rid" not in body["status"]
+    assert [n["network"]["name"] for n in body["networks"]] == ["Luca", "Home"], "most recent first"
+    assert [e["kind"] for e in body["events"]] == ["port_scan", "new_device"]
+    since = next(q for q in queries if "net_event" in q["query"])["parameters"][0]["value"]
+    assert body and since > 0
+    assert client.get("/v1/admin/sentinel").status_code == 401

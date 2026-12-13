@@ -1,0 +1,387 @@
+"""Sentinel alerts: media storage backends, photo uploads, signed photo URLs, live view,
+dashboard settings for the Pi and the µg/m³ filter (all offline)."""
+
+from __future__ import annotations
+
+import json
+import time
+from datetime import datetime, timezone
+from types import SimpleNamespace
+from urllib.parse import parse_qs, unquote, urlsplit
+
+import httpx
+import pytest
+
+from app import media
+from app.tools import air
+from tests.test_gateway import client  # noqa: F401  (fixture)
+
+COSMOS_KEY = "dsZQi3KtZmCv1ljt3VNWNm7sQUF1y5rJfC6kv5JiwvW0EndXdDku/dkKBp8/ufDToSxLkbt0sm4n0mDvkzjMyA=="
+AZURE_KEY = "dGhpcyBpcyBhIHRlc3Qga2V5IGZvciB0aGUgc2lnbmF0dXJlIGNoZWNr"
+JPEG = b"\xff\xd8\xff\xe0" + b"fake jpeg" * 10
+ADMIN = {"X-API-Key": "secret"}
+DEVICE = {"X-Device-Key": "pi-key"}
+
+
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"
+
+
+# ---------------------------------------------------------------- signatures
+
+
+def test_azure_shared_key_matches_sdk():
+    # Expected values computed with azure-storage-blob 12.31's SharedKeyCredentialPolicy.
+    date = "Sun, 13 Dec 2026 10:15:30 GMT"
+    put = media.azure_string_to_sign(
+        "PUT", "sentinelmedia", "/sentinel-alerts/sentinel-pi/alerts/motion-20261213-101530.jpg", {},
+        {"x-ms-date": date, "x-ms-version": "2023-11-03", "x-ms-blob-type": "BlockBlob",
+         "Content-Type": "image/jpeg", "Content-Length": "123456"})
+    assert media.azure_authorization("sentinelmedia", AZURE_KEY, put) == \
+        "SharedKey sentinelmedia:Y2013X9pS/xwEM2kn5cp3UT1HcLnDIK743hMIz7iTFY="
+    create = media.azure_string_to_sign("PUT", "sentinelmedia", "/sentinel-alerts", {"restype": "container"},
+                                        {"x-ms-date": date, "x-ms-version": "2023-11-03", "Content-Length": "0"})
+    assert media.azure_authorization("sentinelmedia", AZURE_KEY, create) == \
+        "SharedKey sentinelmedia:BAKw9DnjusD1jyIkiSbMV6m9WKs1r8/p7vz5Wtqs8+8="
+
+
+@pytest.mark.parametrize("url,region,signature", [
+    ("https://my-alerts.s3.eu-central-1.amazonaws.com/sentinel-pi/alerts/motion-20261213-101530.jpg",
+     "eu-central-1", "e8e66e7bcd30cdd973926015d9bdb4f131a2215ac352ad4a3e37fde34ee572b7"),
+    ("https://0123456789abcdef.r2.cloudflarestorage.com/alerts/sentinel-pi/alerts/motion-20261213-101530.jpg",
+     "auto", "c22719dbcf2323e0913a5eed6ff230d78c29b4701543e5ed0702d794c5b075f6"),
+])
+def test_sigv4_matches_botocore(url, region, signature):
+    # Expected values computed with botocore 1.44's S3SigV4Auth.
+    h = media.sigv4_headers("PUT", url, region, "AKIAIOSFODNN7EXAMPLE", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+                            b"\xff\xd8\xff\xe0fake jpeg", {"Content-Type": "image/jpeg"},
+                            datetime(2026, 12, 13, 10, 15, 30, tzinfo=timezone.utc))
+    assert h["Authorization"].endswith(
+        f"SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date, Signature={signature}")
+    assert h["x-amz-date"] == "20261213T101530Z"
+
+
+# ---------------------------------------------------------------- media stores
+
+
+def store_settings(**values) -> SimpleNamespace:
+    base = dict(media_storage="azure", azure_storage_connection_string="", azure_storage_account="",
+                azure_storage_key="", azure_storage_container="sentinel-alerts", s3_bucket="", s3_region="eu-central-1",
+                s3_access_key_id="", s3_secret_access_key="", s3_endpoint="", r2_account_id="", r2_bucket="",
+                r2_access_key_id="", r2_secret_access_key="", media_local_dir="/tmp/unused")
+    return SimpleNamespace(**{**base, **values})
+
+
+@pytest.mark.anyio
+async def test_azure_store_creates_its_container_once_and_reads_back():
+    blobs: dict[str, bytes] = {}
+    containers: set[str] = set()
+    seen = []
+
+    def handler(request: httpx.Request):
+        seen.append((request.method, request.url.path, request.url.query.decode()))
+        assert request.headers["authorization"].startswith("SharedKey sentinelmedia:")
+        assert request.headers["x-ms-version"] == media.AZURE_VERSION
+        container, _, blob = request.url.path.lstrip("/").partition("/")
+        if request.url.params.get("restype") == "container":
+            containers.add(container)
+            return httpx.Response(201)
+        if container not in containers:
+            return httpx.Response(404, headers={"x-ms-error-code": "ContainerNotFound"})
+        if request.method == "PUT":
+            assert request.headers["x-ms-blob-type"] == "BlockBlob"
+            blobs[blob] = request.content
+            return httpx.Response(201)
+        return httpx.Response(200, content=blobs[blob]) if blob in blobs else \
+            httpx.Response(404, headers={"x-ms-error-code": "BlobNotFound"})
+
+    s = store_settings(azure_storage_connection_string=(
+        f"DefaultEndpointsProtocol=https;AccountName=sentinelmedia;AccountKey={AZURE_KEY};"
+        "EndpointSuffix=core.windows.net"))
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        store = media.build(s, http)
+        assert isinstance(store, media.AzureBlobStore)
+        assert store.endpoint == "https://sentinelmedia.blob.core.windows.net"
+        await store.put("sentinel-pi/alerts/motion-20261213-101530.jpg", JPEG, "image/jpeg")
+        await store.put("sentinel-pi/alerts/motion-20261213-101531.jpg", JPEG, "image/jpeg")
+        assert await store.get("sentinel-pi/alerts/motion-20261213-101530.jpg") == JPEG
+        assert await store.get("sentinel-pi/alerts/missing.jpg") is None
+    assert [m for m, _, q in seen if q == "restype=container"] == ["PUT"], "the container is created once"
+
+
+@pytest.mark.anyio
+async def test_s3_and_r2_urls_and_errors():
+    seen = []
+
+    def handler(request: httpx.Request):
+        seen.append(str(request.url))
+        assert request.headers["authorization"].startswith("AWS4-HMAC-SHA256 Credential=")
+        if request.url.path.endswith("missing.jpg"):
+            return httpx.Response(404, text="<Error><Code>NoSuchKey</Code></Error>")
+        if request.url.path.endswith("denied.jpg"):
+            return httpx.Response(403, text="<Error><Code>AccessDenied</Code></Error>")
+        return httpx.Response(200, content=JPEG if request.method == "GET" else b"")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        aws = media.build(store_settings(media_storage="s3", s3_bucket="my-alerts", s3_access_key_id="AK",
+                                         s3_secret_access_key="SK"), http)
+        await aws.put("pi/alerts/a.jpg", JPEG, "image/jpeg")
+        dotted = media.S3Store.aws(store_settings(s3_bucket="my.alerts", s3_access_key_id="AK",
+                                                  s3_secret_access_key="SK"), http)
+        await dotted.put("pi/alerts/a.jpg", JPEG, "image/jpeg")
+        r2 = media.build(store_settings(media_storage="r2", r2_account_id="acc123", r2_bucket="alerts",
+                                        r2_access_key_id="AK", r2_secret_access_key="SK"), http)
+        assert await r2.get("pi/alerts/a.jpg") == JPEG
+        assert await r2.get("pi/alerts/missing.jpg") is None
+        with pytest.raises(media.MediaError, match="Cloudflare R2 answered 403 AccessDenied"):
+            await r2.get("pi/alerts/denied.jpg")
+    assert seen[:3] == ["https://my-alerts.s3.eu-central-1.amazonaws.com/pi/alerts/a.jpg",
+                        "https://s3.eu-central-1.amazonaws.com/my.alerts/pi/alerts/a.jpg",
+                        "https://acc123.r2.cloudflarestorage.com/alerts/pi/alerts/a.jpg"]
+
+
+@pytest.mark.anyio
+async def test_mirror_writes_everywhere_and_reads_the_first_copy(tmp_path):
+    first, second = media.LocalStore(tmp_path / "a"), media.LocalStore(tmp_path / "b")
+    mirror = media.MirrorStore([first, second])
+    await mirror.put("pi/alerts/x.jpg", JPEG, "image/jpeg")
+    assert (tmp_path / "a/pi/alerts/x.jpg").read_bytes() == JPEG == (tmp_path / "b/pi/alerts/x.jpg").read_bytes()
+    (tmp_path / "a/pi/alerts/x.jpg").unlink()
+    assert await mirror.get("pi/alerts/x.jpg") == JPEG, "falls back to the second copy"
+
+    class Broken:
+        name = "broken"
+
+        async def put(self, *a):
+            raise media.MediaError("answered 500")
+
+    with pytest.raises(media.MediaError, match="broken: answered 500"):
+        await media.MirrorStore([first, Broken()]).put("pi/alerts/y.jpg", JPEG, "image/jpeg")
+
+
+def test_build_explains_what_is_missing(tmp_path):
+    with pytest.raises(media.MediaError, match="AZURE_STORAGE_CONNECTION_STRING"):
+        media.build(store_settings(), None)
+    with pytest.raises(media.MediaError, match="S3_BUCKET"):
+        media.build(store_settings(media_storage="s3"), None)
+    with pytest.raises(media.MediaError, match="unknown MEDIA_STORAGE backend 'gcs'"):
+        media.build(store_settings(media_storage="gcs"), None)
+    both = media.build(store_settings(media_storage="local, r2", media_local_dir=str(tmp_path), r2_account_id="a",
+                                      r2_bucket="b", r2_access_key_id="c", r2_secret_access_key="d"), None)
+    assert both.name == "local+r2"
+    for bad in ("../etc/passwd", "/abs.jpg", "a//b.jpg", "a/./b.jpg", "a\\b.jpg", ""):
+        with pytest.raises(ValueError):
+            media.check_key(bad)
+
+
+# ---------------------------------------------------------------- endpoints
+
+
+class FakeCosmos:
+    """Enough of the Cosmos DB REST API for these endpoints: queries by type, point reads, upserts."""
+
+    def __init__(self):
+        self.docs: dict[str, dict] = {}
+        self.writes: list[dict] = []
+        self.read_only = False
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        assert unquote(request.headers["authorization"]).startswith("type=master&ver=1.0&sig=")
+        assert request.headers["x-ms-documentdb-partitionkey"] == '["sentinel-pi"]'
+        path = request.url.path
+        if request.method == "GET":
+            doc = self.docs.get(path.rsplit("/", 1)[1])
+            return httpx.Response(200, json=doc) if doc else httpx.Response(404, json={"code": "NotFound"})
+        body = json.loads(request.content)
+        if request.headers.get("x-ms-documentdb-is-upsert") == "True":
+            if self.read_only:
+                return httpx.Response(403, json={"code": "Forbidden"})
+            self.writes.append(body)
+            self.docs[body["id"]] = body
+            return httpx.Response(200, json=body)
+        doc_type = body["query"].split("c.type = '")[1].split("'")[0]
+        since = next((p["value"] for p in body["parameters"] if p["name"] == "@since"), 0)
+        found = [{**d, "_rid": "x"} for d in self.docs.values() if d.get("type") == doc_type
+                 and (d.get("ts", 0) >= since or d.get("active") is True)]
+        return httpx.Response(200, json={"Documents": found})
+
+
+@pytest.fixture
+def sentinel_app(client, monkeypatch, tmp_path):  # noqa: F811
+    s = client.app.state.settings
+    for name, value in (("cosmos_endpoint", "https://acct.documents.azure.com:443/"), ("cosmos_key", COSMOS_KEY),
+                        ("sentinel_device_key", "pi-key"), ("media_storage", "local"),
+                        ("media_local_dir", str(tmp_path / "media"))):
+        monkeypatch.setattr(s, name, value)
+    cosmos = FakeCosmos()
+    real = client.app.state.http
+    client.app.state.http = httpx.AsyncClient(transport=httpx.MockTransport(cosmos.handler))
+    client.app.state.media = None
+    yield client, cosmos, tmp_path / "media"
+    client.app.state.http = real
+
+
+def test_photo_upload_needs_the_device_key_and_a_jpeg(sentinel_app, monkeypatch):
+    client, _, folder = sentinel_app
+    url = "/v1/sentinel/alerts/motion-20261213-101530/image"
+    assert client.put(url, content=JPEG).status_code == 401
+    assert client.put(url, content=JPEG, headers={"X-Device-Key": "secret"}).status_code == 401, "not the API key"
+    assert client.put(url, content=b"<html>", headers=DEVICE).status_code == 415
+    assert client.put("/v1/sentinel/alerts/..%2Fx/image", content=JPEG, headers=DEVICE).status_code in (400, 404)
+    assert client.put("/v1/sentinel/alerts/report-1/image", content=JPEG, headers=DEVICE).status_code == 400
+    monkeypatch.setattr(client.app.state.settings, "max_image_bytes", 50)
+    assert client.put(url, content=JPEG, headers=DEVICE).status_code == 413
+    monkeypatch.setattr(client.app.state.settings, "max_image_bytes", 8 << 20)
+
+    r = client.put(url, content=JPEG, headers=DEVICE)
+    assert r.status_code == 200 and r.json()["stored"] == "sentinel-pi/alerts/motion-20261213-101530.jpg"
+    assert client.put(url + "?variant=thumb", content=JPEG[:20], headers=DEVICE).status_code == 200
+    assert (folder / "sentinel-pi/alerts/motion-20261213-101530.thumb.jpg").read_bytes() == JPEG[:20]
+
+    monkeypatch.setattr(client.app.state.settings, "sentinel_device_key", "")
+    assert client.put(url, content=JPEG, headers=DEVICE).status_code == 503
+
+
+def test_storage_not_set_up_is_explained(sentinel_app, monkeypatch):
+    client, _, _ = sentinel_app
+    monkeypatch.setattr(client.app.state.settings, "media_storage", "azure")
+    r = client.put("/v1/sentinel/alerts/motion-20261213-101530/image", content=JPEG, headers=DEVICE)
+    assert r.status_code == 503 and "AZURE_STORAGE_CONNECTION_STRING" in r.json()["detail"]
+
+
+def test_alert_gallery_uses_signed_photo_urls(sentinel_app):
+    client, cosmos, _ = sentinel_app
+    now = int(time.time())
+    for i, alert_id in enumerate(("motion-20261213-101530", "motion-20261213-111530")):
+        cosmos.docs[f"sentinel-pi-{alert_id}"] = {"id": f"sentinel-pi-{alert_id}", "type": "motion_alert",
+                                                  "alert_id": alert_id, "ts": now - 600 + i, "score": 4.2}
+    cosmos.docs["old"] = {"id": "old", "type": "motion_alert", "alert_id": "motion-20200101-000000", "ts": 5}
+    client.put("/v1/sentinel/alerts/motion-20261213-101530/image?variant=thumb", content=JPEG, headers=DEVICE)
+
+    assert client.get("/v1/admin/sentinel/alerts").status_code == 401
+    alerts = client.get("/v1/admin/sentinel/alerts?hours=24", headers=ADMIN).json()["alerts"]
+    assert [a["alert_id"] for a in alerts] == ["motion-20261213-111530", "motion-20261213-101530"], "newest first"
+    assert "_rid" not in alerts[0]
+    thumb = alerts[1]["thumb_url"]
+    assert thumb.startswith("/v1/admin/sentinel/alerts/motion-20261213-101530/image?variant=thumb&exp=")
+
+    r = client.get(thumb)  # an <img> sends no API key: the signature is the permission
+    assert r.status_code == 200 and r.content == JPEG and r.headers["content-type"] == "image/jpeg"
+    q = parse_qs(urlsplit(thumb).query)
+    base = "/v1/admin/sentinel/alerts/motion-20261213-101530/image"
+    assert client.get(f"{base}?variant=full&exp={q['exp'][0]}&sig={q['sig'][0]}").status_code == 401, \
+        "a thumbnail's signature does not open the full photo"
+    assert client.get(f"{base}?variant=thumb&exp={q['exp'][0]}&sig={'0' * 40}").status_code == 401
+    assert client.get(f"{base}?variant=thumb&exp={now - 10}&sig={q['sig'][0]}").status_code == 401
+    assert client.get(f"{base}?variant=thumb", headers=ADMIN).status_code == 200
+    assert client.get(alerts[0]["image_url"]).status_code == 404, "photo not uploaded yet"
+
+
+def test_alarm_list_includes_ongoing_alarms(sentinel_app):
+    client, cosmos, _ = sentinel_app
+    now = int(time.time())
+    cosmos.docs["a1"] = {"id": "a1", "type": "pm_alarm", "ts": now - 3600, "metric": "pm25", "active": False,
+                         "peak": 61.0}
+    cosmos.docs["a2"] = {"id": "a2", "type": "pm_alarm", "ts": now - 90 * 86400, "metric": "pm10", "active": True}
+    cosmos.docs["a3"] = {"id": "a3", "type": "pm_alarm", "ts": now - 90 * 86400, "metric": "pm10", "active": False}
+    alarms = client.get("/v1/admin/sentinel/alarms?days=30", headers=ADMIN).json()["alarms"]
+    assert [a["id"] for a in alarms] == ["a1", "a2"]
+
+
+def test_settings_reach_the_pi_once_and_quick_edits_are_merged(sentinel_app):
+    client, cosmos, _ = sentinel_app
+    now = int(time.time())
+    cosmos.docs["sentinel-pi-status"] = {
+        "id": "sentinel-pi-status", "type": "pi_status", "ts": now - 30, "camera_mode": "auto",
+        "alerts": {"armed": True, "motion_sensitivity": "medium", "pm25_alarm": None, "remote_rev": 0},
+        "collection": {"publish_seconds": 60, "working_period_min": 0}, "channels": {"telegram": False},
+        "agents": [{"agent": "camera", "state": "running", "motion": "watching"}]}
+
+    view = client.get("/v1/admin/sentinel/settings", headers=ADMIN).json()
+    assert view["online"] and view["settings"]["armed"] is True and view["pending"] is None
+    assert view["settings"]["publish_seconds"] == 60 and view["camera"]["motion"] == "watching"
+
+    view = client.put("/v1/admin/sentinel/settings", json={"armed": False}, headers=ADMIN).json()
+    assert view["pending"] == {"armed": False}
+    first = cosmos.docs["sentinel-pi-cmd-settings"]
+    assert first["deviceId"] == "sentinel-pi" and first["values"] == {"armed": False}
+
+    # Before the Pi applied it: both changes travel together.
+    client.put("/v1/admin/sentinel/settings", json={"pm25_alarm": 35.04}, headers=ADMIN)
+    second = cosmos.docs["sentinel-pi-cmd-settings"]
+    assert second["values"] == {"armed": False, "pm25_alarm": 35.0} and second["rev"] > first["rev"]
+
+    # The Pi applied it (and reports the revision): the next change is sent alone.
+    cosmos.docs["sentinel-pi-status"]["alerts"].update(armed=False, pm25_alarm=35.0, remote_rev=second["rev"])
+    view = client.put("/v1/admin/sentinel/settings", json={"pm25_alarm": None, "camera_mode": "night"},
+                      headers=ADMIN).json()
+    assert cosmos.docs["sentinel-pi-cmd-settings"]["values"] == {"pm25_alarm": None, "camera_mode": "night"}
+    assert view["settings"]["pm25_alarm"] == 35.0 and view["pending"]["pm25_alarm"] is None
+
+    for bad in ({"armed": None}, {"motion_sensitivity": "max"}, {"pm25_alarm": 0}, {"lights_minutes": 500},
+                {"publish_seconds": 5}, {"unknown": 1}, {}):
+        assert client.put("/v1/admin/sentinel/settings", json=bad, headers=ADMIN).status_code == 422, bad
+
+    cosmos.read_only = True
+    r = client.put("/v1/admin/sentinel/settings", json={"armed": True}, headers=ADMIN)
+    assert r.status_code == 502 and "read-write key" in r.json()["detail"]
+
+
+def test_live_view(sentinel_app):
+    client, cosmos, _ = sentinel_app
+    assert client.get("/v1/admin/sentinel/live/frame", headers=ADMIN).status_code == 204
+
+    r = client.post("/v1/admin/sentinel/live", json={"seconds": 90}, headers=ADMIN).json()
+    assert r["live_until"] == pytest.approx(time.time() + 90, abs=5)
+    assert cosmos.docs["sentinel-pi-cmd-live"]["live_until"] == r["live_until"]
+    assert client.post("/v1/admin/sentinel/live", json={"seconds": 9999}, headers=ADMIN).status_code == 422
+
+    assert client.put("/v1/sentinel/live", content=JPEG).status_code == 401
+    client.put("/v1/sentinel/live", content=JPEG, headers={**DEVICE, "X-Frame-Time": "1765620930.5"})
+    frame = client.get("/v1/admin/sentinel/live/frame?after=0", headers=ADMIN)
+    assert frame.status_code == 200 and frame.content == JPEG
+    assert frame.headers["x-frame-seq"] == "1" and frame.headers["x-frame-time"] == "1765620930.500"
+    assert client.get("/v1/admin/sentinel/live/frame?after=1", headers=ADMIN).status_code == 204
+    assert client.get("/v1/admin/sentinel/live/frame?after=7", headers=ADMIN).status_code == 200, \
+        "the gateway restarted and counts from 1 again"
+
+    assert client.post("/v1/admin/sentinel/live", json={"seconds": 0}, headers=ADMIN).json()["live_until"] == 0
+    assert cosmos.docs["sentinel-pi-cmd-live"]["live_until"] == 0
+
+
+# ---------------------------------------------------------------- µg/m³ filter
+
+
+def test_value_filter_counts_time_not_just_readings():
+    rows = [{"ts": t * 60, "pm25": v, "pm10": v * 2} for t, v in enumerate([5, 40, 45, 8, 50])]
+    rows.append({"ts": 5 * 60 + 7200, "pm25": 60, "pm10": 90})  # after a 2-hour gap (Pi offline)
+    f = air.value_filter(rows, "pm25", 35, None)
+    assert f["count"] == 4 and [r["pm25"] for r in f["rows"]] == [60, 50, 45, 40], "newest first"
+    # 40, 45: 1 min each; 50: capped at 2 x the usual gap; 60: the usual gap
+    assert f["minutes"] == 5
+    assert air.value_filter(rows, "pm10", 10, 20)["count"] == 2
+    assert air.value_filter(rows, "pm25", 35, None, limit=2)["truncated"] is True
+
+
+def test_air_endpoint_time_range_and_value_filter(sentinel_app, monkeypatch):
+    client, _, _ = sentinel_app
+    calls = []
+
+    async def fake_between(http, settings, since, until=None):
+        calls.append((since, until))
+        return [{"ts": since + i * 60, "pm25": float(i), "pm10": 2.0 * i} for i in range(1, 60)]
+
+    monkeypatch.setattr(air, "air_between", fake_between)
+    end = int(time.time()) - 86400
+    body = client.get(f"/v1/air?start={end - 7200}&end={end}&min=50", headers=ADMIN).json()
+    assert calls == [(end - 7200, end)] and body["hours"] == 2
+    assert body["filter"]["count"] == 10 and body["filter"]["rows"][0]["pm25"] == 59.0
+    body = client.get(f"/v1/air?start={end - 7200}&end={end}&metric=pm10&min=10&max=20", headers=ADMIN).json()
+    assert len(calls) == 1, "a new µg/m³ filter on the same range reuses the readings"
+    assert body["filter"]["count"] == 6 and body["filter"]["metric"] == "pm10"
+    assert "filter" not in client.get("/v1/air?hours=3", headers=ADMIN).json()
+
+    assert client.get(f"/v1/air?start={end}&end={end - 10}", headers=ADMIN).status_code == 400
+    assert client.get(f"/v1/air?start={end - 40 * 86400}&end={end}", headers=ADMIN).status_code == 400
+    assert client.get("/v1/air?hours=3&min=20&max=10", headers=ADMIN).status_code == 400

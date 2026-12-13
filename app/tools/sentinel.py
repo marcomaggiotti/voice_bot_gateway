@@ -1,0 +1,141 @@
+"""The Raspberry Pi sentinel's status, alerts and network results, in Azure Cosmos DB.
+
+The Pi (repo sentinel_sensor_gear) writes, in the same container as the air readings:
+  pi_status     its agents' health, settings and alert channels (every minute)
+  motion_alert  one per movement the camera saw (the photo itself is in the media storage)
+  pm_alarm      one per PM2.5 / PM10 alarm: start, end, peak
+  net_summary   per network with cloud sync on: devices, open ports, findings, counts
+  net_event     per network with cloud sync on: what changed (new device, port opened,
+                a device scanning the network, ARP spoofing...)
+
+The gateway cannot reach the Pi, so the dashboard's requests go the other way: the gateway
+writes them as documents, which the Pi reads every few seconds:
+  <device>-cmd-settings  {"rev": n, "values": {...}}  settings changed in the dashboard
+  <device>-cmd-live      {"live_until": t}            live view until t
+"""
+
+from __future__ import annotations
+
+import time
+
+import httpx
+
+from app.tools.air import query, read_doc, upsert_doc
+
+EVENT_DAYS = 7
+ONLINE_SECONDS = 180  # the Pi uploads its status every minute
+LIVE_MAX_SECONDS = 300
+# The settings the dashboard can change, with the Pi's own limits (sentinel/alert_settings.py,
+# sentinel/collection.py, sentinel/camera_control.py).
+ALERT_FIELDS = ("armed", "motion_sensitivity", "lights_on_motion", "lights_minutes", "lights_only_at_night",
+                "pm25_alarm", "pm10_alarm")
+OTHER_FIELDS = ("camera_mode", "publish_seconds", "working_period_min")
+
+
+def _clean(doc: dict) -> dict:
+    return {k: v for k, v in doc.items() if not k.startswith("_")}  # drop Cosmos system fields
+
+
+async def _docs(http: httpx.AsyncClient, settings, sql: str, parameters: list[dict]) -> list[dict]:
+    return await query(http, settings.cosmos_endpoint, settings.cosmos_key, settings.cosmos_database,
+                       settings.cosmos_container, settings.air_device_id, sql, parameters)
+
+
+async def overview(http: httpx.AsyncClient, settings, now: float | None = None) -> dict:
+    since = int((now or time.time()) - EVENT_DAYS * 86400)
+    status = await _docs(http, settings, "SELECT * FROM c WHERE c.type = 'pi_status'", [])
+    summaries = await _docs(http, settings, "SELECT * FROM c WHERE c.type = 'net_summary'", [])
+    events = await _docs(
+        http, settings,
+        "SELECT c.network_id, c.ts, c.severity, c.kind, c.message, c.ip, c.mac FROM c"
+        " WHERE c.type = 'net_event' AND c.ts >= @since",
+        [{"name": "@since", "value": since}],
+    )
+    return {
+        "device_id": settings.air_device_id,
+        "status": _clean(status[0]) if status else None,
+        "networks": sorted((_clean(d) for d in summaries), key=lambda d: d.get("ts", 0), reverse=True),
+        "events": sorted(events, key=lambda e: e["ts"], reverse=True)[:200],
+    }
+
+
+async def motion_alerts(http: httpx.AsyncClient, settings, since: int, limit: int = 300) -> list[dict]:
+    rows = await _docs(http, settings, "SELECT * FROM c WHERE c.type = 'motion_alert' AND c.ts >= @since",
+                       [{"name": "@since", "value": since}])
+    return sorted((_clean(r) for r in rows), key=lambda r: r["ts"], reverse=True)[:limit]
+
+
+async def pm_alarms(http: httpx.AsyncClient, settings, since: int, limit: int = 300) -> list[dict]:
+    """Alarms that started since `since`, plus any still going on."""
+    rows = await _docs(http, settings,
+                       "SELECT * FROM c WHERE c.type = 'pm_alarm' AND (c.ts >= @since OR c.active = true)",
+                       [{"name": "@since", "value": since}])
+    return sorted((_clean(r) for r in rows), key=lambda r: r["ts"], reverse=True)[:limit]
+
+
+def _rev(doc: dict | None) -> int:
+    try:
+        return int((doc or {}).get("rev") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _applied_rev(status: dict | None) -> int:
+    return _rev({"rev": ((status or {}).get("alerts") or {}).get("remote_rev")})
+
+
+async def settings_view(http: httpx.AsyncClient, settings, now: float | None = None) -> dict:
+    """The Pi's current settings (as it last reported them) and dashboard changes it has not
+    applied yet."""
+    now = time.time() if now is None else now
+    device = settings.air_device_id
+    status = await read_doc(http, settings, f"{device}-status")
+    command = await read_doc(http, settings, f"{device}-cmd-settings")
+    live = await read_doc(http, settings, f"{device}-cmd-live")
+    current: dict = {}
+    if status:
+        current.update({k: (status.get("alerts") or {}).get(k) for k in ALERT_FIELDS})
+        current.update(status.get("collection") or {})
+        current["camera_mode"] = status.get("camera_mode")
+    pending = None
+    if command and _rev(command) > _applied_rev(status):
+        pending = command.get("values") or {}
+    camera = next((a for a in (status or {}).get("agents", []) if a.get("agent") == "camera"), None)
+    return {
+        "device_id": device,
+        "online": bool(status) and now - float(status.get("ts") or 0) < ONLINE_SECONDS,
+        "status_ts": (status or {}).get("ts"),
+        "settings": current,
+        "pending": pending,
+        "pending_since": command.get("ts") if pending else None,
+        "channels": (status or {}).get("channels") or {},
+        "camera": camera,
+        "live_until": float((live or {}).get("live_until") or 0),
+    }
+
+
+async def request_settings(http: httpx.AsyncClient, settings, changes: dict, now: float | None = None) -> int:
+    """Write a new settings revision for the Pi. Changes it has not applied yet are kept, so two
+    quick edits both arrive; changes already applied are not sent again, so they cannot undo an
+    edit made on the Pi's own page since."""
+    now = time.time() if now is None else now
+    device = settings.air_device_id
+    command = await read_doc(http, settings, f"{device}-cmd-settings")
+    status = await read_doc(http, settings, f"{device}-status")
+    values = dict(command.get("values") or {}) if command and _rev(command) > _applied_rev(status) else {}
+    values.update(changes)
+    rev = max(int(now * 1000), _rev(command) + 1)
+    await upsert_doc(http, settings, {
+        "id": f"{device}-cmd-settings", "type": "command", "rev": rev, "values": values, "ts": int(now),
+        "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)),
+    })
+    return rev
+
+
+async def request_live(http: httpx.AsyncClient, settings, seconds: float, now: float | None = None) -> float:
+    now = time.time() if now is None else now
+    until = now + min(max(seconds, 0), LIVE_MAX_SECONDS) if seconds > 0 else 0.0
+    await upsert_doc(http, settings, {
+        "id": f"{settings.air_device_id}-cmd-live", "type": "command", "live_until": until, "ts": int(now),
+    })
+    return until

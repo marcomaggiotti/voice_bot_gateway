@@ -30,6 +30,65 @@ export type Knowledge = {
   summaries?: { name: string; points_count: number | null }[];
 };
 
+// ---- Raspberry Pi sentinel (air quality, agents, network) ----
+export type Severity = "info" | "low" | "medium" | "high" | "critical";
+export type AirPoint = { ts: number; pm25: number; pm10: number; pm25_max: number; pm10_max: number };
+export type AirStat = { avg: number; max: number } | null;
+export type Metric = "pm25" | "pm10";
+export type AirReading = { ts: number; pm25: number; pm10: number; pm25_max?: number; pm10_max?: number };
+export type AirFilter = {
+  metric: Metric; min: number | null; max: number | null; count: number; minutes: number; share: number;
+  rows: AirReading[]; truncated: boolean;
+};
+export type Air = {
+  device_id: string; hours: number; since: number; until: number; count: number;
+  latest: { ts: number; pm25: number; pm10: number } | null;
+  summary: { pm25: AirStat; pm10: AirStat }; points: AirPoint[]; filter?: AirFilter;
+};
+export type Finding = { severity: Severity; title: string; text: string; links?: string[] };
+export type NetPort = { port: number; proto: string; service: string | null; product: string | null };
+export type NetDevice = {
+  ip: string | null; mac: string; vendor: string | null; hostname: string | null; label: string | null;
+  first_seen: number | null; last_seen: number | null; ports: NetPort[] | null; last_portscan: number | null;
+  findings: Finding[]; worst: Severity | null;
+};
+export type NetSummary = {
+  id: string; ts: number; counts: Record<Severity, number>; devices: NetDevice[];
+  network: { id: string; name: string | null; cidr: string; gateway_ip: string; authorized_owner: string | null;
+             authorized_at: number | null; last_discovery: number | null; last_portscan: number | null };
+};
+export type NetEvent = { network_id: string; ts: number; severity: Severity; kind: string; message: string; ip: string | null; mac: string | null };
+export type PiAgent = { agent: string; state: string; updated?: string; last_error?: string | null; [key: string]: unknown };
+export type Sentinel = {
+  device_id: string;
+  status: { ts: number; collection: { publish_seconds: number; working_period_min: number }; agents: PiAgent[] } | null;
+  networks: NetSummary[]; events: NetEvent[];
+};
+
+// ---- sentinel alerts: movement, PM alarms, settings sent to the Pi, live view ----
+export type MotionAlert = {
+  id: string; alert_id: string; ts: number; time: string; local_time?: string; score?: number;
+  mode?: "day" | "night"; duration?: number | null; recording?: boolean; clip?: boolean;
+  thumb_url?: string; image_url?: string;
+};
+export type PmAlarm = {
+  id: string; alert_id: string; ts: number; metric: Metric; label?: string; threshold: number; start: number;
+  end: number | null; active: boolean; peak: number; peak_ts?: number; value: number; readings: number;
+};
+export type Sensitivity = "low" | "medium" | "high";
+export type CameraMode = "auto" | "day" | "night";
+export type PiSettings = {
+  armed: boolean; motion_sensitivity: Sensitivity; lights_on_motion: boolean; lights_minutes: number;
+  lights_only_at_night: boolean; pm25_alarm: number | null; pm10_alarm: number | null; camera_mode: CameraMode;
+  publish_seconds: number; working_period_min: number;
+};
+export type SentinelSettings = {
+  device_id: string; online: boolean; status_ts: number | null; settings: Partial<PiSettings>;
+  pending: Partial<PiSettings> | null; pending_since: number | null;
+  channels: { telegram?: boolean; gateway?: boolean; lights?: number; motion_detection?: boolean; clips?: boolean };
+  camera: PiAgent | null; live_until: number; live_frame: { seq: number; taken: number | null; received: number | null };
+};
+
 const STORE = "voicebot.session";
 
 export type Session = { url: string; key: string };
@@ -45,8 +104,24 @@ export function saveSession(s: Session | null) {
 
 export class AuthError extends Error {}
 
+/** Absolute URL of a gateway path, e.g. for an <img> with a signed link. */
+export function gatewayUrl(s: Session, path: string): string {
+  return s.url.replace(/\/$/, "") + path;
+}
+
+/** The raw response, for images; only a rejected key is turned into an error. */
+export async function callRaw(s: Session, path: string): Promise<Response> {
+  const res = await fetch(gatewayUrl(s, path), { headers: { "X-API-Key": s.key }, cache: "no-store" });
+  if (res.status === 401) throw new AuthError("The API key was not accepted.");
+  return res;
+}
+
+export function saveSentinelSettings(s: Session, changes: Partial<PiSettings>): Promise<SentinelSettings> {
+  return call<SentinelSettings>(s, "/v1/admin/sentinel/settings", { method: "PUT", body: JSON.stringify(changes) });
+}
+
 export async function call<T>(s: Session, path: string, init: RequestInit = {}): Promise<T> {
-  const res = await fetch(s.url.replace(/\/$/, "") + path, {
+  const res = await fetch(gatewayUrl(s, path), {
     ...init,
     headers: { "X-API-Key": s.key, "Content-Type": "application/json", ...(init.headers || {}) },
   });
