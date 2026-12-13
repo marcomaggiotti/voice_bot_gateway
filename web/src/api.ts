@@ -91,6 +91,16 @@ export type SentinelSettings = {
 
 const STORE = "voicebot.session";
 
+export type MusicColor = { name: string; rgb: [number, number, number] };
+export type MusicStyle = { id: string; label: string; colors: MusicColor[]; hold: number; fade: number; keywords?: string[] };
+export type MusicMatched = "category" | "station" | "title" | "ai" | "default";
+export type MusicSong = { at: number; station: string | null; title: string | null; style: string | null };
+export type NowPlaying = {
+  player: string | null; playing: boolean; paused: boolean; stale: boolean;
+  station: string | null; category: string | null; title: string | null;
+  since: number | null; updated: number | null;
+  style: MusicStyle | null; matched: MusicMatched | null; history: MusicSong[];
+};
 export type Session = { url: string; key: string };
 
 export function loadSession(): Session | null {

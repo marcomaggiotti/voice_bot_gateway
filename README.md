@@ -22,9 +22,10 @@ Raspberry Pi ◀──wav── text-to-speech (OpenAI)
 `web/` is a React app, deployed by the same Blueprint as the static site `voice-bot-dashboard`.
 It asks for the gateway URL and the `ADMIN_API_KEY` when it opens, and keeps them only for that browser tab.
 
-- **Activity:** request counts, errors, answer times and OpenAI token use. Every question the bot
-  received, with the agent that answered, the answer, timings, web searches, and each tool call
-  with its arguments and result. It refreshes every 5 seconds.
+- **Activity:** what Drago's radio is playing, its music style and the colours the LED strip fades
+  through (with a preview). Request counts, errors, answer times and OpenAI token use. Every question
+  the bot received, with the agent that answered, the answer, timings, web searches, and each tool
+  call with its arguments and result. It refreshes every 5 seconds.
 - **Transit:** live departures from the home stop, and current disruptions and accidents.
 - **Air:** PM2.5 / PM10 from the Raspberry Pi's SDS011 (6 h to 30 days, or any range of up to
   31 days), the current values with their European AQI band, and a µg/m³ filter: the readings
@@ -98,6 +99,45 @@ allowed to sleep, so the dashboard asks for it through Cosmos DB: it writes "liv
 the Pi checks every 5 seconds and then sends a frame a second for as long as the Camera tab stays
 open. Frames are kept in memory only. Settings changed in the dashboard travel the same way.
 
+## Music colours for the LED strip
+
+The voice assistant (drago_bot) tells the gateway what its radio plays: the station, its category
+and the song title from the stream. The gateway answers with the music style and a sequence of at
+least three colours. The strip shows each colour for a few seconds and fades into the next, slowly
+for calm music (ambient: 8 s each, 6 s fades) and fast for dance and metal (about 1.5 s each).
+
+| Style | Colours, in order |
+|---|---|
+| Jazz | midnight blue, amber, wine |
+| Blues | deep blue, indigo, steel teal |
+| Soul, funk & R&B | purple, magenta, gold |
+| Rock | red, orange, spotlight |
+| Metal & punk | blood red, ultraviolet, white |
+| Pop | pink, aqua, yellow, violet |
+| Indie & alternative | coral, teal, mustard, lavender |
+| Electronic & dance | electric blue, magenta, cyan, violet |
+| 80s & synth-pop | hot pink, purple, cyan, sunset orange |
+| Hip-hop & rap | gold, purple, red |
+| Reggae | red, gold, green |
+| Latin | red, orange, magenta, yellow |
+| Classical & opera | warm white, gold, crimson |
+| Ambient & chill | teal, soft blue, lavender |
+| Folk, country & acoustic | amber, leaf green, honey |
+| Christmas | red, green, gold, warm white |
+| News & talk | warm white, pale blue, peach |
+| Anything else | blue, purple, teal |
+
+How the style is found, in this order:
+
+1. the station's **category** in Drago's Radio tab, when it names a style (`jazz`, `news`, `80s`, `classical`, ...)
+2. words in the **station's name** ("Radio Swiss Jazz", "groove salad")
+3. a **Christmas song** title ("Last Christmas")
+4. the **AI model** (`ROUTER_MODEL`), from the artist and song: one small request per new song,
+   remembered afterwards. `MUSIC_AI=false` turns this off; those songs then get the last row's colours.
+
+So a station with a category always gets that style's colours, and a station that plays everything
+gets colours for each song. `GET /v1/music/styles` lists the words each style is recognised by.
+
 ## Zurich public transport
 
 The `transit` agent answers "when is the next tram?", "next 11 from Bellevue", "how do I get to
@@ -142,6 +182,9 @@ The `/v1/admin/*` endpoints used by the dashboard accept only `ADMIN_API_KEY`.
 | POST | `/v1/ask` | `{"text": "...", "session_id": "kitchen", "agent": null}` | `{"agent", "answer"}` |
 | POST | `/v1/reset` | form `session_id` | clears that conversation |
 | GET | `/v1/agents` | none | agents the router can choose |
+| PUT | `/v1/music/now-playing` | `{"player": "drago", "playing": true, "paused": false, "station": "jazz", "category": null, "title": "Miles Davis - So What"}` | the music `style`: `id`, `label`, `colors` (at least 3: `name`, `rgb`), `hold` and `fade` seconds; `null` while nothing plays |
+| GET | `/v1/music/now-playing?player=drago` | none | the same, plus the last 10 songs (`history`). A player that hasn't reported for 3 minutes counts as stopped |
+| GET | `/v1/music/styles` | none | every style, its colours and the words it is recognised by |
 | GET | `/v1/air?hours=24` | none | PM2.5 / PM10 from Cosmos DB: `latest`, `summary`, `points`. `start`/`end` (unix time) instead of `hours`; `metric=pm25\|pm10&min=&max=` adds `filter`: the readings in that µg/m³ range, their count and duration |
 | GET | `/air` | none | the air quality chart page |
 | GET | `/v1/admin/sentinel` | none | the Pi's status, network summaries and events (admin key) |

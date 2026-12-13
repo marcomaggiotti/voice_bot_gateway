@@ -6,6 +6,11 @@ Bot endpoints (X-API-Key: GATEWAY_API_KEY or ADMIN_API_KEY)
                             or JSON with ?reply=json
   POST /v1/reset            forget a session's conversation
   GET  /v1/agents           the agents the router can pick from
+  PUT  /v1/music/now-playing   {"player", "playing", "paused", "station", "category", "title"}:
+                            what the radio plays; answers with its music style and the colours
+                            for the LED strip (at least 3, shown one after the other, fading)
+  GET  /v1/music/now-playing?player=   the same, for the dashboard or another device
+  GET  /v1/music/styles     every style with its colours and timings
 
 Dashboard endpoints (X-API-Key: ADMIN_API_KEY)
   GET  /v1/admin/overview   stats, settings and service status
@@ -65,7 +70,7 @@ from app.agents import Orchestrator
 from app.config import Settings, get_settings
 from app.memory import ConversationMemory
 from app.runtime import RuntimeSettings
-from app.tools import air, knowledge, sentinel, transit
+from app.tools import air, knowledge, music, sentinel, transit
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log = logging.getLogger("gateway")
@@ -90,6 +95,8 @@ async def lifespan(app: FastAPI):
     app.state.air_rows = OrderedDict()
     app.state.live = {"seq": 0, "ts": 0.0, "received": 0.0, "data": b""}
     app.state.media = None
+    app.state.music = music.NowPlaying()
+    app.state.music_styles = music.Classifier()
     app.state.orchestrator = Orchestrator(
         settings, openai, http,
         ConversationMemory(settings.memory_turns, settings.memory_ttl_seconds), runtime,
@@ -181,6 +188,43 @@ async def ask(
     finally:
         log_.finish(trace, token)
     return AskResponse(session_id=body.session_id, agent=agent, answer=answer, request_id=trace.id)
+
+
+class NowPlayingReport(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    player: str = Field(default="drago", min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
+    playing: bool
+    paused: bool = False
+    station: str | None = Field(default=None, max_length=200)
+    category: str | None = Field(default=None, max_length=100)
+    title: str | None = Field(default=None, max_length=300)
+
+
+@app.put("/v1/music/now-playing", dependencies=[Auth])
+async def report_now_playing(request: Request, body: NowPlayingReport) -> dict:
+    """The radio's player says what it plays; the answer is the style and colours for its LED strip."""
+    station = (body.station or "").strip() or None
+    category = (body.category or "").strip() or None
+    title = (body.title or "").strip() or None
+    style = matched = None
+    if body.playing and not body.paused:
+        style, matched = await request.app.state.music_styles.classify(
+            request.app.state.openai, request.app.state.settings, station, category, title)
+    now_playing = request.app.state.music
+    now_playing.report(body.player, body.playing, body.paused, station, category, title, style, matched)
+    return now_playing.view(body.player)
+
+
+@app.get("/v1/music/now-playing", dependencies=[Auth])
+async def get_now_playing(
+    request: Request, player: str | None = Query(None, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
+) -> dict:
+    return request.app.state.music.view(player)
+
+
+@app.get("/v1/music/styles", dependencies=[Auth])
+async def music_styles() -> dict:
+    return {"styles": [{**music.style_view(s), "keywords": list(s.keywords)} for s in music.STYLES]}
 
 
 @app.post("/v1/reset", dependencies=[Auth])

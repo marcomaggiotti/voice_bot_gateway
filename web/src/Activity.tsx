@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { ViewProps } from "./App";
 import { Overview, RequestLog } from "./api";
 import { ago, compact, seconds, usePoll } from "./hooks";
+import NowPlaying from "./NowPlaying";
 
 export default function Activity({ session, onAuthError }: ViewProps) {
   const overview = usePoll<Overview>(session, "/v1/admin/overview", 10000, onAuthError);
@@ -13,6 +14,7 @@ export default function Activity({ session, onAuthError }: ViewProps) {
   return (
     <div className="stack">
       {(overview.error || requests.error) && <p className="error">{overview.error || requests.error}</p>}
+      <NowPlaying session={session} onAuthError={onAuthError} />
       {stats && (
         <section className="tiles">
           <Tile label="Requests" value={compact(stats.requests)} note={`since ${new Date(stats.since).toLocaleString()}`} />
