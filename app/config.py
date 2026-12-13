@@ -62,7 +62,9 @@ class Settings(BaseSettings):
     transit_alerts_url: str = "https://api.opentransportdata.swiss/la/gtfs-sa"
 
     # ---- air quality (Raspberry Pi SDS011, stored in Azure Cosmos DB) ---
-    # Account URI and a READ-ONLY key (Azure portal → Cosmos DB → Keys → Read-only keys).
+    # Account URI and key (Azure portal → Cosmos DB → Keys). The read-write key lets the
+    # dashboard send requests to the Pi (settings, live view); with a read-only key everything
+    # else works.
     cosmos_endpoint: str = ""
     cosmos_key: str = ""
     cosmos_database: str = "sentinel"
@@ -72,6 +74,31 @@ class Settings(BaseSettings):
     # true: /air and /v1/air need no API key (the readings are not secret, but the page is
     # then open to anyone with the URL).
     air_public: bool = False
+
+    # ---- Raspberry Pi sentinel: alert photos and live view ---------------
+    # Key the Pi sends in X-Device-Key to upload alert photos and live frames
+    # (GATEWAY_DEVICE_KEY on the Pi). Empty refuses the uploads.
+    sentinel_device_key: str = ""
+    # Where alert photos are kept: azure, s3, r2 or local. Several, comma-separated, keep a copy
+    # in each; the first one serves the dashboard.
+    media_storage: str = "azure"
+    azure_storage_connection_string: str = ""
+    azure_storage_account: str = ""
+    azure_storage_key: str = ""
+    azure_storage_container: str = "sentinel-alerts"
+    s3_bucket: str = ""
+    s3_region: str = "eu-central-1"
+    s3_access_key_id: str = ""
+    s3_secret_access_key: str = ""
+    # Another S3-compatible service (MinIO, Backblaze...); empty = AWS.
+    s3_endpoint: str = ""
+    r2_account_id: str = ""
+    r2_bucket: str = ""
+    r2_access_key_id: str = ""
+    r2_secret_access_key: str = ""
+    # Development only: a Render instance's disk is wiped on every deploy.
+    media_local_dir: str = "/tmp/voice-gateway/media"
+    max_image_bytes: int = 8 * 1024 * 1024
 
     activity_capacity: int = 500
     memory_turns: int = 6

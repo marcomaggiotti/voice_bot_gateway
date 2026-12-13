@@ -7,7 +7,8 @@ COSMOS_CONTAINER, partition key /deviceId:
      "pm25": 7.4, "pm10": 12.1, "pm25_max": 8.0, "pm10_max": 13.5, "samples": 58}
 
 This module queries them with the Cosmos DB REST API, so the gateway needs no Azure SDK.
-Use the account's *read-only* key here.
+Reading needs only the account's read-only key; `upsert_doc` (requests from the dashboard to
+the Pi) needs the read-write key.
 """
 
 from __future__ import annotations
@@ -65,14 +66,52 @@ async def query(
     return out
 
 
-async def air_since(http: httpx.AsyncClient, settings, since_ts: int) -> list[dict]:
-    rows = await query(
-        http, settings.cosmos_endpoint, settings.cosmos_key, settings.cosmos_database,
-        settings.cosmos_container, settings.air_device_id,
-        f"SELECT {FIELDS} FROM c WHERE c.type = 'air' AND c.ts >= @since",
-        [{"name": "@since", "value": since_ts}],
-    )
+def _doc_headers(key: str, verb: str, link: str, partition_key: str) -> dict[str, str]:
+    date = formatdate(usegmt=True)
+    return {
+        "Authorization": auth_header(key, verb, "docs", link, date),
+        "x-ms-date": date,
+        "x-ms-version": API_VERSION,
+        "x-ms-documentdb-partitionkey": json.dumps([partition_key]),
+    }
+
+
+async def read_doc(http: httpx.AsyncClient, settings, doc_id: str, timeout: float = 20.0) -> dict | None:
+    """Point read of one document of the Pi's partition (1 RU); None if it does not exist."""
+    link = f"dbs/{settings.cosmos_database}/colls/{settings.cosmos_container}/docs/{doc_id}"
+    resp = await http.get(f"{settings.cosmos_endpoint.rstrip('/')}/{link}", timeout=timeout,
+                          headers=_doc_headers(settings.cosmos_key, "get", link, settings.air_device_id))
+    if resp.status_code == 404:
+        return None
+    resp.raise_for_status()
+    return resp.json()
+
+
+async def upsert_doc(http: httpx.AsyncClient, settings, doc: dict, timeout: float = 20.0) -> dict:
+    """Create or replace a document in the Pi's partition (needs the read-write key)."""
+    link = f"dbs/{settings.cosmos_database}/colls/{settings.cosmos_container}"
+    headers = _doc_headers(settings.cosmos_key, "post", link, settings.air_device_id)
+    headers["x-ms-documentdb-is-upsert"] = "True"
+    doc = {**doc, "deviceId": settings.air_device_id}
+    resp = await http.post(f"{settings.cosmos_endpoint.rstrip('/')}/{link}/docs", json=doc, headers=headers,
+                           timeout=timeout)
+    resp.raise_for_status()
+    return resp.json()
+
+
+async def air_between(http: httpx.AsyncClient, settings, since_ts: int, until_ts: int | None = None) -> list[dict]:
+    sql = f"SELECT {FIELDS} FROM c WHERE c.type = 'air' AND c.ts >= @since"
+    params = [{"name": "@since", "value": since_ts}]
+    if until_ts is not None:
+        sql += " AND c.ts <= @until"
+        params.append({"name": "@until", "value": until_ts})
+    rows = await query(http, settings.cosmos_endpoint, settings.cosmos_key, settings.cosmos_database,
+                       settings.cosmos_container, settings.air_device_id, sql, params)
     return sorted(rows, key=lambda r: r["ts"])
+
+
+async def air_since(http: httpx.AsyncClient, settings, since_ts: int) -> list[dict]:
+    return await air_between(http, settings, since_ts)
 
 
 # -------------------------------------------------------------- chart data
@@ -98,6 +137,35 @@ def downsample(rows: list[dict], since_ts: int, until_ts: int, max_points: int =
         }
         for ts, g in sorted(buckets.items())
     ]
+
+
+def durations(rows: list[dict]) -> list[float]:
+    """Seconds each reading stands for: the gap to the next one, capped at twice the usual gap so
+    the Pi being offline does not count. Rows must be sorted by time."""
+    gaps = [b["ts"] - a["ts"] for a, b in zip(rows, rows[1:]) if b["ts"] > a["ts"]]
+    usual = sorted(gaps)[len(gaps) // 2] if gaps else 60
+    usual = min(max(usual, 10), 3600)
+    out = [min(max(b["ts"] - a["ts"], 0), 2 * usual) for a, b in zip(rows, rows[1:])]
+    return out + [usual] if rows else []
+
+
+def value_filter(rows: list[dict], metric: str, low: float | None, high: float | None, limit: int = 500) -> dict:
+    """The readings whose `metric` is within [low, high], newest first, and how long that lasted."""
+    seconds = durations(rows)
+    hits = [(r, d) for r, d in zip(rows, seconds)
+            if r.get(metric) is not None and (low is None or r[metric] >= low) and (high is None or r[metric] <= high)]
+    total = sum(seconds)
+    matched = sum(d for _, d in hits)
+    return {
+        "metric": metric,
+        "min": low,
+        "max": high,
+        "count": len(hits),
+        "minutes": round(matched / 60),
+        "share": round(100 * matched / total, 1) if total else 0.0,
+        "rows": [r for r, _ in reversed(hits[-limit:])],
+        "truncated": len(hits) > limit,
+    }
 
 
 def payload(rows: list[dict], since_ts: int, until_ts: int, device_id: str, hours: float) -> dict:

@@ -59,11 +59,11 @@ def test_air_endpoint(client, monkeypatch):
     monkeypatch.setattr(s, "cosmos_key", KEY)
     seen = {}
 
-    async def fake_since(http, settings, since_ts):
+    async def fake_between(http, settings, since_ts, until_ts=None):
         seen["since"] = since_ts
         return [{"ts": since_ts + 60, "pm25": 4.0, "pm10": 8.0}, {"ts": since_ts + 120, "pm25": 6.0, "pm10": 9.0}]
 
-    monkeypatch.setattr(air, "air_since", fake_since)
+    monkeypatch.setattr(air, "air_between", fake_between)
     assert client.get("/v1/air").status_code == 401
     body = client.get("/v1/air?hours=6", headers={"X-API-Key": "secret"}).json()
     assert body["count"] == 2 and body["latest"]["pm25"] == 6.0 and body["summary"]["pm25"]["avg"] == 5.0

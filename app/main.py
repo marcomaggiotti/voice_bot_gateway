@@ -17,10 +17,23 @@ Dashboard endpoints (X-API-Key: ADMIN_API_KEY)
   GET  /v1/admin/knowledge       qdrant-manager collections
   GET  /v1/admin/sentinel        the Raspberry Pi sentinel: agents, collection frequency,
                                  network devices, findings and events (from Cosmos DB)
+  GET  /v1/admin/sentinel/alerts         movement alerts, with signed photo URLs
+  GET  /v1/admin/sentinel/alerts/{id}/image?variant=full|thumb   a photo (key or signed URL)
+  GET  /v1/admin/sentinel/alarms         PM2.5 / PM10 alarms
+  GET/PUT /v1/admin/sentinel/settings    alert settings, PM alarm thresholds, camera mode,
+                                         collection frequency (sent to the Pi via Cosmos DB)
+  POST /v1/admin/sentinel/live           {"seconds": 90} start or extend the live view; 0 stops
+  GET  /v1/admin/sentinel/live/frame?after=seq   the latest live frame (204 if none newer)
+
+Raspberry Pi uploads (X-Device-Key: SENTINEL_DEVICE_KEY)
+  PUT  /v1/sentinel/alerts/{id}/image?variant=full|thumb   alert photo -> media storage
+  PUT  /v1/sentinel/live                                    live view frame (kept in memory)
 
 Air quality (X-API-Key: either key, or none when AIR_PUBLIC=true)
   GET  /air                 chart page of the Raspberry Pi's PM2.5 / PM10 readings
-  GET  /v1/air?hours=24     the readings from Cosmos DB, averaged for the chart
+  GET  /v1/air?hours=24     the readings from Cosmos DB, averaged for the chart;
+                            or ?start=&end= (unix time), and &metric=pm25|pm10&min=&max= to
+                            list the readings within a µg/m³ range
 
 GET /health needs no key.
 """
@@ -29,9 +42,12 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import hmac
 import logging
+import re
 import time
+from collections import OrderedDict
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Literal
@@ -42,9 +58,9 @@ from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, 
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from openai import AsyncOpenAI
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
-from app import activity, speech
+from app import activity, media, speech
 from app.agents import Orchestrator
 from app.config import Settings, get_settings
 from app.memory import ConversationMemory
@@ -71,6 +87,9 @@ async def lifespan(app: FastAPI):
     app.state.runtime = runtime
     app.state.activity = activity.ActivityLog(settings.activity_capacity)
     app.state.air_cache = {}
+    app.state.air_rows = OrderedDict()
+    app.state.live = {"seq": 0, "ts": 0.0, "received": 0.0, "data": b""}
+    app.state.media = None
     app.state.orchestrator = Orchestrator(
         settings, openai, http,
         ConversationMemory(settings.memory_turns, settings.memory_ttl_seconds), runtime,
@@ -89,7 +108,7 @@ app.add_middleware(
     allow_origins=[o.strip() for o in get_settings().cors_allow_origins.split(",") if o.strip()],
     allow_methods=["GET", "POST", "PUT"],
     allow_headers=["X-API-Key", "Content-Type"],
-    expose_headers=["X-Agent", "X-Transcript", "X-Answer", "X-Session-Id"],
+    expose_headers=["X-Agent", "X-Transcript", "X-Answer", "X-Session-Id", "X-Frame-Seq", "X-Frame-Time"],
 )
 
 
@@ -361,26 +380,63 @@ async def air_page() -> HTMLResponse:
     return HTMLResponse(AIR_PAGE.read_text(), headers={"Cache-Control": "no-cache"})
 
 
-@app.get("/v1/air", dependencies=[Depends(require_air_access)])
-async def air_readings(request: Request, hours: float = Query(24, gt=0, le=24 * 31)) -> dict:
-    s: Settings = request.app.state.settings
-    if not (s.cosmos_endpoint and s.cosmos_key):
-        raise HTTPException(503, "air quality is not configured (COSMOS_ENDPOINT / COSMOS_KEY)")
-    cache: dict = request.app.state.air_cache
+AIR_ROWS_BUDGET = 150_000  # readings kept in the cache (about 100 days of one a minute)
+
+
+async def _air_rows(request: Request, key: tuple, since: int, until: int, ttl: int) -> tuple[int, int, list[dict]]:
+    """The readings of a time range, cached so that changing the µg/m³ filter costs no query."""
+    cache: OrderedDict = request.app.state.air_rows
     now = air.now()
-    key = round(hours, 2)
     hit = cache.get(key)
-    if hit and now - hit[0] < AIR_CACHE_SECONDS:
-        return hit[1]
-    since = now - int(hours * 3600)
+    if hit and now - hit[0] < ttl:
+        cache.move_to_end(key)
+        return hit[1], hit[2], hit[3]
+    s: Settings = request.app.state.settings
     try:
-        rows = await air.air_since(request.app.state.http, s, since)
+        rows = await air.air_between(request.app.state.http, s, since, None if key[0] == "hours" else until)
     except httpx.HTTPStatusError as exc:
         raise HTTPException(502, f"Cosmos DB answered {exc.response.status_code}") from exc
     except httpx.HTTPError as exc:
         raise HTTPException(502, f"Cosmos DB unreachable: {type(exc).__name__}") from exc
-    result = air.payload(rows, since, now, s.air_device_id, hours)
-    cache[key] = (now, result)
+    cache[key] = (now, since, until, rows)
+    cache.move_to_end(key)
+    while len(cache) > 1 and sum(len(v[3]) for v in cache.values()) > AIR_ROWS_BUDGET:
+        cache.popitem(last=False)
+    return since, until, rows
+
+
+@app.get("/v1/air", dependencies=[Depends(require_air_access)])
+async def air_readings(
+    request: Request,
+    hours: float = Query(24, gt=0, le=24 * 31),
+    start: int | None = Query(None, ge=0, description="unix time; replaces hours"),
+    end: int | None = Query(None, ge=0, description="unix time, default now"),
+    metric: Literal["pm25", "pm10"] = Query("pm25"),
+    min_value: float | None = Query(None, alias="min", ge=0, le=5000),
+    max_value: float | None = Query(None, alias="max", ge=0, le=5000),
+) -> dict:
+    s: Settings = request.app.state.settings
+    if not (s.cosmos_endpoint and s.cosmos_key):
+        raise HTTPException(503, "air quality is not configured (COSMOS_ENDPOINT / COSMOS_KEY)")
+    now = air.now()
+    if start is not None:
+        until = min(end if end is not None else now, now)
+        if until <= start:
+            raise HTTPException(400, "end must be after start")
+        if until - start > 31 * 86400:
+            raise HTTPException(400, "at most 31 days at a time")
+        recent = now - until < 600  # a range that ends now still gets new readings
+        since, until, rows = await _air_rows(request, ("range", start, until), start, until,
+                                             AIR_CACHE_SECONDS if recent else 600)
+        hours = (until - since) / 3600
+    else:
+        since, until, rows = await _air_rows(request, ("hours", round(hours, 2)), now - int(hours * 3600), now,
+                                             AIR_CACHE_SECONDS)
+    result = air.payload(rows, since, until, s.air_device_id, round(hours, 2))
+    if min_value is not None or max_value is not None:
+        if min_value is not None and max_value is not None and max_value < min_value:
+            raise HTTPException(400, "max must not be below min")
+        result["filter"] = air.value_filter(rows, metric, min_value, max_value)
     return result
 
 
@@ -402,3 +458,250 @@ async def sentinel_overview(request: Request) -> dict:
         raise HTTPException(502, f"Cosmos DB unreachable: {type(exc).__name__}") from exc
     cache["sentinel"] = (now, result)
     return result
+
+
+# ------------------------------------------------- sentinel: alert photos, live view, settings
+
+ALERT_ID = re.compile(r"^motion-\d{8}-\d{6}(-\d+)?$")
+LIVE_MAX_BYTES = 2 * 1024 * 1024
+
+
+def require_device(request: Request, x_device_key: Annotated[str | None, Header()] = None) -> None:
+    """The Raspberry Pi's uploads: X-Device-Key must be SENTINEL_DEVICE_KEY."""
+    expected = request.app.state.settings.sentinel_device_key
+    if not expected:
+        raise HTTPException(503, "uploads from the Pi are off: set SENTINEL_DEVICE_KEY on the gateway")
+    if not _matches(x_device_key, expected):
+        raise HTTPException(401, "invalid or missing X-Device-Key")
+
+
+Device = Depends(require_device)
+
+
+def _cosmos_ready(s: Settings) -> None:
+    if not (s.cosmos_endpoint and s.cosmos_key):
+        raise HTTPException(503, "the sentinel is not configured (COSMOS_ENDPOINT / COSMOS_KEY)")
+
+
+def _cosmos_error(exc: httpx.HTTPError, writing: bool = False) -> HTTPException:
+    if isinstance(exc, httpx.HTTPStatusError):
+        code = exc.response.status_code
+        if writing and code == 403:
+            return HTTPException(502, "Cosmos DB refused the write: COSMOS_KEY must be the account's "
+                                      "read-write key to send requests to the Pi")
+        return HTTPException(502, f"Cosmos DB answered {code}")
+    return HTTPException(502, f"Cosmos DB unreachable: {type(exc).__name__}")
+
+
+def media_store(request: Request):
+    state = request.app.state
+    if state.media is None:
+        try:
+            state.media = media.build(state.settings, state.http)
+        except media.MediaError as exc:
+            raise HTTPException(503, f"media storage: {exc}") from exc
+    return state.media
+
+
+def media_key(s: Settings, alert_id: str, variant: str) -> str:
+    return f"{s.air_device_id}/alerts/{alert_id}{'.thumb' if variant == 'thumb' else ''}.jpg"
+
+
+def _media_signature(s: Settings, path: str, exp: int) -> str:
+    secret = hashlib.sha256(b"sentinel-media\n" + _admin_key(s).encode()).digest()
+    return hmac.new(secret, f"{path}\n{exp}".encode(), hashlib.sha256).hexdigest()[:40]
+
+
+def signed_image_url(s: Settings, alert_id: str, variant: str, now: float) -> str:
+    """A photo URL the dashboard can put in an <img>, valid 1-2 hours: the same URL for a whole
+    hour, so the browser caches the photo."""
+    path = f"/v1/admin/sentinel/alerts/{alert_id}/image?variant={variant}"
+    exp = (int(now) // 3600 + 2) * 3600
+    return f"{path}&exp={exp}&sig={_media_signature(s, path, exp)}"
+
+
+async def _read_jpeg(request: Request, limit: int) -> bytes:
+    length = request.headers.get("content-length", "")
+    if length.isdigit() and int(length) > limit:
+        raise HTTPException(413, f"image larger than {limit // 1024} KB")
+    data = bytearray()
+    async for chunk in request.stream():
+        data.extend(chunk)
+        if len(data) > limit:
+            raise HTTPException(413, f"image larger than {limit // 1024} KB")
+    if not data.startswith(b"\xff\xd8\xff"):
+        raise HTTPException(415, "not a JPEG image")
+    return bytes(data)
+
+
+@app.put("/v1/sentinel/alerts/{alert_id}/image", dependencies=[Device])
+async def upload_alert_image(
+    request: Request, alert_id: str, variant: Literal["full", "thumb"] = Query("full")
+) -> dict:
+    if not ALERT_ID.match(alert_id):
+        raise HTTPException(400, "bad alert id")
+    s: Settings = request.app.state.settings
+    store = media_store(request)
+    data = await _read_jpeg(request, s.max_image_bytes)
+    key = media_key(s, alert_id, variant)
+    try:
+        await store.put(key, data, "image/jpeg")
+    except media.MediaError as exc:
+        log.warning("alert photo %s not stored: %s", key, exc)
+        raise HTTPException(502, f"media storage: {exc}") from exc
+    return {"stored": key, "bytes": len(data), "storage": store.name}
+
+
+@app.put("/v1/sentinel/live", dependencies=[Device])
+async def upload_live_frame(request: Request, x_frame_time: Annotated[str | None, Header()] = None) -> dict:
+    data = await _read_jpeg(request, LIVE_MAX_BYTES)
+    try:
+        taken = float(x_frame_time) if x_frame_time else time.time()
+    except ValueError:
+        taken = time.time()
+    live = request.app.state.live
+    live.update(seq=live["seq"] + 1, ts=taken, received=time.time(), data=data)
+    return {"seq": live["seq"]}
+
+
+@app.get("/v1/admin/sentinel/alerts", dependencies=[Admin])
+async def sentinel_alerts(
+    request: Request, hours: float = Query(24 * 7, gt=0, le=24 * 90), limit: int = Query(200, ge=1, le=500)
+) -> dict:
+    s: Settings = request.app.state.settings
+    _cosmos_ready(s)
+    now = time.time()
+    try:
+        rows = await sentinel.motion_alerts(request.app.state.http, s, int(now - hours * 3600), limit)
+    except httpx.HTTPError as exc:
+        raise _cosmos_error(exc) from exc
+    for row in rows:
+        if ALERT_ID.match(str(row.get("alert_id", ""))):
+            row["thumb_url"] = signed_image_url(s, row["alert_id"], "thumb", now)
+            row["image_url"] = signed_image_url(s, row["alert_id"], "full", now)
+    return {"device_id": s.air_device_id, "hours": hours, "storage": s.media_storage, "alerts": rows}
+
+
+@app.get("/v1/admin/sentinel/alerts/{alert_id}/image")
+async def sentinel_alert_image(
+    request: Request,
+    alert_id: str,
+    variant: Literal["full", "thumb"] = Query("full"),
+    exp: int | None = Query(None),
+    sig: str | None = Query(None, max_length=64),
+    x_api_key: Annotated[str | None, Header()] = None,
+) -> Response:
+    s: Settings = request.app.state.settings
+    path = f"/v1/admin/sentinel/alerts/{alert_id}/image?variant={variant}"
+    signed = bool(exp and sig and exp >= time.time()
+                  and hmac.compare_digest(sig.encode(), _media_signature(s, path, exp).encode()))
+    if not signed:
+        require_admin(request, x_api_key)
+    if not ALERT_ID.match(alert_id):
+        raise HTTPException(404, "no such alert")
+    try:
+        data = await media_store(request).get(media_key(s, alert_id, variant))
+    except media.MediaError as exc:
+        raise HTTPException(502, f"media storage: {exc}") from exc
+    if data is None:
+        raise HTTPException(404, "photo not uploaded (yet)")
+    return Response(data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
+
+
+@app.get("/v1/admin/sentinel/alarms", dependencies=[Admin])
+async def sentinel_alarms(
+    request: Request, days: float = Query(30, gt=0, le=365), limit: int = Query(200, ge=1, le=500)
+) -> dict:
+    s: Settings = request.app.state.settings
+    _cosmos_ready(s)
+    try:
+        rows = await sentinel.pm_alarms(request.app.state.http, s, int(time.time() - days * 86400), limit)
+    except httpx.HTTPError as exc:
+        raise _cosmos_error(exc) from exc
+    return {"device_id": s.air_device_id, "days": days, "alarms": rows}
+
+
+class SentinelSettings(BaseModel):
+    """What the dashboard can change on the Pi; the limits are the Pi's own."""
+
+    model_config = ConfigDict(extra="forbid")
+    armed: bool | None = None
+    motion_sensitivity: Literal["low", "medium", "high"] | None = None
+    lights_on_motion: bool | None = None
+    lights_minutes: float | None = Field(default=None, ge=0.5, le=120)
+    lights_only_at_night: bool | None = None
+    pm25_alarm: float | None = Field(default=None, ge=1, le=2000, description="µg/m³; null turns it off")
+    pm10_alarm: float | None = Field(default=None, ge=1, le=2000, description="µg/m³; null turns it off")
+    camera_mode: Literal["auto", "day", "night"] | None = None
+    publish_seconds: int | None = Field(default=None, ge=10, le=3600)
+    working_period_min: int | None = Field(default=None, ge=0, le=30)
+
+
+NULLABLE_SETTINGS = {"pm25_alarm", "pm10_alarm"}
+
+
+@app.get("/v1/admin/sentinel/settings", dependencies=[Admin])
+async def sentinel_settings(request: Request) -> dict:
+    s: Settings = request.app.state.settings
+    _cosmos_ready(s)
+    try:
+        view = await sentinel.settings_view(request.app.state.http, s)
+    except httpx.HTTPError as exc:
+        raise _cosmos_error(exc) from exc
+    return {**view, "live_frame": _live_meta(request.app.state.live)}
+
+
+@app.put("/v1/admin/sentinel/settings", dependencies=[Admin])
+async def put_sentinel_settings(request: Request, body: SentinelSettings) -> dict:
+    s: Settings = request.app.state.settings
+    _cosmos_ready(s)
+    changes = body.model_dump(exclude_unset=True)
+    empty = sorted(k for k, v in changes.items() if v is None and k not in NULLABLE_SETTINGS)
+    if empty:
+        raise HTTPException(422, f"{', '.join(empty)} cannot be empty")
+    if not changes:
+        raise HTTPException(422, "nothing to change")
+    for k in ("lights_minutes", "pm25_alarm", "pm10_alarm"):
+        if changes.get(k) is not None:
+            changes[k] = round(changes[k], 1)
+    http = request.app.state.http
+    try:
+        await sentinel.request_settings(http, s, changes)
+    except httpx.HTTPError as exc:
+        raise _cosmos_error(exc, writing=True) from exc
+    try:
+        view = await sentinel.settings_view(http, s)
+    except httpx.HTTPError as exc:
+        raise _cosmos_error(exc) from exc
+    request.app.state.air_cache.pop("sentinel", None)
+    return {**view, "live_frame": _live_meta(request.app.state.live)}
+
+
+class LiveRequest(BaseModel):
+    seconds: float = Field(default=90, ge=0, le=sentinel.LIVE_MAX_SECONDS, description="0 stops the live view")
+
+
+def _live_meta(live: dict) -> dict:
+    return {"seq": live["seq"], "taken": live["ts"] or None, "received": live["received"] or None}
+
+
+@app.post("/v1/admin/sentinel/live", dependencies=[Admin])
+async def sentinel_live(request: Request, body: LiveRequest) -> dict:
+    s: Settings = request.app.state.settings
+    _cosmos_ready(s)
+    try:
+        until = await sentinel.request_live(request.app.state.http, s, body.seconds)
+    except httpx.HTTPError as exc:
+        raise _cosmos_error(exc, writing=True) from exc
+    return {"live_until": until, **_live_meta(request.app.state.live)}
+
+
+@app.get("/v1/admin/sentinel/live/frame", dependencies=[Admin])
+async def sentinel_live_frame(request: Request, after: int = Query(0, ge=0)) -> Response:
+    live = request.app.state.live
+    # A different number than the dashboard's last one, not a higher one: the count restarts
+    # with the gateway.
+    if not live["data"] or live["seq"] == after:
+        return Response(status_code=204, headers={"X-Frame-Seq": str(live["seq"])})
+    return Response(live["data"], media_type="image/jpeg", headers={
+        "X-Frame-Seq": str(live["seq"]), "X-Frame-Time": f"{live['ts']:.3f}", "Cache-Control": "no-store"})
