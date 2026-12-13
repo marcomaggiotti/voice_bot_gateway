@@ -100,6 +100,12 @@ class Settings(BaseSettings):
     media_local_dir: str = "/tmp/voice-gateway/media"
     max_image_bytes: int = 8 * 1024 * 1024
 
+    # ---- music colours (the voice assistant's LED strip) ----------------
+    # Ask the AI model (ROUTER_MODEL) for the style of songs whose station doesn't name one:
+    # one small request per new song, remembered afterwards. false: those use the default colours.
+    music_ai: bool = True
+    music_ai_timeout: float = 20.0
+
     activity_capacity: int = 500
     memory_turns: int = 6
     memory_ttl_seconds: int = 900
