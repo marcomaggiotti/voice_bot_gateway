@@ -11,6 +11,8 @@ Bot endpoints (X-API-Key: GATEWAY_API_KEY or ADMIN_API_KEY)
                             for the LED strip (at least 3, shown one after the other, fading)
   GET  /v1/music/now-playing?player=   the same, for the dashboard or another device
   GET  /v1/music/styles     every style with its colours and timings
+  GET  /v1/lights?after=&wait=&strip=   alarm lights for an LED strip (long polling: answers
+                            when the alarm changes, or after `wait` s): white and red on a movement
 
 Dashboard endpoints (X-API-Key: ADMIN_API_KEY)
   GET  /v1/admin/overview   stats, settings and service status
@@ -29,10 +31,14 @@ Dashboard endpoints (X-API-Key: ADMIN_API_KEY)
                                          collection frequency (sent to the Pi via Cosmos DB)
   POST /v1/admin/sentinel/live           {"seconds": 90} start or extend the live view; 0 stops
   GET  /v1/admin/sentinel/live/frame?after=seq   the latest live frame (204 if none newer)
+  POST /v1/admin/lights                  {"alarm": true, "seconds": 10} test the alarm lights;
+                                         {"alarm": false} stops them
 
 Raspberry Pi uploads (X-Device-Key: SENTINEL_DEVICE_KEY)
   PUT  /v1/sentinel/alerts/{id}/image?variant=full|thumb   alert photo -> media storage
   PUT  /v1/sentinel/live                                    live view frame (kept in memory)
+  POST /v1/sentinel/lights   {"seconds": 180, "alert_id": "motion-..."} a movement: the LED
+                             strips that check in (GET /v1/lights) flash white and red
 
 Air quality (X-API-Key: either key, or none when AIR_PUBLIC=true)
   GET  /air                 chart page of the Raspberry Pi's PM2.5 / PM10 readings
@@ -70,7 +76,7 @@ from app.agents import Orchestrator
 from app.config import Settings, get_settings
 from app.memory import ConversationMemory
 from app.runtime import RuntimeSettings
-from app.tools import air, knowledge, music, sentinel, transit
+from app.tools import air, alarm_lights, knowledge, music, sentinel, transit
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log = logging.getLogger("gateway")
@@ -97,6 +103,7 @@ async def lifespan(app: FastAPI):
     app.state.media = None
     app.state.music = music.NowPlaying()
     app.state.music_styles = music.Classifier()
+    app.state.alarm_lights = alarm_lights.AlarmLights()
     app.state.orchestrator = Orchestrator(
         settings, openai, http,
         ConversationMemory(settings.memory_turns, settings.memory_ttl_seconds), runtime,
@@ -749,3 +756,56 @@ async def sentinel_live_frame(request: Request, after: int = Query(0, ge=0)) -> 
         return Response(status_code=204, headers={"X-Frame-Seq": str(live["seq"])})
     return Response(live["data"], media_type="image/jpeg", headers={
         "X-Frame-Seq": str(live["seq"]), "X-Frame-Time": f"{live['ts']:.3f}", "Cache-Control": "no-store"})
+
+
+# ------------------------------------------------- alarm lights (white and red on a movement)
+
+STRIP_NAME = r"^[A-Za-z0-9_.-]+$"
+
+
+class LightsCommand(BaseModel):
+    alarm: bool = True
+    seconds: float = Field(default=180, gt=0, le=alarm_lights.MAX_SECONDS)
+    alert_id: str | None = Field(default=None, max_length=40)
+
+
+def _apply_lights(request: Request, body: LightsCommand, source: str) -> dict:
+    if body.alert_id is not None and not ALERT_ID.match(body.alert_id):
+        raise HTTPException(400, "bad alert id")
+    lights: alarm_lights.AlarmLights = request.app.state.alarm_lights
+    if not body.alarm:
+        log.info("alarm lights stopped (%s)", source)
+        return lights.stop(source)
+    log.info("alarm lights on for %.0f s (%s%s)", body.seconds, source,
+             f", {body.alert_id}" if body.alert_id else "")
+    return lights.trigger(body.seconds, body.alert_id, source)
+
+
+@app.post("/v1/sentinel/lights", dependencies=[Device])
+async def sentinel_lights(request: Request, body: LightsCommand) -> dict:
+    """The Pi saw a movement (or wants the alarm off): pass it on to the LED strips."""
+    return _apply_lights(request, body, "sentinel")
+
+
+@app.post("/v1/admin/lights", dependencies=[Admin])
+async def admin_lights(request: Request, body: LightsCommand) -> dict:
+    """The dashboard's Test and Stop buttons."""
+    return _apply_lights(request, body, "dashboard")
+
+
+@app.get("/v1/lights", dependencies=[Auth])
+async def get_lights(
+    request: Request,
+    after: int | None = Query(None, description="the seq of the last answer: wait for a change"),
+    wait: float = Query(0, ge=0, le=alarm_lights.MAX_WAIT),
+    strip: str | None = Query(None, max_length=64, pattern=STRIP_NAME,
+                              description="the strip asking (shown on the dashboard)"),
+) -> dict:
+    lights: alarm_lights.AlarmLights = request.app.state.alarm_lights
+    if strip:
+        lights.check_in(strip)
+    view = await lights.wait(after, wait)
+    if strip:
+        lights.check_in(strip)
+        view["strips"] = lights.view()["strips"]
+    return view

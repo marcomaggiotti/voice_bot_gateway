@@ -33,7 +33,8 @@ It asks for the gateway URL and the `ADMIN_API_KEY` when it opens, and keeps the
   thresholds and the list of alarms, the Pi's status (each agent: air sensor, camera, network
   sentinel) and the data collection frequency.
 - **Camera:** the Pi's camera. Arm or disarm movement alerts, sensitivity, Bluetooth lights,
-  day / night mode; the live view on request (a frame a second while the tab is open); and the
+  day / night mode; the alarm lights (whether they flash, a 10-second test, Stop, and which LED
+  strips check in); the live view on request (a frame a second while the tab is open); and the
   gallery of movement alerts, with the photo of each.
 - **Network:** the Pi's network sentinel. Devices on the network, their open ports and risk, the
   findings for each (risky services, known advisories such as the 2026 Tapo camera flaws), and the
@@ -170,6 +171,38 @@ The knowledge base is your qdrant-manager at `QDRANT_MANAGER_URL`. Ingest recipe
 `recipes` collection and notes into `documents` (both names are configurable). If a collection
 is missing or the service is down, the agents answer from their own knowledge instead.
 
+## Alarm lights: white and red on a movement
+
+When the Pi's camera sees a movement, LED strips that check in with the gateway flash white and
+red, half a second each, at full brightness, for the Pi's "lights stay on" time (3 minutes by
+default; a new movement keeps them going).
+
+```
+Pi camera: movement --POST /v1/sentinel/lights--> gateway <--GET /v1/lights (long polling)-- Drago --Bluetooth--> LED strip
+```
+
+The gateway cannot reach Drago behind the home router, so Drago keeps a request open: the
+gateway answers it as soon as the alarm starts, and otherwise after 25 seconds, when Drago asks
+again. The strip starts flashing within a second or two of the Pi's request.
+
+1. On the sentinel Pi, add `gateway` to `BLE_LIGHTS` in `/etc/sentinel/sentinel.env` (with
+   `GATEWAY_URL` and `GATEWAY_DEVICE_KEY`, as for the photos), then
+   `sudo systemctl restart sentinel-alerts`. `BLE_LIGHTS=gateway, BE:16:F8:00:12:34=elk-bledom`
+   uses both: the alarm through the gateway and a Bluetooth light next to the Pi.
+2. Drago (repo drago_bot) checks in with the gateway address and key it uses for questions.
+   `"alarm_lights": false` in its `gateway` settings turns this off.
+3. The dashboard's Camera tab shows whether the alarm runs, and which strips checked in; **Test
+   for 10 s** and **Stop** work from there. On the Pi, `sentinel lights test` does the same test.
+
+The alarm follows the Pi's settings: "Turn on the lights on a movement", "Lights stay on" and
+"Only at night". "Lights off" on Drago (by voice or in its Lights tab) stops the alarm on that
+strip until the next movement.
+
+**Render free plan:** Drago's open request counts as traffic, so the gateway no longer sleeps.
+A service that never sleeps uses about 744 of the 750 free instance hours a month that a Render
+workspace gets, so another free web service in the same workspace would run out of hours before
+the month ends. Use `plan: starter` for the gateway, or turn the alarm lights off on Drago.
+
 ## API
 
 Every `/v1` call needs the header `X-API-Key: <GATEWAY_API_KEY>`. `ADMIN_API_KEY` works too.
@@ -195,6 +228,9 @@ The `/v1/admin/*` endpoints used by the dashboard accept only `ADMIN_API_KEY`.
 | GET | `/v1/admin/sentinel/live/frame?after=<seq>` | none | the latest frame, or 204 if none newer (admin key) |
 | PUT | `/v1/sentinel/alerts/{id}/image?variant=full\|thumb` | JPEG | the Pi's alert photo (`X-Device-Key`) |
 | PUT | `/v1/sentinel/live` | JPEG | the Pi's live frame (`X-Device-Key`) |
+| POST | `/v1/sentinel/lights` | `{"seconds": 180, "alert_id": "motion-20261213-231503"}`, or `{"alarm": false}` | starts (or keeps going) the alarm lights (`X-Device-Key`) |
+| POST | `/v1/admin/lights` | `{"seconds": 10}`, or `{"alarm": false}` | tests or stops the alarm lights (admin key) |
+| GET | `/v1/lights?after=<seq>&wait=25&strip=drago` | none | the alarm lights: `seq`, `alarm` (`colors`, `flash`, `seconds_left`, `alert_id`, `source`) or `null`, the `last` alarm and the `strips` that checked in. With `after` and `wait` it answers as soon as `seq` changes, or after `wait` seconds (at most 30) |
 
 `session_id` keeps a short memory per device, so follow-ups like "and tomorrow?" work.
 

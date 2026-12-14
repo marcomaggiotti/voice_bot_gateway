@@ -256,3 +256,14 @@ select {
 @media (max-width: 600px) { .music-styles td:first-child { width: 6.5rem; } }
 .music-styles tr.selected { background: var(--selected); }
 @media (max-width: 600px) { .lamp { width: 56px; height: 56px; } }
+
+/* alarm lights */
+.alarm-row { display: flex; gap: .8rem; align-items: center; }
+.alarm-row p { margin: 0; }
+.alarm-lamp { flex: none; width: 2.2rem; height: 2.2rem; border-radius: 50%; border: 1px solid var(--border);
+  background: var(--surface-0); }
+.alarm-lamp.on { animation: alarm-flash 1s steps(1, end) infinite; border-color: transparent; }
+@keyframes alarm-flash { 0% { background: #fff; box-shadow: 0 0 .8rem #fff; } 50% { background: #f00; box-shadow: 0 0 .8rem #f00; } }
+@media (prefers-reduced-motion: reduce) {
+  .alarm-lamp.on { animation: none; background: linear-gradient(90deg, #fff 50%, #f00 50%); }
+}
