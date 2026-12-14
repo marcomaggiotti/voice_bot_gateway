@@ -74,6 +74,7 @@ export type MotionAlert = {
 export type PmAlarm = {
   id: string; alert_id: string; ts: number; metric: Metric; label?: string; threshold: number; start: number;
   end: number | null; active: boolean; peak: number; peak_ts?: number; value: number; readings: number;
+  image?: boolean; photo_time?: string | null; photo_mode?: string | null; thumb_url?: string; image_url?: string;
 };
 export type Sensitivity = "low" | "medium" | "high";
 export type CameraMode = "auto" | "day" | "night";
@@ -85,7 +86,9 @@ export type PiSettings = {
 export type SentinelSettings = {
   device_id: string; online: boolean; status_ts: number | null; settings: Partial<PiSettings>;
   pending: Partial<PiSettings> | null; pending_since: number | null;
-  channels: { telegram?: boolean; gateway?: boolean; lights?: number; motion_detection?: boolean; clips?: boolean };
+  channels: {
+    telegram?: boolean; gateway?: boolean; lights?: number; alarm_lights?: boolean; motion_detection?: boolean; clips?: boolean;
+  };
   camera: PiAgent | null; live_until: number; live_frame: { seq: number; taken: number | null; received: number | null };
 };
 
@@ -100,6 +103,16 @@ export type NowPlaying = {
   station: string | null; category: string | null; title: string | null;
   since: number | null; updated: number | null;
   style: MusicStyle | null; matched: MusicMatched | null; history: MusicSong[];
+};
+export type Alarm = {
+  colors: [number, number, number][]; flash: number; seconds_left: number; until: string; started: string | null;
+  alert_id: string | null; source: string | null;
+};
+export type AlarmLights = {
+  seq: number; alarm: Alarm | null;
+  last: { started: string | null; until: string | null; ended: string | null; alert_id: string | null;
+          source: string | null; stopped_by?: string } | null;
+  strips: { name: string; seen: string; away: boolean }[];
 };
 export type Session = { url: string; key: string };
 

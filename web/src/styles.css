@@ -256,3 +256,24 @@ select {
 @media (max-width: 600px) { .music-styles td:first-child { width: 6.5rem; } }
 .music-styles tr.selected { background: var(--selected); }
 @media (max-width: 600px) { .lamp { width: 56px; height: 56px; } }
+
+/* air alarms with their photo */
+.alarm-list { list-style: none; padding: 0; margin: .5rem 0 0; display: grid; gap: .75rem; }
+.alarm-list li { display: grid; grid-template-columns: 8rem 1fr; gap: .9rem; align-items: center; }
+.alarm-photo img, .alarm-photo .nophoto { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 8px; display: block; }
+.alarm-photo .nophoto { display: grid; place-items: center; font-size: .75rem; color: var(--text-secondary);
+  background: var(--surface-0); border: 1px solid var(--border); text-align: center; }
+.alarm-list .badge { margin-left: .2rem; }
+@media (max-width: 520px) { .alarm-list li { grid-template-columns: 5.5rem 1fr; } }
+
+/* alarm lights */
+.alarm-row { display: flex; gap: .8rem; align-items: center; }
+.alarm-row p { margin: 0; }
+.alarm-lamp { flex: none; width: 2.2rem; height: 2.2rem; border-radius: 50%; border: 1px solid var(--border);
+  background: var(--surface-0); }
+.alarm-lamp.on { animation: alarm-flash 1s steps(1, end) infinite; border-color: transparent; }
+@keyframes alarm-flash { 0% { background: #fff; box-shadow: 0 0 .8rem #fff; } 50% { background: #f00; box-shadow: 0 0 .8rem #f00; } }
+@media (prefers-reduced-motion: reduce) {
+  .alarm-lamp.on { animation: none; background: linear-gradient(90deg, #fff 50%, #f00 50%); }
+}
+.alarm-thumb { width: 64px; border-radius: 4px; display: block; }

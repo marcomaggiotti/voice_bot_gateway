@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ViewProps } from "./App";
 import {
-  AuthError, CameraMode, MotionAlert, PiSettings, SentinelSettings, Sensitivity, Session, call, callRaw,
+  AlarmLights, AuthError, CameraMode, MotionAlert, PmAlarm, PiSettings, SentinelSettings, Sensitivity, Session, call, callRaw,
   gatewayUrl, saveSentinelSettings,
 } from "./api";
-import { ago, usePoll } from "./hooks";
+import { ago, duration, usePoll } from "./hooks";
 
 const RANGES = [{ hours: 24, label: "24 h" }, { hours: 168, label: "7 days" }, { hours: 720, label: "30 days" }];
 // Each request keeps the live view on for LIVE_SECONDS and is renewed every LIVE_RENEW_MS while
@@ -40,10 +40,14 @@ export default function Camera({ session, onAuthError }: ViewProps) {
     <div className="stack">
       <div className="split">
         <Live session={session} onAuthError={onAuthError} online={view.data?.online ?? null} />
-        <Controls session={session} onAuthError={onAuthError} view={view.data} error={view.error} reload={view.reload} />
+        <div className="stack">
+          <Controls session={session} onAuthError={onAuthError} view={view.data} error={view.error} reload={view.reload} />
+          <AlarmCard session={session} onAuthError={onAuthError} piAsks={view.data?.channels.alarm_lights ?? null} />
+        </div>
       </div>
       <Gallery session={session} alerts={alerts.data?.alerts ?? null} error={alerts.error} stale={alerts.stale}
                hours={hours} setHours={setHours} />
+      <AirAlarmList session={session} onAuthError={onAuthError} />
     </div>
   );
 }
@@ -227,7 +231,7 @@ function Controls({ session, onAuthError, view, error, reload }: {
         <label className="check">
           <input type="checkbox" checked={value("lights_on_motion") ?? true} disabled={!view}
                  onChange={(e) => edit({ lights_on_motion: e.target.checked })} />
-          Turn on the Bluetooth lights on a movement
+          Turn on the lights on a movement
         </label>
         <div className="row inline-fields">
           <label>
@@ -258,10 +262,90 @@ function Controls({ session, onAuthError, view, error, reload }: {
       {view && (
         <p className="muted small">
           Telegram {ch.telegram ? "set up" : "not set up"} ·{" "}
-          {ch.lights ? `${ch.lights} Bluetooth light${ch.lights > 1 ? "s" : ""}` : "no Bluetooth lights set up"} ·{" "}
+          {ch.lights ? `${ch.lights} Bluetooth light${ch.lights > 1 ? "s" : ""}` : ch.alarm_lights ? "" : "no Bluetooth lights set up"}
+          {ch.lights && ch.alarm_lights ? " + " : ""}{ch.alarm_lights ? "alarm lights through the gateway" : ""} ·{" "}
           photos to the gateway {ch.gateway ? "on" : "not set up"}
           {ch.motion_detection === false && " · motion detection is off on the Pi (MOTION_DETECTION)"}
           {cam?.last_motion ? ` · last movement ${ago(String(cam.last_motion))}` : ""}
+        </p>
+      )}
+    </section>
+  );
+}
+
+// ------------------------------------------------------------------------- alarm lights
+
+const ALARM_TEST_SECONDS = 10;
+const SOURCES: Record<string, string> = { sentinel: "a movement", dashboard: "a test from this dashboard" };
+const STRIP_NAMES: Record<string, string> = { drago: "Drago's LED strip" };
+const clockOf = (iso: string | null) => iso ? new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "";
+const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
+function AlarmCard({ session, onAuthError, piAsks }: { session: Session; onAuthError: () => void; piAsks: boolean | null }) {
+  const poll = usePoll<AlarmLights>(session, "/v1/lights", 5000, onAuthError);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [state, setState] = useState<{ data: AlarmLights; at: number } | null>(null);
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => { if (poll.data) setState({ data: poll.data, at: Date.now() }); }, [poll.data]);
+  const data = state?.data ?? null;
+  const left = data?.alarm ? Math.max(0, data.alarm.seconds_left - (now - (state?.at ?? now)) / 1000) : 0;
+  const active = left > 0;
+  useEffect(() => {
+    if (!data?.alarm) return;
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [data?.alarm]);
+
+  async function send(body: { alarm: boolean; seconds?: number }) {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const view = await call<AlarmLights>(session, "/v1/admin/lights", { method: "POST", body: JSON.stringify(body) });
+      setState({ data: view, at: Date.now() });
+      setNow(Date.now());
+    } catch (e) {
+      if (e instanceof AuthError) onAuthError();
+      else setMessage((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const strips = data?.strips ?? [];
+  const listening = strips.filter((s) => !s.away);
+  const last = data?.last;
+  return (
+    <section className="card controls">
+      <h2>
+        Alarm lights
+        {data && (active ? <span className="badge sev critical">Flashing</span> : <span className="badge sev good">Off</span>)}
+      </h2>
+      {(poll.error || message) && <p className="error">{message ?? poll.error}</p>}
+      <div className="alarm-row">
+        <span className={`alarm-lamp${active ? " on" : ""}`} aria-hidden="true" />
+        <p>
+          {active && data?.alarm
+            ? <>Flashing white and red for another <strong>{mmss(left)}</strong>, after {SOURCES[data.alarm.source ?? ""] ?? "a request"}
+                {data.alarm.started ? ` at ${clockOf(data.alarm.started)}` : ""}.</>
+            : <>On a movement, the LED strips that check in with the gateway flash white and red.
+                {last?.started ? ` Last alarm at ${clockOf(last.started)}, after ${SOURCES[last.source ?? ""] ?? "a request"}${last.stopped_by ? ", stopped by hand" : ""}.` : ""}</>}
+        </p>
+      </div>
+      <div className="row">
+        <button disabled={busy || !data} onClick={() => send({ alarm: true, seconds: ALARM_TEST_SECONDS })}>
+          {busy ? "Sending…" : `Test for ${ALARM_TEST_SECONDS} s`}
+        </button>
+        <button className="ghost" disabled={busy || !active} onClick={() => send({ alarm: false })}>Stop</button>
+      </div>
+      {data && (
+        <p className="muted small">
+          {listening.length
+            ? listening.map((s) => `${STRIP_NAMES[s.name] ?? s.name} checked in ${ago(s.seen)}`).join(" · ")
+            : strips.length
+              ? `${strips.map((s) => STRIP_NAMES[s.name] ?? s.name).join(", ")} last checked in ${ago(strips[0].seen)}: it may be off or offline.`
+              : "No LED strip has checked in since the gateway started. Drago needs its latest update."}
+          {piAsks === false && " · The Pi doesn't ask for the alarm yet: add gateway to BLE_LIGHTS on the Pi."}
         </p>
       )}
     </section>
@@ -305,6 +389,51 @@ function Gallery({ session, alerts, error, stale, hours, setHours }: {
         <Lightbox session={session} alerts={list} index={open} onIndex={(i) => setOpenId(list[i].alert_id)}
                   onClose={() => setOpenId(null)} />
       )}
+    </section>
+  );
+}
+
+// ------------------------------------------------------------------------- air alarms
+
+const PM_NAMES: Record<string, string> = { pm25: "PM2.5", pm10: "PM10" };
+const µg = (v: number | null | undefined) => (v == null ? "—" : `${v.toFixed(1)} µg/m³`);
+
+/** The PM alarms, each with the photo the camera took when it started. */
+function AirAlarmList({ session, onAuthError }: { session: Session; onAuthError: () => void }) {
+  const list = usePoll<{ alarms: PmAlarm[] }>(session, "/v1/admin/sentinel/alarms?days=30", 60000, onAuthError);
+  const alarms = list.data?.alarms ?? [];
+  const now = Date.now() / 1000;
+  return (
+    <section className="card">
+      <h2>Air alarms <span className="muted small">{list.data ? `${alarms.length} in the last 30 days` : "loading…"}</span></h2>
+      {list.error && <p className="error">{list.error}</p>}
+      {list.data && alarms.length === 0 && (
+        <p className="muted">No PM alarms in the last 30 days. Set the thresholds in the Air tab.</p>
+      )}
+      <ul className="alarm-list">
+        {alarms.map((a) => {
+          const name = a.label ?? PM_NAMES[a.metric] ?? a.metric;
+          return (
+            <li key={a.id}>
+              {a.image_url
+                ? <a className="alarm-photo" href={gatewayUrl(session, a.image_url)} target="_blank" rel="noopener"
+                     aria-label={`Photo at the start of the ${name} alarm`}>
+                    <Photo src={a.thumb_url ? gatewayUrl(session, a.thumb_url) : null} />
+                  </a>
+                : <span className="alarm-photo"><span className="nophoto">No photo</span></span>}
+              <div>
+                <strong>{name} alarm</strong>{" "}
+                {a.active ? <span className="badge sev high">ongoing, now {µg(a.value)}</span>
+                  : <span className="badge sev good">ended</span>}
+                <div className="small">{stamp(a.start)}{a.end && !a.active ? ` → ${shortStamp(a.end)}` : ""}
+                  {" · "}{duration(((a.active ? now : a.end ?? now) - a.start) / 60)}</div>
+                <div className="muted small">Peak {µg(a.peak)} · alarm at {µg(a.threshold)}
+                  {a.photo_mode ? ` · ${a.photo_mode} photo` : ""}</div>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
     </section>
   );
 }
