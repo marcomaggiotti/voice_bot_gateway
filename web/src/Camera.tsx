@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ViewProps } from "./App";
 import {
-  AlarmLights, AuthError, CameraMode, MotionAlert, PiSettings, SentinelSettings, Sensitivity, Session, call, callRaw,
+  AlarmLights, AuthError, CameraMode, MotionAlert, PmAlarm, PiSettings, SentinelSettings, Sensitivity, Session, call, callRaw,
   gatewayUrl, saveSentinelSettings,
 } from "./api";
-import { ago, usePoll } from "./hooks";
+import { ago, duration, usePoll } from "./hooks";
 
 const RANGES = [{ hours: 24, label: "24 h" }, { hours: 168, label: "7 days" }, { hours: 720, label: "30 days" }];
 // Each request keeps the live view on for LIVE_SECONDS and is renewed every LIVE_RENEW_MS while
@@ -47,6 +47,7 @@ export default function Camera({ session, onAuthError }: ViewProps) {
       </div>
       <Gallery session={session} alerts={alerts.data?.alerts ?? null} error={alerts.error} stale={alerts.stale}
                hours={hours} setHours={setHours} />
+      <AirAlarmList session={session} onAuthError={onAuthError} />
     </div>
   );
 }
@@ -388,6 +389,51 @@ function Gallery({ session, alerts, error, stale, hours, setHours }: {
         <Lightbox session={session} alerts={list} index={open} onIndex={(i) => setOpenId(list[i].alert_id)}
                   onClose={() => setOpenId(null)} />
       )}
+    </section>
+  );
+}
+
+// ------------------------------------------------------------------------- air alarms
+
+const PM_NAMES: Record<string, string> = { pm25: "PM2.5", pm10: "PM10" };
+const µg = (v: number | null | undefined) => (v == null ? "—" : `${v.toFixed(1)} µg/m³`);
+
+/** The PM alarms, each with the photo the camera took when it started. */
+function AirAlarmList({ session, onAuthError }: { session: Session; onAuthError: () => void }) {
+  const list = usePoll<{ alarms: PmAlarm[] }>(session, "/v1/admin/sentinel/alarms?days=30", 60000, onAuthError);
+  const alarms = list.data?.alarms ?? [];
+  const now = Date.now() / 1000;
+  return (
+    <section className="card">
+      <h2>Air alarms <span className="muted small">{list.data ? `${alarms.length} in the last 30 days` : "loading…"}</span></h2>
+      {list.error && <p className="error">{list.error}</p>}
+      {list.data && alarms.length === 0 && (
+        <p className="muted">No PM alarms in the last 30 days. Set the thresholds in the Air tab.</p>
+      )}
+      <ul className="alarm-list">
+        {alarms.map((a) => {
+          const name = a.label ?? PM_NAMES[a.metric] ?? a.metric;
+          return (
+            <li key={a.id}>
+              {a.image_url
+                ? <a className="alarm-photo" href={gatewayUrl(session, a.image_url)} target="_blank" rel="noopener"
+                     aria-label={`Photo at the start of the ${name} alarm`}>
+                    <Photo src={a.thumb_url ? gatewayUrl(session, a.thumb_url) : null} />
+                  </a>
+                : <span className="alarm-photo"><span className="nophoto">No photo</span></span>}
+              <div>
+                <strong>{name} alarm</strong>{" "}
+                {a.active ? <span className="badge sev high">ongoing, now {µg(a.value)}</span>
+                  : <span className="badge sev good">ended</span>}
+                <div className="small">{stamp(a.start)}{a.end && !a.active ? ` → ${shortStamp(a.end)}` : ""}
+                  {" · "}{duration(((a.active ? now : a.end ?? now) - a.start) / 60)}</div>
+                <div className="muted small">Peak {µg(a.peak)} · alarm at {µg(a.threshold)}
+                  {a.photo_mode ? ` · ${a.photo_mode} photo` : ""}</div>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
     </section>
   );
 }

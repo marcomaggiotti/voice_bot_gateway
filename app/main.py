@@ -26,7 +26,7 @@ Dashboard endpoints (X-API-Key: ADMIN_API_KEY)
                                  network devices, findings and events (from Cosmos DB)
   GET  /v1/admin/sentinel/alerts         movement alerts, with signed photo URLs
   GET  /v1/admin/sentinel/alerts/{id}/image?variant=full|thumb   a photo (key or signed URL)
-  GET  /v1/admin/sentinel/alarms         PM2.5 / PM10 alarms
+  GET  /v1/admin/sentinel/alarms         PM2.5 / PM10 alarms, with the photo of each start
   GET/PUT /v1/admin/sentinel/settings    alert settings, PM alarm thresholds, camera mode,
                                          collection frequency (sent to the Pi via Cosmos DB)
   POST /v1/admin/sentinel/live           {"seconds": 90} start or extend the live view; 0 stops
@@ -36,6 +36,7 @@ Dashboard endpoints (X-API-Key: ADMIN_API_KEY)
 
 Raspberry Pi uploads (X-Device-Key: SENTINEL_DEVICE_KEY)
   PUT  /v1/sentinel/alerts/{id}/image?variant=full|thumb   alert photo -> media storage
+                             (id: a movement, motion-..., or a PM alarm, pm-pm25-...)
   PUT  /v1/sentinel/live                                    live view frame (kept in memory)
   POST /v1/sentinel/lights   {"seconds": 180, "alert_id": "motion-..."} a movement: the LED
                              strips that check in (GET /v1/lights) flash white and red
@@ -513,7 +514,8 @@ async def sentinel_overview(request: Request) -> dict:
 
 # ------------------------------------------------- sentinel: alert photos, live view, settings
 
-ALERT_ID = re.compile(r"^motion-\d{8}-\d{6}(-\d+)?$")
+# A movement alert, or a PM alarm (its photo is the moment it started).
+ALERT_ID = re.compile(r"^(motion-\d{8}-\d{6}(-\d+)?|pm-pm(25|10)-\d{1,12})$")
 LIVE_MAX_BYTES = 2 * 1024 * 1024
 
 
@@ -666,9 +668,14 @@ async def sentinel_alarms(
     s: Settings = request.app.state.settings
     _cosmos_ready(s)
     try:
-        rows = await sentinel.pm_alarms(request.app.state.http, s, int(time.time() - days * 86400), limit)
+        now = time.time()
+        rows = await sentinel.pm_alarms(request.app.state.http, s, int(now - days * 86400), limit)
     except httpx.HTTPError as exc:
         raise _cosmos_error(exc) from exc
+    for row in rows:
+        if row.get("image") and ALERT_ID.match(str(row.get("alert_id", ""))):
+            row["thumb_url"] = signed_image_url(s, row["alert_id"], "thumb", now)
+            row["image_url"] = signed_image_url(s, row["alert_id"], "full", now)
     return {"device_id": s.air_device_id, "days": days, "alarms": rows}
 
 

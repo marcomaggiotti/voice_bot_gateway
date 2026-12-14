@@ -34,8 +34,9 @@ It asks for the gateway URL and the `ADMIN_API_KEY` when it opens, and keeps the
   sentinel) and the data collection frequency.
 - **Camera:** the Pi's camera. Arm or disarm movement alerts, sensitivity, Bluetooth lights,
   day / night mode; the alarm lights (whether they flash, a 10-second test, Stop, and which LED
-  strips check in); the live view on request (a frame a second while the tab is open); and the
-  gallery of movement alerts, with the photo of each.
+  strips check in); the live view on request (a frame a second while the tab is open); the
+  gallery of movement alerts, with the photo of each; and the list of air (PM2.5 / PM10) alarms,
+  each with the photo the camera took when it started.
 - **Network:** the Pi's network sentinel. Devices on the network, their open ports and risk, the
   findings for each (risky services, known advisories such as the 2026 Tapo camera flaws), and the
   last 7 days of events: new devices, ports that opened, devices scanning the network, ARP spoofing.
@@ -73,8 +74,8 @@ and the JSON to anyone with the URL. Results are cached for 30 seconds.
 
 ## Sentinel alerts: photos and live view
 
-When the Pi's camera sees a movement it sends the photo of that instant (and a thumbnail) to the
-gateway, which stores it in the **media storage**; the alert itself is in Cosmos DB. The
+When the Pi's camera sees a movement, or a PM2.5 / PM10 alarm starts, it sends the photo of that
+instant (and a thumbnail) to the gateway, which stores it in the **media storage**; the alert itself is in Cosmos DB. The
 dashboard's Camera tab lists the alerts and shows the photos through short-lived signed links.
 
 1. In Render, copy the generated `SENTINEL_DEVICE_KEY` into the Pi's `/etc/sentinel/sentinel.env`

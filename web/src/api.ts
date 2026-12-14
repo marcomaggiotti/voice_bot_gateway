@@ -74,6 +74,7 @@ export type MotionAlert = {
 export type PmAlarm = {
   id: string; alert_id: string; ts: number; metric: Metric; label?: string; threshold: number; start: number;
   end: number | null; active: boolean; peak: number; peak_ts?: number; value: number; readings: number;
+  image?: boolean; photo_time?: string | null; photo_mode?: string | null; thumb_url?: string; image_url?: string;
 };
 export type Sensitivity = "low" | "medium" | "high";
 export type CameraMode = "auto" | "day" | "night";

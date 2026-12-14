@@ -287,6 +287,22 @@ def test_alarm_list_includes_ongoing_alarms(sentinel_app):
     cosmos.docs["a3"] = {"id": "a3", "type": "pm_alarm", "ts": now - 90 * 86400, "metric": "pm10", "active": False}
     alarms = client.get("/v1/admin/sentinel/alarms?days=30", headers=ADMIN).json()["alarms"]
     assert [a["id"] for a in alarms] == ["a1", "a2"]
+    assert "thumb_url" not in alarms[0], "no photo, no link"
+
+
+def test_pm_alarm_photo_is_stored_and_linked(sentinel_app):
+    client, cosmos, media_dir = sentinel_app
+    now = int(time.time())
+    alarm_id = f"pm-pm25-{now - 600}"
+    cosmos.docs[f"sentinel-pi-{alarm_id}"] = {"id": f"sentinel-pi-{alarm_id}", "type": "pm_alarm", "alert_id": alarm_id,
+                                             "ts": now - 600, "metric": "pm25", "active": True, "image": True}
+    for variant in ("full", "thumb"):
+        r = client.put(f"/v1/sentinel/alerts/{alarm_id}/image?variant={variant}", content=JPEG, headers=DEVICE)
+        assert r.status_code == 200
+    assert client.put("/v1/sentinel/alerts/pm-pm1-5/image", content=JPEG, headers=DEVICE).status_code == 400
+    [alarm] = client.get("/v1/admin/sentinel/alarms?days=1", headers=ADMIN).json()["alarms"]
+    assert alarm["thumb_url"].startswith(f"/v1/admin/sentinel/alerts/{alarm_id}/image?variant=thumb&exp=")
+    assert client.get(alarm["image_url"]).content == JPEG
 
 
 def test_settings_reach_the_pi_once_and_quick_edits_are_merged(sentinel_app):

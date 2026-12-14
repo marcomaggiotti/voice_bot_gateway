@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { ViewProps } from "./App";
 import {
   Air as AirData, AirPoint, AuthError, Metric, PiAgent, PmAlarm, Sentinel, SentinelSettings, Session,
-  saveSentinelSettings,
+  gatewayUrl, saveSentinelSettings,
 } from "./api";
 import { ago, duration, usePoll } from "./hooks";
 
@@ -296,7 +296,7 @@ function Alarms({ session, onAuthError, view, error, reload }: {
         <div className="table-scroll">
           <table>
             <thead>
-              <tr><th>Started</th><th>Ended</th><th>Pollutant</th><th className="num">Alarm at</th><th className="num">Peak</th><th className="num">Lasted</th></tr>
+              <tr><th>Started</th><th>Ended</th><th>Pollutant</th><th className="num">Alarm at</th><th className="num">Peak</th><th className="num">Lasted</th><th>Photo</th></tr>
             </thead>
             <tbody>
               {alarms.map((a) => (
@@ -307,6 +307,11 @@ function Alarms({ session, onAuthError, view, error, reload }: {
                   <td className="num">{fmt(a.threshold)}</td>
                   <td className="num">{fmt(a.peak)}</td>
                   <td className="num">{duration(((a.active ? now : a.end ?? now) - a.start) / 60)}</td>
+                  <td>{a.image_url && a.thumb_url
+                    ? <a href={gatewayUrl(session, a.image_url)} target="_blank" rel="noopener">
+                        <img className="alarm-thumb" src={gatewayUrl(session, a.thumb_url)} alt={`Photo at the start of the ${NAMES[a.metric] ?? a.metric} alarm`} loading="lazy" />
+                      </a>
+                    : "—"}</td>
                 </tr>
               ))}
             </tbody>
