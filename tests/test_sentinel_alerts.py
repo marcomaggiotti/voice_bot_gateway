@@ -344,6 +344,29 @@ def test_settings_reach_the_pi_once_and_quick_edits_are_merged(sentinel_app):
     assert r.status_code == 502 and "read-write key" in r.json()["detail"]
 
 
+def test_lights_settings_stay_on_the_gateway(sentinel_app):
+    client, cosmos, _ = sentinel_app
+    cosmos.docs["sentinel-pi-cmd-settings"] = {"rev": 5, "values": {"lights_minutes": 9, "armed": True}}  # an old one
+    view = client.get("/v1/admin/sentinel/settings", headers=ADMIN).json()
+    assert view["settings"]["lights_on_motion"] is True and view["settings"]["lights_minutes"] == 3.0
+    assert view["pending"] == {"armed": True}
+
+    view = client.put("/v1/admin/sentinel/settings", json={"lights_minutes": 1}, headers=ADMIN).json()
+    assert view["settings"]["lights_minutes"] == 1
+    assert cosmos.docs["sentinel-pi-lights"]["ttl"] == -1
+    assert cosmos.docs["sentinel-pi-cmd-settings"]["rev"] == 5, "nothing is sent to the Pi"
+    client.put("/v1/admin/sentinel/settings", json={"lights_only_at_night": True, "armed": False}, headers=ADMIN)
+    assert cosmos.docs["sentinel-pi-cmd-settings"]["values"] == {"armed": False}
+
+    def report(alert_id, mode):
+        client.put(f"/v1/sentinel/alerts/{alert_id}/image", content=JPEG, headers={
+            **DEVICE, "X-Event-Time": str(time.time()), "X-Camera-Mode": mode})
+        return client.app.state.alarm_lights.view()["alarm"]
+
+    assert report("motion-20261213-231503", "day") is None
+    assert 55 < report("motion-20261213-231600", "night")["seconds_left"] <= 60
+
+
 def test_live_view(sentinel_app):
     client, cosmos, _ = sentinel_app
     assert client.get("/v1/admin/sentinel/live/frame", headers=ADMIN).status_code == 204

@@ -330,7 +330,7 @@ function every(seconds: number) {
 
 const STATE_CLS: Record<string, string> = { running: "good", error: "critical", stopped: "medium", starting: "medium" };
 const AGENT_NAMES: Record<string, string> = {
-  air: "Air quality (SDS011)", camera: "Camera", net: "Network sentinel", alerts: "Alerts (Telegram, lights, gateway)",
+  air: "Air quality (SDS011)", camera: "Camera", net: "Network sentinel", alerts: "Alerts (Telegram, gateway)",
 };
 
 function agentDetail(a: PiAgent): string {
@@ -347,7 +347,6 @@ function agentDetail(a: PiAgent): string {
   }
   if (a.agent === "alerts") {
     for (const k of ["telegram", "gateway"] as const) if (a[k]) bits.push(`${k === "telegram" ? "Telegram" : "gateway"}: ${a[k]}`);
-    if (a.lights) bits.push(`${a.lights} light${a.lights === 1 ? "" : "s"}${a.lights_on ? " (on)" : ""}`);
     if (a.pending) bits.push(`${a.pending} deliveries waiting`);
   }
   if (a.agent === "net") {

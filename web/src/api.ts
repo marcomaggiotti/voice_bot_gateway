@@ -87,7 +87,7 @@ export type SentinelSettings = {
   device_id: string; online: boolean; status_ts: number | null; settings: Partial<PiSettings>;
   pending: Partial<PiSettings> | null; pending_since: number | null;
   channels: {
-    telegram?: boolean; gateway?: boolean; lights?: number; alarm_lights?: boolean; motion_detection?: boolean; clips?: boolean;
+    telegram?: boolean; gateway?: boolean; motion_detection?: boolean; clips?: boolean;
   };
   camera: PiAgent | null; live_until: number; live_frame: { seq: number; taken: number | null; received: number | null };
 };

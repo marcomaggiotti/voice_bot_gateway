@@ -42,7 +42,7 @@ export default function Camera({ session, onAuthError }: ViewProps) {
         <Live session={session} onAuthError={onAuthError} online={view.data?.online ?? null} />
         <div className="stack">
           <Controls session={session} onAuthError={onAuthError} view={view.data} error={view.error} reload={view.reload} />
-          <AlarmCard session={session} onAuthError={onAuthError} piAsks={view.data?.channels.alarm_lights ?? null} />
+          <AlarmCard session={session} onAuthError={onAuthError} />
         </div>
       </div>
       <Gallery session={session} alerts={alerts.data?.alerts ?? null} error={alerts.error} stale={alerts.stale}
@@ -204,7 +204,7 @@ function Controls({ session, onAuthError, view, error, reload }: {
         </div>
         <span className="muted small">
           {armed === false ? "Movement is ignored; the camera still takes its photos."
-            : "A movement saves a photo and a clip, sends Telegram, turns on the lights and shows up below."}
+            : "A movement saves a photo and a clip, sends Telegram and shows up below. The gateway then flashes the LED strips, if turned on."}
         </span>
       </div>
 
@@ -231,11 +231,11 @@ function Controls({ session, onAuthError, view, error, reload }: {
         <label className="check">
           <input type="checkbox" checked={value("lights_on_motion") ?? true} disabled={!view}
                  onChange={(e) => edit({ lights_on_motion: e.target.checked })} />
-          Turn on the lights on a movement
+          Flash the LED strips on a movement
         </label>
         <div className="row inline-fields">
           <label>
-            Lights stay on (minutes)
+            Flash for (minutes)
             <input type="number" min={0.5} max={120} step={0.5} value={value("lights_minutes") ?? 3} disabled={!view}
                    onChange={(e) => edit({ lights_minutes: Number(e.target.value) })} />
           </label>
@@ -262,8 +262,6 @@ function Controls({ session, onAuthError, view, error, reload }: {
       {view && (
         <p className="muted small">
           Telegram {ch.telegram ? "set up" : "not set up"} ·{" "}
-          {ch.lights ? `${ch.lights} Bluetooth light${ch.lights > 1 ? "s" : ""}` : ch.alarm_lights ? "" : "no Bluetooth lights set up"}
-          {ch.lights && ch.alarm_lights ? " + " : ""}{ch.alarm_lights ? "alarm lights through the gateway" : ""} ·{" "}
           photos to the gateway {ch.gateway ? "on" : "not set up"}
           {ch.motion_detection === false && " · motion detection is off on the Pi (MOTION_DETECTION)"}
           {cam?.last_motion ? ` · last movement ${ago(String(cam.last_motion))}` : ""}
@@ -281,7 +279,7 @@ const STRIP_NAMES: Record<string, string> = { drago: "Drago's LED strip" };
 const clockOf = (iso: string | null) => iso ? new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "";
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
-function AlarmCard({ session, onAuthError, piAsks }: { session: Session; onAuthError: () => void; piAsks: boolean | null }) {
+function AlarmCard({ session, onAuthError }: { session: Session; onAuthError: () => void }) {
   const poll = usePoll<AlarmLights>(session, "/v1/lights", 5000, onAuthError);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -345,7 +343,6 @@ function AlarmCard({ session, onAuthError, piAsks }: { session: Session; onAuthE
             : strips.length
               ? `${strips.map((s) => STRIP_NAMES[s.name] ?? s.name).join(", ")} last checked in ${ago(strips[0].seen)}: it may be off or offline.`
               : "No LED strip has checked in since the gateway started. Drago needs its latest update."}
-          {piAsks === false && " · The Pi doesn't ask for the alarm yet: add gateway to BLE_LIGHTS on the Pi."}
         </p>
       )}
     </section>

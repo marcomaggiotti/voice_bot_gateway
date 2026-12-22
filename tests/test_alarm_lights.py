@@ -1,4 +1,4 @@
-"""Alarm lights: the Pi asks for them on a movement, LED strips pick them up by long polling."""
+"""Alarm lights: the Pi reports a movement, the gateway decides, LED strips ask by long polling."""
 
 from __future__ import annotations
 
@@ -105,24 +105,57 @@ def lights_app(client, monkeypatch):  # noqa: F811
     return client
 
 
-def test_the_pi_starts_the_alarm_with_its_device_key(lights_app):
+JPEG = b"\xff\xd8\xff" + b"x" * 50
+MOVEMENT = "motion-20261213-231503"
+
+
+def report(c, alert_id=MOVEMENT, seen_at=None, mode="night", variant="full", **headers):
+    return c.put(f"/v1/sentinel/alerts/{alert_id}/image?variant={variant}", content=JPEG, headers={
+        **DEVICE, "X-Event-Time": str(time.time() if seen_at is None else seen_at), "X-Camera-Mode": mode, **headers})
+
+
+def alarm(c):
+    return c.get("/v1/lights", headers=BOT).json()["alarm"]
+
+
+def test_a_reported_movement_makes_the_gateway_start_the_alarm(lights_app):
     c = lights_app
-    body = {"seconds": 180, "alert_id": "motion-20261213-231503"}
-    assert c.post("/v1/sentinel/lights", json=body).status_code == 401
-    assert c.post("/v1/sentinel/lights", json=body, headers=BOT).status_code == 401
-    assert c.post("/v1/sentinel/lights", json={**body, "alert_id": "../x"}, headers=DEVICE).status_code == 400
-    assert c.post("/v1/sentinel/lights", json={"seconds": 0}, headers=DEVICE).status_code == 422
-    r = c.post("/v1/sentinel/lights", json=body, headers=DEVICE)
-    assert r.status_code == 200 and r.json()["alarm"]["source"] == "sentinel"
+    report(c, variant="thumb")
+    assert alarm(c) is None
+    report(c)  # the photo storage is not set up in this app: the alarm starts all the same
+    started = alarm(c)
+    assert started["alert_id"] == MOVEMENT and started["source"] == "sentinel"
+    assert started["colors"] == [[255, 255, 255], [255, 0, 0]] and 175 < started["seconds_left"] <= 180
 
-    view = c.get("/v1/lights?strip=drago", headers=BOT).json()
-    assert view["alarm"]["alert_id"] == "motion-20261213-231503"
-    assert view["alarm"]["colors"] == [[255, 255, 255], [255, 0, 0]]
-    assert view["strips"][0]["name"] == "drago" and view["strips"][0]["away"] is False
+    c.post("/v1/admin/lights", json={"alarm": False}, headers=ADMIN)
+    report(c)  # the Pi retries the upload
+    assert alarm(c) is None, "a retry does not restart an alarm stopped by hand"
+    report(c, "pm-pm25-1765667000")
+    report(c, "motion-20261213-231600", seen_at=time.time() - 121)
+    assert alarm(c) is None, "neither an air alarm nor a late report starts it"
+    c.put("/v1/sentinel/alerts/motion-20261213-231700/image", content=JPEG, headers=DEVICE)
+    assert alarm(c) is None, "a photo without the time of the movement is only a photo"
+
+
+def test_the_pi_cannot_command_or_read_the_lights(lights_app):
+    c = lights_app
+    assert c.post("/v1/sentinel/lights", json={"seconds": 60}, headers=DEVICE).status_code in (404, 405)
+    assert c.post("/v1/admin/lights", json={"seconds": 60}, headers=DEVICE).status_code == 401
     assert c.get("/v1/lights", headers=DEVICE).status_code == 401
-    assert c.get("/v1/lights?strip=no%20spaces", headers=BOT).status_code == 422
+    assert c.put(f"/v1/sentinel/alerts/{MOVEMENT}/image", content=JPEG,
+                 headers={"X-Device-Key": "wrong", "X-Event-Time": str(time.time())}).status_code == 401
+    assert alarm(c) is None
 
-    assert c.post("/v1/sentinel/lights", json={"alarm": False}, headers=DEVICE).json()["alarm"] is None
+
+def test_the_settings_decide():
+    clock = Clock()
+    lights = alarm_lights.AlarmLights(clock)
+    on = alarm_lights.DEFAULTS
+    assert lights.movement("m1", clock(), "day", {**on, "lights_on_motion": False}) == "turned off in the settings"
+    assert lights.movement("m2", clock(), "day", {**on, "lights_only_at_night": True}) == "daytime"
+    assert lights.view()["alarm"] is None
+    assert lights.movement("m3", clock(), "night", {**on, "lights_only_at_night": True, "lights_minutes": 1}) == "on"
+    assert lights.view()["alarm"]["seconds_left"] == 60
 
 
 def test_the_dashboard_tests_and_stops_the_alarm(lights_app):
@@ -148,7 +181,7 @@ def test_a_waiting_strip_hears_of_the_alarm_at_once(lights_app):
     waiting.start()
     time.sleep(0.3)
     assert not answers  # still waiting
-    c.post("/v1/sentinel/lights", json={"seconds": 60, "alert_id": "motion-20261213-231503"}, headers=DEVICE)
+    report(c)
     waiting.join(timeout=10)
     assert answers and answers[0]["seq"] == seq + 1
     assert answers[0]["alarm"]["alert_id"] == "motion-20261213-231503"

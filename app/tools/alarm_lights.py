@@ -1,8 +1,10 @@
 """Alarm lights: on a movement, the LED strips that check in with the gateway flash white and red.
 
-The sentinel Pi (repo sentinel_sensor_gear, BLE_LIGHTS=gateway) asks for the alarm when its
-camera sees a movement; the dashboard can test or stop it. The gateway cannot reach a strip
-behind a home router, so the strip's player (drago_bot) asks instead, with long polling:
+The gateway alone decides. The sentinel Pi (repo sentinel_sensor_gear) has no access to the
+lights: it only reports a movement, by uploading its photo, and `movement` below turns that into
+an alarm according to the lights settings, which the gateway keeps. The dashboard can test or
+stop the alarm. The gateway cannot reach a strip behind a home router, so the strip's player
+(drago_bot) asks instead, with long polling:
 
     GET /v1/lights?after=<seq>&wait=25&strip=drago
 
@@ -25,6 +27,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections import deque
 from typing import Callable
 
 COLORS = ((255, 255, 255), (255, 0, 0))  # white, red
@@ -33,6 +36,8 @@ MAX_SECONDS = 2 * 3600
 MAX_WAIT = 30.0          # longest a strip's request is held open
 STRIP_AWAY_SECONDS = 90  # a strip that has not asked for this long is shown as away
 MAX_STRIPS = 20
+TOO_LATE_SECONDS = 120   # a movement reported later than this no longer starts the alarm
+DEFAULTS = {"lights_on_motion": True, "lights_minutes": 3.0, "lights_only_at_night": False}
 
 
 def _iso(ts: float | None) -> str | None:
@@ -49,6 +54,7 @@ class AlarmLights:
         self.source: str | None = None
         self.last: dict | None = None
         self.strips: dict[str, float] = {}
+        self._reported: deque[str] = deque(maxlen=50)  # movements already acted on
         self._changed = asyncio.Event()
 
     @property
@@ -73,6 +79,21 @@ class AlarmLights:
                      "alert_id": self.alert_id, "source": source}
         self._bump()
         return self.view()
+
+    def movement(self, alert_id: str, seen_at: float, mode: str | None, settings: dict) -> str:
+        """The Pi reported a movement: start the alarm if the settings say so. Returns what was
+        decided. A repeated upload of the same movement never restarts an alarm."""
+        if alert_id in self._reported:
+            return "already handled"
+        self._reported.append(alert_id)
+        if not settings["lights_on_motion"]:
+            return "turned off in the settings"
+        if self.clock() - seen_at > TOO_LATE_SECONDS:
+            return "too late"
+        if settings["lights_only_at_night"] and mode != "night":
+            return "daytime"
+        self.trigger(settings["lights_minutes"] * 60, alert_id, "sentinel")
+        return "on"
 
     def stop(self, source: str = "dashboard") -> dict:
         if self.active and self.last:
