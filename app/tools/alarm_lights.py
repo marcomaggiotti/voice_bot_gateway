@@ -37,7 +37,7 @@ MAX_WAIT = 30.0          # longest a strip's request is held open
 STRIP_AWAY_SECONDS = 90  # a strip that has not asked for this long is shown as away
 MAX_STRIPS = 20
 TOO_LATE_SECONDS = 120   # a movement reported later than this no longer starts the alarm
-DEFAULTS = {"lights_on_motion": True, "lights_minutes": 3.0, "lights_only_at_night": False}
+DEFAULTS = {"lights_on_motion": True, "lights_seconds": 180, "lights_only_at_night": False}
 
 
 def _iso(ts: float | None) -> str | None:
@@ -92,7 +92,7 @@ class AlarmLights:
             return "too late"
         if settings["lights_only_at_night"] and mode != "night":
             return "daytime"
-        self.trigger(settings["lights_minutes"] * 60, alert_id, "sentinel")
+        self.trigger(settings["lights_seconds"], alert_id, "sentinel")
         return "on"
 
     def stop(self, source: str = "dashboard") -> dict:

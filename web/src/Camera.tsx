@@ -20,7 +20,7 @@ const SENSITIVITY: { value: Sensitivity; label: string }[] = [
   { value: "high", label: "High: small or distant movements" },
 ];
 const FIELD_NAMES: Record<string, string> = {
-  armed: "alerts on/off", motion_sensitivity: "sensitivity", lights_on_motion: "lights", lights_minutes: "lights duration",
+  armed: "alerts on/off", motion_sensitivity: "sensitivity", lights_on_motion: "lights", lights_seconds: "lights duration",
   lights_only_at_night: "lights only at night", camera_mode: "day/night mode", pm25_alarm: "PM2.5 alarm",
   pm10_alarm: "PM10 alarm", publish_seconds: "collection frequency", working_period_min: "sensor schedule",
 };
@@ -179,7 +179,7 @@ function Controls({ session, onAuthError, view, error, reload }: {
   const ch = view?.channels ?? {};
   const cam = view?.camera;
   const armed = value("armed");
-  const formFields = ["motion_sensitivity", "lights_on_motion", "lights_minutes", "lights_only_at_night"] as const;
+  const formFields = ["motion_sensitivity", "lights_on_motion", "lights_seconds", "lights_only_at_night"] as const;
   const dirty = formFields.some((k) => k in draft);
 
   return (
@@ -235,9 +235,9 @@ function Controls({ session, onAuthError, view, error, reload }: {
         </label>
         <div className="row inline-fields">
           <label>
-            Flash for (minutes)
-            <input type="number" min={0.5} max={120} step={0.5} value={value("lights_minutes") ?? 3} disabled={!view}
-                   onChange={(e) => edit({ lights_minutes: Number(e.target.value) })} />
+            Flash for (seconds)
+            <input type="number" min={5} max={7200} step={1} value={value("lights_seconds") ?? 180} disabled={!view}
+                   onChange={(e) => edit({ lights_seconds: Number(e.target.value) })} />
           </label>
           <label className="check">
             <input type="checkbox" checked={value("lights_only_at_night") ?? false} disabled={!view}

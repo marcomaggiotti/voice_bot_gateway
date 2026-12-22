@@ -154,7 +154,7 @@ def test_the_settings_decide():
     assert lights.movement("m1", clock(), "day", {**on, "lights_on_motion": False}) == "turned off in the settings"
     assert lights.movement("m2", clock(), "day", {**on, "lights_only_at_night": True}) == "daytime"
     assert lights.view()["alarm"] is None
-    assert lights.movement("m3", clock(), "night", {**on, "lights_only_at_night": True, "lights_minutes": 1}) == "on"
+    assert lights.movement("m3", clock(), "night", {**on, "lights_only_at_night": True, "lights_seconds": 60}) == "on"
     assert lights.view()["alarm"]["seconds_left"] == 60
 
 

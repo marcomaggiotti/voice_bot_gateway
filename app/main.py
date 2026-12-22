@@ -707,7 +707,7 @@ class SentinelSettings(BaseModel):
     armed: bool | None = None
     motion_sensitivity: Literal["low", "medium", "high"] | None = None
     lights_on_motion: bool | None = None
-    lights_minutes: float | None = Field(default=None, ge=0.5, le=120)
+    lights_seconds: int | None = Field(default=None, ge=5, le=7200)
     lights_only_at_night: bool | None = None
     pm25_alarm: float | None = Field(default=None, ge=1, le=2000, description="µg/m³; null turns it off")
     pm10_alarm: float | None = Field(default=None, ge=1, le=2000, description="µg/m³; null turns it off")
@@ -740,7 +740,7 @@ async def put_sentinel_settings(request: Request, body: SentinelSettings) -> dic
         raise HTTPException(422, f"{', '.join(empty)} cannot be empty")
     if not changes:
         raise HTTPException(422, "nothing to change")
-    for k in ("lights_minutes", "pm25_alarm", "pm10_alarm"):
+    for k in ("pm25_alarm", "pm10_alarm"):
         if changes.get(k) is not None:
             changes[k] = round(changes[k], 1)
     http = request.app.state.http

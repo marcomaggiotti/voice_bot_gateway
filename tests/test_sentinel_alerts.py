@@ -335,7 +335,7 @@ def test_settings_reach_the_pi_once_and_quick_edits_are_merged(sentinel_app):
     assert cosmos.docs["sentinel-pi-cmd-settings"]["values"] == {"pm25_alarm": None, "camera_mode": "night"}
     assert view["settings"]["pm25_alarm"] == 35.0 and view["pending"]["pm25_alarm"] is None
 
-    for bad in ({"armed": None}, {"motion_sensitivity": "max"}, {"pm25_alarm": 0}, {"lights_minutes": 500},
+    for bad in ({"armed": None}, {"motion_sensitivity": "max"}, {"pm25_alarm": 0}, {"lights_seconds": 4},
                 {"publish_seconds": 5}, {"unknown": 1}, {}):
         assert client.put("/v1/admin/sentinel/settings", json=bad, headers=ADMIN).status_code == 422, bad
 
@@ -348,11 +348,11 @@ def test_lights_settings_stay_on_the_gateway(sentinel_app):
     client, cosmos, _ = sentinel_app
     cosmos.docs["sentinel-pi-cmd-settings"] = {"rev": 5, "values": {"lights_minutes": 9, "armed": True}}  # an old one
     view = client.get("/v1/admin/sentinel/settings", headers=ADMIN).json()
-    assert view["settings"]["lights_on_motion"] is True and view["settings"]["lights_minutes"] == 3.0
+    assert view["settings"]["lights_on_motion"] is True and view["settings"]["lights_seconds"] == 180
     assert view["pending"] == {"armed": True}
 
-    view = client.put("/v1/admin/sentinel/settings", json={"lights_minutes": 1}, headers=ADMIN).json()
-    assert view["settings"]["lights_minutes"] == 1
+    view = client.put("/v1/admin/sentinel/settings", json={"lights_seconds": 60}, headers=ADMIN).json()
+    assert view["settings"]["lights_seconds"] == 60
     assert cosmos.docs["sentinel-pi-lights"]["ttl"] == -1
     assert cosmos.docs["sentinel-pi-cmd-settings"]["rev"] == 5, "nothing is sent to the Pi"
     client.put("/v1/admin/sentinel/settings", json={"lights_only_at_night": True, "armed": False}, headers=ADMIN)

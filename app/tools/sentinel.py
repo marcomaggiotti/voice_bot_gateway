@@ -33,7 +33,7 @@ LIVE_MAX_SECONDS = 300
 # sentinel/collection.py, sentinel/camera_control.py).
 ALERT_FIELDS = ("armed", "motion_sensitivity", "pm25_alarm", "pm10_alarm")
 OTHER_FIELDS = ("camera_mode", "publish_seconds", "working_period_min")
-LIGHTS_FIELDS = tuple(alarm_lights.DEFAULTS)
+LIGHTS_FIELDS = (*alarm_lights.DEFAULTS, "lights_minutes")  # minutes: in old commands only
 
 
 def _clean(doc: dict) -> dict:

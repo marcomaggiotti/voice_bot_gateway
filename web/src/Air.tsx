@@ -336,6 +336,7 @@ const AGENT_NAMES: Record<string, string> = {
 function agentDetail(a: PiAgent): string {
   const bits: string[] = [];
   if (a.agent === "air") {
+    if (a.sensor_problem) bits.push(`sensor problem: ${a.sensor_problem}`);
     if (a.cosmos) bits.push(`Cosmos DB: ${a.cosmos}`);
     if (a.outbox) bits.push(`${a.outbox} readings waiting to upload`);
   }
