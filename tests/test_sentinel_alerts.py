@@ -204,6 +204,15 @@ class FakeCosmos:
         since = next((p["value"] for p in body["parameters"] if p["name"] == "@since"), 0)
         found = [{**d, "_rid": "x"} for d in self.docs.values() if d.get("type") == doc_type
                  and (d.get("ts", 0) >= since or d.get("active") is True)]
+        given = {p["name"]: p["value"] for p in body["parameters"]}
+        if "@until" in given:
+            found = [d for d in found if d["ts"] < given["@until"]]
+        if "COUNT(1)" in body["query"]:
+            return httpx.Response(200, json={"Documents": [len(found)]})
+        if "ORDER BY c.ts DESC" in body["query"]:
+            found.sort(key=lambda d: d["ts"], reverse=True)
+        if "OFFSET @offset LIMIT @limit" in body["query"]:
+            found = found[given["@offset"]:given["@offset"] + given["@limit"]]
         return httpx.Response(200, json={"Documents": found})
 
 
@@ -278,6 +287,25 @@ def test_alert_gallery_uses_signed_photo_urls(sentinel_app):
     assert client.get(alerts[0]["image_url"]).status_code == 404, "photo not uploaded yet"
 
 
+def test_alert_gallery_pages_and_dates(sentinel_app):
+    client, cosmos, _ = sentinel_app
+    day = 1_766_000_000
+    for i in range(30):
+        cosmos.docs[f"m{i}"] = {"id": f"m{i}", "type": "motion_alert", "ts": day + i * 60}
+
+    def page(query):
+        r = client.get(f"/v1/admin/sentinel/alerts?{query}", headers=ADMIN)
+        assert r.status_code == 200, r.text
+        return [a["id"] for a in r.json()["alerts"]], r.json()["total"]
+
+    assert page(f"start={day}&end={day + 86400}&limit=12") == ([f"m{i}" for i in range(29, 17, -1)], 30)
+    assert page(f"start={day}&end={day + 86400}&limit=12&offset=24") == ([f"m{i}" for i in range(5, -1, -1)], 30)
+    assert page(f"start={day + 60}&end={day + 180}") == (["m2", "m1"], 2), "the end is not included"
+    assert page(f"start={day - 100}&end={day}") == ([], 0)
+    for bad in (f"start={day}", f"end={day}", f"start={day}&end={day}", "offset=-1"):
+        assert client.get(f"/v1/admin/sentinel/alerts?{bad}", headers=ADMIN).status_code == 422, bad
+
+
 def test_alarm_list_includes_ongoing_alarms(sentinel_app):
     client, cosmos, _ = sentinel_app
     now = int(time.time())
@@ -303,6 +331,21 @@ def test_pm_alarm_photo_is_stored_and_linked(sentinel_app):
     [alarm] = client.get("/v1/admin/sentinel/alarms?days=1", headers=ADMIN).json()["alarms"]
     assert alarm["thumb_url"].startswith(f"/v1/admin/sentinel/alerts/{alarm_id}/image?variant=thumb&exp=")
     assert client.get(alarm["image_url"]).content == JPEG
+
+
+def test_sensor_alert_photo_is_stored_and_linked(sentinel_app):
+    client, cosmos, _ = sentinel_app
+    now = int(time.time())
+    alert_id = f"sensor-disconnected-{now - 60}"
+    cosmos.docs["s1"] = {"id": "s1", "type": "sensor_alert", "alert_id": alert_id, "ts": now - 60, "image": True,
+                         "problem": "disconnected", "active": True}
+    cosmos.docs["s2"] = {"id": "s2", "type": "sensor_alert", "alert_id": f"sensor-silent-{now - 90}", "ts": now - 90,
+                         "problem": "silent", "active": False}
+    r = client.put(f"/v1/sentinel/alerts/{alert_id}/image", content=JPEG, headers={**DEVICE, "X-Event-Time": str(now)})
+    assert r.status_code == 200 and client.app.state.alarm_lights.view()["alarm"] is None, "no lights for this"
+    assert client.get("/v1/admin/sentinel/sensor-alerts", headers=DEVICE).status_code == 401
+    first, second = client.get("/v1/admin/sentinel/sensor-alerts", headers=ADMIN).json()["alerts"]
+    assert client.get(first["image_url"]).content == JPEG and "image_url" not in second
 
 
 def test_settings_reach_the_pi_once_and_quick_edits_are_merged(sentinel_app):
@@ -335,9 +378,14 @@ def test_settings_reach_the_pi_once_and_quick_edits_are_merged(sentinel_app):
     assert cosmos.docs["sentinel-pi-cmd-settings"]["values"] == {"pm25_alarm": None, "camera_mode": "night"}
     assert view["settings"]["pm25_alarm"] == 35.0 and view["pending"]["pm25_alarm"] is None
 
-    for bad in ({"armed": None}, {"motion_sensitivity": "max"}, {"pm25_alarm": 0}, {"lights_seconds": 4},
+    for bad in ({"armed": None}, {"motion_sensitivity": "max"}, {"motion_min_percent": 60}, {"pm25_alarm": 0}, {"lights_seconds": 4},
                 {"publish_seconds": 5}, {"unknown": 1}, {}):
         assert client.put("/v1/admin/sentinel/settings", json=bad, headers=ADMIN).status_code == 422, bad
+
+    client.put("/v1/admin/sentinel/settings", json={"motion_min_percent": 4.04}, headers=ADMIN)
+    assert cosmos.docs["sentinel-pi-cmd-settings"]["values"]["motion_min_percent"] == 4.0
+    client.put("/v1/admin/sentinel/settings", json={"motion_min_percent": None}, headers=ADMIN)
+    assert cosmos.docs["sentinel-pi-cmd-settings"]["values"]["motion_min_percent"] is None
 
     cosmos.read_only = True
     r = client.put("/v1/admin/sentinel/settings", json={"armed": True}, headers=ADMIN)

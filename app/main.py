@@ -24,9 +24,11 @@ Dashboard endpoints (X-API-Key: ADMIN_API_KEY)
   GET  /v1/admin/knowledge       qdrant-manager collections
   GET  /v1/admin/sentinel        the Raspberry Pi sentinel: agents, collection frequency,
                                  network devices, findings and events (from Cosmos DB)
-  GET  /v1/admin/sentinel/alerts         movement alerts, with signed photo URLs
+  GET  /v1/admin/sentinel/alerts         movement alerts, with signed photo URLs: ?hours=, or
+                                         ?start=&end= (unix time); pages with &limit=&offset=
   GET  /v1/admin/sentinel/alerts/{id}/image?variant=full|thumb   a photo (key or signed URL)
   GET  /v1/admin/sentinel/alarms         PM2.5 / PM10 alarms, with the photo of each start
+  GET  /v1/admin/sentinel/sensor-alerts  the air sensor unplugged, swapped, silent..., with photos
   GET/PUT /v1/admin/sentinel/settings    alert settings, PM alarm thresholds, camera mode,
                                          collection frequency (sent to the Pi via Cosmos DB)
   POST /v1/admin/sentinel/live           {"seconds": 90} start or extend the live view; 0 stops
@@ -36,7 +38,8 @@ Dashboard endpoints (X-API-Key: ADMIN_API_KEY)
 
 Raspberry Pi uploads (X-Device-Key: SENTINEL_DEVICE_KEY)
   PUT  /v1/sentinel/alerts/{id}/image?variant=full|thumb   alert photo -> media storage
-                             (id: a movement, motion-..., or a PM alarm, pm-pm25-...). With
+                             (id: a movement, motion-..., a PM alarm, pm-pm25-..., or the
+                             air sensor, sensor-disconnected-...). With
                              X-Event-Time (unix time) and X-Camera-Mode (day | night), a
                              movement's photo is also its report: the gateway then decides
                              whether the LED strips flash (GET /v1/lights)
@@ -517,7 +520,7 @@ async def sentinel_overview(request: Request) -> dict:
 # ------------------------------------------------- sentinel: alert photos, live view, settings
 
 # A movement alert, or a PM alarm (its photo is the moment it started).
-ALERT_ID = re.compile(r"^(motion-\d{8}-\d{6}(-\d+)?|pm-pm(25|10)-\d{1,12})$")
+ALERT_ID = re.compile(r"^(motion-\d{8}-\d{6}(-\d+)?|pm-pm(25|10)-\d{1,12}|sensor-(disconnected|identity)-\d{1,12})$")
 LIVE_MAX_BYTES = 2 * 1024 * 1024
 
 
@@ -639,20 +642,28 @@ async def upload_live_frame(request: Request, x_frame_time: Annotated[str | None
 
 @app.get("/v1/admin/sentinel/alerts", dependencies=[Admin])
 async def sentinel_alerts(
-    request: Request, hours: float = Query(24 * 7, gt=0, le=24 * 90), limit: int = Query(200, ge=1, le=500)
+    request: Request, hours: float = Query(24 * 7, gt=0, le=24 * 90),
+    start: int | None = Query(None, ge=0, description="unix time; with end, replaces hours"),
+    end: int | None = Query(None, ge=0, le=4_000_000_000, description="unix time, not included"),
+    limit: int = Query(200, ge=1, le=500), offset: int = Query(0, ge=0, le=100_000),
 ) -> dict:
+    if (start is None) != (end is None) or (start is not None and start >= end):
+        raise HTTPException(422, "start and end go together, start first")
     s: Settings = request.app.state.settings
     _cosmos_ready(s)
     now = time.time()
     try:
-        rows = await sentinel.motion_alerts(request.app.state.http, s, int(now - hours * 3600), limit)
+        # A minute of margin at the end: the Pi's clock may be slightly ahead.
+        since, until = (start, end) if start is not None else (int(now - hours * 3600), int(now) + 60)
+        rows, total = await sentinel.motion_alerts(request.app.state.http, s, since, until, limit, offset)
     except httpx.HTTPError as exc:
         raise _cosmos_error(exc) from exc
     for row in rows:
         if ALERT_ID.match(str(row.get("alert_id", ""))):
             row["thumb_url"] = signed_image_url(s, row["alert_id"], "thumb", now)
             row["image_url"] = signed_image_url(s, row["alert_id"], "full", now)
-    return {"device_id": s.air_device_id, "hours": hours, "storage": s.media_storage, "alerts": rows}
+    return {"device_id": s.air_device_id, "hours": hours, "storage": s.media_storage, "total": total,
+            "offset": offset, "limit": limit, "alerts": rows}
 
 
 @app.get("/v1/admin/sentinel/alerts/{alert_id}/image")
@@ -692,11 +703,30 @@ async def sentinel_alarms(
         rows = await sentinel.pm_alarms(request.app.state.http, s, int(now - days * 86400), limit)
     except httpx.HTTPError as exc:
         raise _cosmos_error(exc) from exc
+    _link_photos(s, rows, now)
+    return {"device_id": s.air_device_id, "days": days, "alarms": rows}
+
+
+@app.get("/v1/admin/sentinel/sensor-alerts", dependencies=[Admin])
+async def sentinel_sensor_alerts(
+    request: Request, days: float = Query(30, gt=0, le=365), limit: int = Query(200, ge=1, le=500)
+) -> dict:
+    s: Settings = request.app.state.settings
+    _cosmos_ready(s)
+    now = time.time()
+    try:
+        rows = await sentinel.sensor_alerts(request.app.state.http, s, int(now - days * 86400), limit)
+    except httpx.HTTPError as exc:
+        raise _cosmos_error(exc) from exc
+    _link_photos(s, rows, now)
+    return {"device_id": s.air_device_id, "days": days, "alerts": rows}
+
+
+def _link_photos(s: Settings, rows: list[dict], now: float) -> None:
     for row in rows:
         if row.get("image") and ALERT_ID.match(str(row.get("alert_id", ""))):
             row["thumb_url"] = signed_image_url(s, row["alert_id"], "thumb", now)
             row["image_url"] = signed_image_url(s, row["alert_id"], "full", now)
-    return {"device_id": s.air_device_id, "days": days, "alarms": rows}
 
 
 class SentinelSettings(BaseModel):
@@ -706,6 +736,8 @@ class SentinelSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
     armed: bool | None = None
     motion_sensitivity: Literal["low", "medium", "high"] | None = None
+    motion_min_percent: float | None = Field(default=None, ge=0.1, le=45,
+                                             description="% of the picture; null: the sensitivity decides")
     lights_on_motion: bool | None = None
     lights_seconds: int | None = Field(default=None, ge=5, le=7200)
     lights_only_at_night: bool | None = None
@@ -716,7 +748,7 @@ class SentinelSettings(BaseModel):
     working_period_min: int | None = Field(default=None, ge=0, le=30)
 
 
-NULLABLE_SETTINGS = {"pm25_alarm", "pm10_alarm"}
+NULLABLE_SETTINGS = {"motion_min_percent", "pm25_alarm", "pm10_alarm"}
 
 
 @app.get("/v1/admin/sentinel/settings", dependencies=[Admin])
@@ -740,7 +772,7 @@ async def put_sentinel_settings(request: Request, body: SentinelSettings) -> dic
         raise HTTPException(422, f"{', '.join(empty)} cannot be empty")
     if not changes:
         raise HTTPException(422, "nothing to change")
-    for k in ("pm25_alarm", "pm10_alarm"):
+    for k in NULLABLE_SETTINGS:
         if changes.get(k) is not None:
             changes[k] = round(changes[k], 1)
     http = request.app.state.http

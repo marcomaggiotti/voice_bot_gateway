@@ -76,10 +76,14 @@ export type PmAlarm = {
   end: number | null; active: boolean; peak: number; peak_ts?: number; value: number; readings: number;
   image?: boolean; photo_time?: string | null; photo_mode?: string | null; thumb_url?: string; image_url?: string;
 };
+export type SensorAlert = {
+  id: string; alert_id: string; ts: number; problem: string; label: string; detail?: string; start: number;
+  end: number | null; active: boolean; image?: boolean; photo_mode?: string | null; thumb_url?: string; image_url?: string;
+};
 export type Sensitivity = "low" | "medium" | "high";
 export type CameraMode = "auto" | "day" | "night";
 export type PiSettings = {
-  armed: boolean; motion_sensitivity: Sensitivity; lights_on_motion: boolean; lights_seconds: number;
+  armed: boolean; motion_sensitivity: Sensitivity; motion_min_percent: number | null; lights_on_motion: boolean; lights_seconds: number;
   lights_only_at_night: boolean; pm25_alarm: number | null; pm10_alarm: number | null; camera_mode: CameraMode;
   publish_seconds: number; working_period_min: number;
 };

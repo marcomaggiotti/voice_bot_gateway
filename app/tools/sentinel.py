@@ -4,6 +4,7 @@ The Pi (repo sentinel_sensor_gear) writes, in the same container as the air read
   pi_status     its agents' health, settings and alert channels (every minute)
   motion_alert  one per movement the camera saw (the photo itself is in the media storage)
   pm_alarm      one per PM2.5 / PM10 alarm: start, end, peak
+  sensor_alert  the air sensor was unplugged, swapped, silent...: start, end, photo
   net_summary   per network with cloud sync on: devices, open ports, findings, counts
   net_event     per network with cloud sync on: what changed (new device, port opened,
                 a device scanning the network, ARP spoofing...)
@@ -19,6 +20,7 @@ The lights settings are the gateway's own (app/tools/alarm_lights.py). They are 
 
 from __future__ import annotations
 
+import asyncio
 import time
 
 import httpx
@@ -31,7 +33,7 @@ ONLINE_SECONDS = 180  # the Pi uploads its status every minute
 LIVE_MAX_SECONDS = 300
 # The settings the dashboard can change, with the Pi's own limits (sentinel/alert_settings.py,
 # sentinel/collection.py, sentinel/camera_control.py).
-ALERT_FIELDS = ("armed", "motion_sensitivity", "pm25_alarm", "pm10_alarm")
+ALERT_FIELDS = ("armed", "motion_sensitivity", "motion_min_percent", "pm25_alarm", "pm10_alarm")
 OTHER_FIELDS = ("camera_mode", "publish_seconds", "working_period_min")
 LIGHTS_FIELDS = (*alarm_lights.DEFAULTS, "lights_minutes")  # minutes: in old commands only
 
@@ -63,16 +65,31 @@ async def overview(http: httpx.AsyncClient, settings, now: float | None = None) 
     }
 
 
-async def motion_alerts(http: httpx.AsyncClient, settings, since: int, limit: int = 300) -> list[dict]:
-    rows = await _docs(http, settings, "SELECT * FROM c WHERE c.type = 'motion_alert' AND c.ts >= @since",
-                       [{"name": "@since", "value": since}])
-    return sorted((_clean(r) for r in rows), key=lambda r: r["ts"], reverse=True)[:limit]
+async def motion_alerts(http: httpx.AsyncClient, settings, since: int, until: int, limit: int,
+                        offset: int = 0) -> tuple[list[dict], int]:
+    """One page of the movements in [since, until), newest first, and how many there are in all."""
+    where = "FROM c WHERE c.type = 'motion_alert' AND c.ts >= @since AND c.ts < @until"
+    period = [{"name": "@since", "value": since}, {"name": "@until", "value": until}]
+    rows, counts = await asyncio.gather(
+        _docs(http, settings, f"SELECT * {where} ORDER BY c.ts DESC OFFSET @offset LIMIT @limit",
+              [*period, {"name": "@offset", "value": offset}, {"name": "@limit", "value": limit}]),
+        _docs(http, settings, f"SELECT VALUE COUNT(1) {where}", period),
+    )
+    return [_clean(r) for r in rows], sum(counts)  # a count can come in several parts
 
 
 async def pm_alarms(http: httpx.AsyncClient, settings, since: int, limit: int = 300) -> list[dict]:
     """Alarms that started since `since`, plus any still going on."""
     rows = await _docs(http, settings,
                        "SELECT * FROM c WHERE c.type = 'pm_alarm' AND (c.ts >= @since OR c.active = true)",
+                       [{"name": "@since", "value": since}])
+    return sorted((_clean(r) for r in rows), key=lambda r: r["ts"], reverse=True)[:limit]
+
+
+async def sensor_alerts(http: httpx.AsyncClient, settings, since: int, limit: int = 300) -> list[dict]:
+    """Problems of the air sensor that started since `since`, plus one still going on."""
+    rows = await _docs(http, settings,
+                       "SELECT * FROM c WHERE c.type = 'sensor_alert' AND (c.ts >= @since OR c.active = true)",
                        [{"name": "@since", "value": since}])
     return sorted((_clean(r) for r in rows), key=lambda r: r["ts"], reverse=True)[:limit]
 

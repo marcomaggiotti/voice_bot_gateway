@@ -32,7 +32,7 @@ It asks for the gateway URL and the `ADMIN_API_KEY` when it opens, and keeps the
   within a range (e.g. PM2.5 above 25), how many and for how long. Below: the PM2.5 / PM10 alarm
   thresholds and the list of alarms, the Pi's status (each agent: air sensor, camera, network
   sentinel) and the data collection frequency.
-- **Camera:** the Pi's camera. Arm or disarm movement alerts, sensitivity, alarm lights settings,
+- **Camera:** the Pi's camera. Arm or disarm movement alerts, sensitivity and how much of the picture must move, alarm lights settings,
   day / night mode; the alarm lights (whether they flash, a 10-second test, Stop, and which LED
   strips check in); the live view on request (a frame a second while the tab is open); the
   gallery of movement alerts, with the photo of each; and the list of air (PM2.5 / PM10) alarms,
@@ -224,8 +224,9 @@ The `/v1/admin/*` endpoints used by the dashboard accept only `ADMIN_API_KEY`.
 | GET | `/v1/air?hours=24` | none | PM2.5 / PM10 from Cosmos DB: `latest`, `summary`, `points`. `start`/`end` (unix time) instead of `hours`; `metric=pm25\|pm10&min=&max=` adds `filter`: the readings in that µg/m³ range, their count and duration |
 | GET | `/air` | none | the air quality chart page |
 | GET | `/v1/admin/sentinel` | none | the Pi's status, network summaries and events (admin key) |
-| GET | `/v1/admin/sentinel/alerts?hours=168` | none | movement alerts with signed `thumb_url` / `image_url` (admin key) |
+| GET | `/v1/admin/sentinel/alerts?hours=168` | none | movement alerts, newest first, with signed `thumb_url` / `image_url`, and their `total`. `start`/`end` (unix time) instead of `hours`; `limit` and `offset` for pages (admin key) |
 | GET | `/v1/admin/sentinel/alarms?days=30` | none | PM2.5 / PM10 alarms: start, end, peak (admin key) |
+| GET | `/v1/admin/sentinel/sensor-alerts?days=30` | none | the air sensor unplugged, swapped, silent...: start, end, photo (admin key) |
 | GET, PUT | `/v1/admin/sentinel/settings` | `{"armed": false, "pm25_alarm": 25, ...}` | the Pi's settings and changes it has not applied yet (admin key) |
 | POST | `/v1/admin/sentinel/live` | `{"seconds": 90}` (0 stops) | asks the Pi for the live view (admin key) |
 | GET | `/v1/admin/sentinel/live/frame?after=<seq>` | none | the latest frame, or 204 if none newer (admin key) |
