@@ -126,9 +126,10 @@ services:
         value: sentinel
       - key: COSMOS_CONTAINER
         value: readings
-      # Must match SENTINEL_DEVICE_ID on the Pi.
+      # Must match SENTINEL_DEVICE_ID on the Pi. Set it in Render: a fixed value here would
+      # overwrite it at every Blueprint sync.
       - key: AIR_DEVICE_ID
-        value: sentinel-pi
+        sync: false
       # "true" opens /air and /v1/air without a key.
       - key: AIR_PUBLIC
         value: "false"
