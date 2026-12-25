@@ -6,7 +6,8 @@ import httpx
 import pytest
 
 from app.tools import pi_watch
-from app.tools.pi_watch import PiWatch, duration_text
+from app.tools.pi_watch import HomeWatch, PiWatch, duration_text
+from tests.test_device_choice import Partitions
 from tests.test_gateway import client  # noqa: F401 (fixture)
 from tests.test_sentinel_alerts import ADMIN, COSMOS_KEY, DEVICE, FakeCosmos, sentinel_app  # noqa: F401 (fixture)
 
@@ -153,6 +154,43 @@ async def test_without_telegram_the_outage_is_still_recorded(world, monkeypatch)
     world.report()
     await watch.check()
     assert world.outage()["active"] is False and watch.outage is None and not world.messages
+
+
+@pytest.mark.anyio
+async def test_every_sentinel_is_watched_whatever_air_device_id_is(world):
+    names = ("sentinel-pi", "hall_pi", "attic", "put_away")
+    world.cosmos = Partitions(*names)  # AIR_DEVICE_ID is sentinel-pi, which never reported
+
+    def report(name, seen):
+        world.cosmos[name][f"{name}-status"] = {"type": "pi_status", "ts": 5, "_ts": int(seen), "health": {}}
+
+    report("hall_pi", START)
+    report("put_away", START - 8 * 86400)
+    watch = HomeWatch(world.settings, world.http, lambda: world.strips, clock=lambda: world.now)
+    await watch.check()
+    world.now += 700
+    report("attic", world.now)  # a new Pi is found while the gateway runs
+    await watch.check()
+    assert set(watch.pis) == {"sentinel-pi", "hall_pi", "attic"}
+    assert len(world.messages) == 1 and "hall_pi is offline" in world.messages[0]
+    [outage] = [d for d in world.cosmos["hall_pi"].values() if d["type"] == "pi_outage"]
+    assert outage["deviceId"] == "hall_pi" and outage["active"]
+
+    world.cosmos.pis["hall_pi"].handler = lambda request: httpx.Response(503)
+    world.now += 700
+    await watch.check()
+    assert "attic is offline" in world.messages[-1], "trouble with one Pi does not stop the others"
+
+
+@pytest.mark.anyio
+async def test_the_configured_pi_is_watched_when_others_cannot_be_looked_up(world):
+    world.report()
+    handler = world.cosmos.handler
+    world.cosmos.handler = lambda r: handler(r) if "x-ms-documentdb-partitionkey" in r.headers else httpx.Response(400)
+    watch = HomeWatch(world.settings, world.http, clock=lambda: world.now)
+    world.now += 700
+    await watch.check()
+    assert len(world.messages) == 1 and "sentinel-pi is offline" in world.messages[0]
 
 
 def test_duration_text():

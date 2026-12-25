@@ -1,29 +1,43 @@
-"""The Raspberry Pis at home and how each is doing, for the dashboard's Devices page.
+"""The Raspberry Pis at home, the sensors each has and how it is doing.
+
+The dashboard's Devices page lists them, and each sensor's page (camera, air, network...) lets the
+user choose among the devices that have that sensor.
 
 - Sentinels (repo sentinel_sensor_gear) write a pi_status document to Cosmos DB every minute.
-  Every one of them is listed, not only AIR_DEVICE_ID, the one the other pages show: a Pi that
-  reports under another name is then easy to spot.
+  Every one of them is listed, whatever AIR_DEVICE_ID is.
 - The voice assistant (repo drago_bot) reports here, PUT /v1/devices/<name>/status, also every
   minute. Its last report is kept in memory, and in Cosmos DB every few minutes so that a
   restart of the gateway does not forget the device:
-    {"id": "device-drago", "type": "device_status", "name": "drago", "ts": ..., "health": {...}, "agents": [...]}
+    {"id": "device-drago_bot", "type": "device_status", "name": "drago_bot", "strip": "drago", "ts": ...,
+     "health": {...}, "agents": [...]}
 """
 
 from __future__ import annotations
 
 import logging
+import re
 import time
 from typing import Callable
 
 import httpx
 
 from app.tools.air import query, read_doc, upsert_doc
+from app.tools.pi_watch import RETIRED_SECONDS
 from app.tools.sentinel import ONLINE_SECONDS
 
 log = logging.getLogger("gateway.devices")
 
 SAVE_SECONDS = 300
 MAX_DEVICES = 20
+# The sensor each of a device's programs works with. A program added here makes its device a
+# choice on that sensor's page of the dashboard (web/src/sensors.ts).
+SENSORS = {"camera": "camera", "air": "air", "net": "network", "microphones": "microphones"}
+# What a name can be: it is part of Cosmos DB ids, which exclude / \ ? #, and of photo paths.
+NAME = re.compile(r"[^./\\?#\x00-\x1f\x7f][^/\\?#\x00-\x1f\x7f]{0,99}")
+
+
+def valid_name(name: str) -> bool:
+    return NAME.fullmatch(name) is not None
 
 
 def cosmos_ready(settings) -> bool:
@@ -52,21 +66,38 @@ class Reports:
             log.warning("the status of %s was not stored: %s", name, type(exc).__name__)
 
 
+def _device(name: str, kind: str, selected: bool, doc: dict, now: float) -> dict:
+    ts, agents = doc.get("ts"), doc.get("agents") or []
+    silent = now - float(ts or 0)
+    return {
+        "name": name, "kind": kind, "selected": selected, "ts": ts, "online": silent < ONLINE_SECONDS,
+        "retired": bool(ts) and silent > RETIRED_SECONDS and not selected,  # renamed or put away
+        "health": doc.get("health"), "agents": agents,
+        "sensors": [SENSORS[a["agent"]] for a in agents if a.get("agent") in SENSORS],
+    }
+
+
 def _sentinel(doc: dict, settings, now: float) -> dict:
-    return {
-        "name": doc["deviceId"], "kind": "sentinel", "selected": doc["deviceId"] == settings.air_device_id,
-        "ts": doc.get("ts"), "online": now - float(doc.get("ts") or 0) < ONLINE_SECONDS,
-        "health": doc.get("health"), "agents": doc.get("agents") or [], "settings": doc.get("alerts"),
-        "collection": doc.get("collection"), "channels": doc.get("channels"),
-    }
+    name = doc["deviceId"]
+    return {**_device(name, "sentinel", name == settings.air_device_id, doc, now),
+            "settings": doc.get("alerts"), "collection": doc.get("collection"), "channels": doc.get("channels")}
 
 
-def _assistant(doc: dict, now: float) -> dict:
-    return {
-        "name": doc["name"], "kind": "assistant", "selected": False, "ts": doc.get("ts"),
-        "online": now - float(doc.get("ts") or 0) < ONLINE_SECONDS,
-        "health": doc.get("health"), "agents": doc.get("agents") or [],
-    }
+def _assistants(docs: list[dict], strips: list[dict], now: float) -> list[dict]:
+    """`docs`: status reports, the stored ones first. A device says which LED strip is its own;
+    the device of a strip that no report names is known by that strip alone."""
+    newest: dict[str, dict] = {}
+    for doc in docs:
+        if doc["ts"] >= newest.get(doc["name"], {"ts": 0})["ts"]:
+            newest[doc["name"]] = doc
+    found = {name: _device(name, "assistant", False, doc, now) for name, doc in newest.items()}
+    owner = {doc["strip"]: name for name, doc in newest.items() if doc.get("strip")}
+    for strip in strips:
+        name = owner.get(strip["name"], strip["name"])
+        device = found.setdefault(name, _device(name, "assistant", False, {}, now))
+        device["strip"] = strip
+        device["online"] = device["online"] or not strip["away"]
+    return sorted(found.values(), key=lambda d: d["name"])
 
 
 async def _stored(http: httpx.AsyncClient, settings) -> list[dict]:
@@ -95,20 +126,8 @@ async def listing(http: httpx.AsyncClient, settings, reports: Reports, strips: l
 
     sentinels = [_sentinel(d, settings, now) for d in stored if d["type"] == "pi_status"]
     if error is None and not any(d["selected"] for d in sentinels):
-        sentinels.append({"name": settings.air_device_id, "kind": "sentinel", "selected": True, "ts": None,
-                          "online": False, "health": None, "agents": []})
+        sentinels.append(_device(settings.air_device_id, "sentinel", True, {}, now))
     sentinels.sort(key=lambda d: (not d["selected"], d["name"]))
-
-    newest: dict[str, dict] = {}
-    for doc in [d for d in stored if d["type"] == "device_status"] + list(reports.latest.values()):
-        if doc["ts"] >= newest.get(doc["name"], {"ts": 0})["ts"]:
-            newest[doc["name"]] = doc
-    assistants = {name: _assistant(doc, now) for name, doc in newest.items()}
-    for strip in strips:
-        device = assistants.setdefault(strip["name"], {
-            "name": strip["name"], "kind": "assistant", "selected": False, "ts": None, "online": False,
-            "health": None, "agents": []})
-        device["strip"] = strip
-        device["online"] = device["online"] or not strip["away"]
+    reported = [d for d in stored if d["type"] == "device_status"] + list(reports.latest.values())
     return {"air_device_id": settings.air_device_id, "error": error,
-            "devices": sentinels + sorted(assistants.values(), key=lambda d: d["name"])}
+            "devices": sentinels + _assistants(reported, strips, now)}

@@ -9,6 +9,9 @@ What the code does not say. Setup and endpoints are in README.md.
   answers itself, so it uses `POST /v1/ask` (text), never `/v1/voice`. English only.
 - **sentinel_sensor_gear**: the sentinel, on another Pi (SDS011 air sensor, camera, network). It must
   not control the LED strips: the gateway decides, Drago's strip obeys.
+- There can be several Pis with the same sensor. Every dashboard page about a sensor therefore gets the
+  device picker (README, "Adding a page for a new sensor"), and nothing in the dashboard may depend on
+  `AIR_DEVICE_ID`: it is only the default for calls that name no device.
 - **qdrant_manager**: recipes and notes. **Aipollo** (podcast-search): Drago's "record" uploads go
   there, with their own key, not the gateway's.
 

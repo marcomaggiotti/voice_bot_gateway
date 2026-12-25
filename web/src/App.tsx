@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
-import { Session, loadSession, saveSession } from "./api";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { DeviceList, Session, loadSession, saveSession } from "./api";
+import DevicePicker from "./DevicePicker";
 import Icon, { IconName } from "./Icon";
 import Login from "./Login";
 import Overview from "./Overview";
@@ -13,23 +14,36 @@ import Network from "./Network";
 import Camera from "./Camera";
 import Devices from "./Devices";
 import Embeddings from "./Embeddings";
+import { Poll, usePoll } from "./hooks";
+import { SENSORS, Sensor, preferred, remember, withSensor } from "./sensors";
 
-export type ViewProps = { session: Session; onAuthError: () => void };
+/** What it takes to ask the gateway something. */
+export type Access = { session: Session; onAuthError: () => void };
+/** What a page gets. On a sensor's page, the session's calls are about the chosen device. */
+export type ViewProps = Access & {
+  devices: Poll<DeviceList>;
+  device: string | null; // the one named in the address
+};
+/** `sensor`: the page is about one device that has it, chosen above the page. */
+type Page = { icon: IconName; view: (props: ViewProps) => React.ReactNode; sensor?: Sensor };
 
 const PAGES = {
   Overview: { icon: "overview", view: Overview },
   Devices: { icon: "pi", view: Devices },
-  Camera: { icon: "camera", view: Camera },
-  Air: { icon: "air", view: Air },
-  Network: { icon: "network", view: Network },
+  Camera: { icon: "camera", view: Camera, sensor: "camera" },
+  Air: { icon: "air", view: Air, sensor: "air" },
+  Network: { icon: "network", view: Network, sensor: "network" },
   Activity: { icon: "activity", view: Activity },
   Ask: { icon: "ask", view: Ask },
   Transit: { icon: "transit", view: Transit },
   Knowledge: { icon: "knowledge", view: Knowledge },
   Embeddings: { icon: "embeddings", view: Embeddings },
   Settings: { icon: "settings", view: SettingsView },
-} satisfies Record<string, { icon: IconName; view: (props: ViewProps) => React.ReactNode }>;
+} satisfies Record<string, Page>;
 export type Tab = keyof typeof PAGES;
+const TABS = Object.keys(PAGES) as Tab[];
+const pageOf = (tab: Tab): Page => PAGES[tab];
+export const sensorTab = (sensor: Sensor) => TABS.find((t) => pageOf(t).sensor === sensor);
 
 const GROUPS: { title: string | null; tabs: Tab[] }[] = [
   { title: null, tabs: ["Overview"] },
@@ -38,30 +52,56 @@ const GROUPS: { title: string | null; tabs: Tab[] }[] = [
   { title: null, tabs: ["Settings"] },
 ];
 
-/** Each page has its own address (#camera), so refresh, bookmarks and the back button work. */
-export const href = (tab: Tab) => `#${tab.toLowerCase()}`;
-const tabOf = (hash: string): Tab =>
-  (Object.keys(PAGES) as Tab[]).find((t) => href(t) === hash) ?? "Overview";
+/** Each page has its own address (#camera/<device>), so refresh, bookmarks and the back button work. */
+export const href = (tab: Tab, device?: string | null) =>
+  `#${tab.toLowerCase()}${device ? `/${encodeURIComponent(device)}` : ""}`;
 
-function useTab(): Tab {
-  const [tab, setTab] = useState(() => tabOf(location.hash));
+type Route = { tab: Tab; device: string | null };
+
+function routeOf(hash: string): Route {
+  const [page, ...rest] = hash.slice(1).split("/");
+  let device = rest.join("/");
+  try { device = decodeURIComponent(device); } catch { /* typed by hand: take it as it is */ }
+  return { tab: TABS.find((t) => t.toLowerCase() === page) ?? "Overview", device: device || null };
+}
+
+function useRoute() {
+  const [route, setRoute] = useState(() => routeOf(location.hash));
   useEffect(() => {
-    const follow = () => { setTab(tabOf(location.hash)); window.scrollTo(0, 0); };
+    const follow = () => {
+      const next = routeOf(location.hash);
+      if (next.device) remember(next.device);
+      setRoute(next);
+    };
+    follow(); // opened from a bookmark: the other pages then show that device too
     window.addEventListener("hashchange", follow);
     return () => window.removeEventListener("hashchange", follow);
   }, []);
-  return tab;
+  useEffect(() => { window.scrollTo(0, 0); }, [route.tab]); // braces: newer browsers return a promise
+  /** Adds the device to the address of a page that was opened without one, as no new step back. */
+  const complete = useCallback((next: Route) => {
+    history.replaceState(null, "", href(next.tab, next.device));
+    setRoute(next);
+  }, []);
+  return { route, complete };
 }
 
 export default function App() {
   const [session, setSession] = useState<Session | null>(loadSession);
-  const tab = useTab();
-
+  const logout = useCallback(() => { saveSession(null); setSession(null); }, []);
   if (!session) {
     return <Login onLogin={(s) => { saveSession(s); setSession(s); }} />;
   }
-  const logout = () => { saveSession(null); setSession(null); };
-  const View = PAGES[tab].view;
+  return <Dashboard session={session} logout={logout} />;
+}
+
+function Dashboard({ session, logout }: { session: Session; logout: () => void }) {
+  const { route, complete } = useRoute();
+  const { tab, device } = route;
+  const { view: View, sensor } = pageOf(tab);
+  const listed = sensor || tab === "Overview" || tab === "Devices";
+  const devices = usePoll<DeviceList>(session, listed ? "/v1/admin/devices" : null, 30_000, logout);
+  const props: ViewProps = { session, onAuthError: logout, devices, device };
 
   return (
     <div className="app">
@@ -72,7 +112,8 @@ export default function App() {
             <div className="nav-group" key={g.tabs[0]}>
               {g.title && <span className="nav-title">{g.title}</span>}
               {g.tabs.map((t) => (
-                <a key={t} href={href(t)} className={t === tab ? "nav-item active" : "nav-item"} aria-current={t === tab ? "page" : undefined}>
+                <a key={t} href={href(t, t === tab ? device : null)} className={t === tab ? "nav-item active" : "nav-item"}
+                   aria-current={t === tab ? "page" : undefined}>
                   <Icon name={PAGES[t].icon} />{t}
                 </a>
               ))}
@@ -85,9 +126,47 @@ export default function App() {
         </div>
       </header>
       <main>
-        <h1 className="page-title">{tab}</h1>
-        <View session={session} onAuthError={logout} />
+        {sensor ? <SensorPage tab={tab} sensor={sensor} view={View} complete={complete} {...props} />
+          : <><h1 className="page-title">{tab}</h1><View {...props} /></>}
       </main>
     </div>
+  );
+}
+
+/** A page about one sensor: the user chooses among the devices that have it. */
+function SensorPage({ tab, sensor, view: View, complete, ...props }: ViewProps & {
+  tab: Tab; sensor: Sensor; view: Page["view"]; complete: (route: Route) => void;
+}) {
+  const { session, devices } = props;
+  const options = withSensor(devices.data, sensor);
+  const device = props.device ?? (options && preferred(options)?.name) ?? null;
+  useEffect(() => {
+    // From here on the page stays with this device, also when another one comes online.
+    if (device && !props.device) complete({ tab, device });
+  }, [tab, device, props.device, complete]);
+  const scoped = useMemo(() => ({ ...session, device: device ?? undefined }), [session, device]);
+
+  const loading = !device && !devices.data && !devices.error;
+  const none = !device && options?.length === 0;
+  return (
+    <>
+      <div className="page-head">
+        <h1 className="page-title">{tab}</h1>
+        <DevicePicker tab={tab} devices={options ?? []} current={device} />
+      </div>
+      {loading ? <p className="muted">Loading…</p>
+        : none ? <NoDevice sensor={sensor} />
+        : <View key={device} {...props} session={scoped} device={device} />}
+    </>
+  );
+}
+
+function NoDevice({ sensor }: { sensor: Sensor }) {
+  return (
+    <section className="card">
+      <h2>No device with {SENSORS[sensor].one} yet</h2>
+      <p className="muted">A Raspberry Pi can be chosen here as soon as it reports one. <a href={href("Devices")}>Devices</a> shows
+        every Pi the gateway has heard from.</p>
+    </section>
   );
 }

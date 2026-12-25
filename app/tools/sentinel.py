@@ -119,15 +119,15 @@ async def save_lights_settings(http: httpx.AsyncClient, settings, changes: dict)
     return values
 
 
-async def settings_view(http: httpx.AsyncClient, settings, now: float | None = None) -> dict:
-    """The lights settings, the Pi's current settings (as it last reported them) and dashboard changes it has not
-    applied yet."""
+async def settings_view(http: httpx.AsyncClient, settings, lights: dict, now: float | None = None) -> dict:
+    """The lights settings (given: they are the home's, not one Pi's), the Pi's current settings (as it last
+    reported them) and dashboard changes it has not applied yet."""
     now = time.time() if now is None else now
     device = settings.air_device_id
     status = await read_doc(http, settings, f"{device}-status")
     command = await read_doc(http, settings, f"{device}-cmd-settings")
     live = await read_doc(http, settings, f"{device}-cmd-live")
-    current: dict = await lights_settings(http, settings)
+    current: dict = dict(lights)
     if status:
         current.update({k: (status.get("alerts") or {}).get(k) for k in ALERT_FIELDS})
         current.update(status.get("collection") or {})

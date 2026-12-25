@@ -1,9 +1,9 @@
-"""Watches the Raspberry Pi sentinel from outside: the Pi cannot report its own silence.
+"""Watches the Raspberry Pi sentinels from outside: a Pi cannot report its own silence.
 
-The Pi uploads its status to Cosmos DB every minute. When none has arrived for
-PI_OFFLINE_MINUTES, the outage is recorded and a Telegram message is sent; another follows when
-the Pi is back, saying whether it had restarted (it was off or frozen) or had kept running (only
-its connection was gone).
+Every sentinel that reports is watched, whatever AIR_DEVICE_ID is. A Pi uploads its status to
+Cosmos DB every minute. When none has arrived for PI_OFFLINE_MINUTES, the outage is recorded and
+a Telegram message is sent; another follows when the Pi is back, saying whether it had restarted
+(it was off or frozen) or had kept running (only its connection was gone).
 
 One document per outage, in the Pi's partition, so a restart of the gateway neither forgets an
 outage nor announces it twice:
@@ -31,6 +31,8 @@ from app.tools.air import query, read_doc, upsert_doc
 log = logging.getLogger("gateway.watch")
 
 CHECK_SECONDS = 60
+FIND_SECONDS = 600  # how often to look for sentinels that are not watched yet
+RETIRED_SECONDS = 7 * 86400  # a Pi silent for longer was renamed or put away
 TELEGRAM_API = "https://api.telegram.org"
 CAUSES = {
     "restarted": "It had restarted, so it was switched off, without power or frozen.",
@@ -84,7 +86,56 @@ async def outages(http: httpx.AsyncClient, settings, since: int) -> list[dict]:
     return sorted(rows, key=lambda r: r["ts"], reverse=True)
 
 
+async def reporting(http: httpx.AsyncClient, settings, since: int) -> set[str]:
+    """The names of all sentinels heard from since `since`."""
+    rows = await query(http, settings.cosmos_endpoint, settings.cosmos_key, settings.cosmos_database,
+                       settings.cosmos_container, None,
+                       "SELECT c.deviceId FROM c WHERE c.type = 'pi_status' AND c._ts >= @since",
+                       [{"name": "@since", "value": since}])
+    return {r["deviceId"] for r in rows}
+
+
+class HomeWatch:
+    """A PiWatch for each sentinel: the one of AIR_DEVICE_ID, and all others that report."""
+
+    def __init__(self, settings, http: httpx.AsyncClient, strips: Callable[[], list[dict]] = list,
+                 clock: Callable[[], float] = time.time):
+        self.settings, self.http, self.strips, self.clock = settings, http, strips, clock
+        self.pis: dict[str, PiWatch] = {}
+        self._looked = float("-inf")
+
+    async def run(self) -> None:
+        while True:
+            await asyncio.sleep(CHECK_SECONDS)
+            await self.check()
+
+    async def check(self) -> None:
+        if not (self.settings.cosmos_endpoint and self.settings.cosmos_key):
+            return
+        await self._find()
+        for name, pi in self.pis.items():
+            try:
+                await pi.check()
+            except Exception as exc:  # Cosmos DB unreachable says nothing about the Pi: try again later
+                log.warning("the Pi %s could not be checked: %s", name, type(exc).__name__)
+
+    async def _find(self) -> None:
+        now = self.clock()
+        if now - self._looked < FIND_SECONDS:
+            return
+        self._looked = now
+        names = {self.settings.air_device_id}
+        try:
+            names |= await reporting(self.http, self.settings, int(now) - RETIRED_SECONDS)
+        except Exception as exc:  # the known ones are still watched
+            log.warning("other sentinels could not be looked up: %s", type(exc).__name__)
+        for name in sorted(names - self.pis.keys()):
+            self.pis[name] = PiWatch(self.settings.for_device(name), self.http, self.strips, self.clock)
+
+
 class PiWatch:
+    """Watches one Pi: the settings' air_device_id."""
+
     def __init__(self, settings, http: httpx.AsyncClient, strips: Callable[[], list[dict]] = list,
                  clock: Callable[[], float] = time.time):
         """`strips`: the LED strips that checked in with the gateway, to tell a Pi problem from a
@@ -94,20 +145,8 @@ class PiWatch:
         self._loaded = False
         self._unsaved = False
 
-    async def run(self) -> None:
-        while True:
-            await asyncio.sleep(CHECK_SECONDS)
-            try:
-                await self.check()
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:  # Cosmos DB unreachable says nothing about the Pi: try again later
-                log.warning("the Pi could not be checked: %s", type(exc).__name__)
-
     async def check(self) -> None:
         s = self.settings
-        if not (s.cosmos_endpoint and s.cosmos_key):
-            return
         status = await read_doc(self.http, s, f"{s.air_device_id}-status")
         if not status:
             return  # this Pi never reported
@@ -156,12 +195,12 @@ class PiWatch:
         self._unsaved = True
 
     def _text(self) -> str:
-        o = self.outage
+        o, name = self.outage, self.settings.air_device_id
         since = datetime.fromtimestamp(o["start"], ZoneInfo(self.settings.bot_timezone)).strftime("%d %b %H:%M")
         if o["active"]:
-            text = f"⚠️ The sentinel Pi is offline: nothing from it since {since}. Movement and air alerts are not arriving."
+            text = f"⚠️ {name} is offline: nothing from this Pi since {since}. Its movement and air alerts are not arriving."
             return f"{text} {HOME[o['home']]}" if o["home"] else text
-        text = f"✅ The sentinel Pi is back after {duration_text(o['end'] - o['start'])} (offline since {since})."
+        text = f"✅ {name} is back after {duration_text(o['end'] - o['start'])} (offline since {since})."
         return f"{text} {CAUSES[o['cause']]}" if o["cause"] else text
 
     async def _save(self) -> None:

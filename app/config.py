@@ -72,7 +72,8 @@ class Settings(BaseSettings):
     cosmos_key: str = ""
     cosmos_database: str = "sentinel"
     cosmos_container: str = "readings"
-    # SENTINEL_DEVICE_ID of the Pi (the container's partition key).
+    # SENTINEL_DEVICE_ID of the Pi (the container's partition key). Only the default: the dashboard
+    # asks for the device chosen on its page (?device=).
     air_device_id: str = "sentinel-pi"
     # true: /air and /v1/air need no API key (the readings are not secret, but the page is
     # then open to anyone with the URL).
@@ -120,6 +121,10 @@ class Settings(BaseSettings):
     memory_ttl_seconds: int = 900
     max_tool_rounds: int = 5
     max_audio_bytes: int = 10 * 1024 * 1024
+
+    def for_device(self, name: str) -> Settings:
+        """The same settings, for the data of another Pi than AIR_DEVICE_ID."""
+        return self if name == self.air_device_id else self.model_copy(update={"air_device_id": name})
 
 
 @lru_cache(maxsize=1)

@@ -1,5 +1,6 @@
 // Thin client for the gateway's admin API. The key lives in sessionStorage,
 // so it is asked for again whenever the browser tab is closed.
+import type { Sensor } from "./sensors";
 
 export type ToolCall = { name: string; arguments: Record<string, unknown>; result: string; error: string | null; ms: number };
 export type RequestLog = {
@@ -58,7 +59,9 @@ export type NetSummary = {
              authorized_at: number | null; last_discovery: number | null; last_portscan: number | null };
 };
 export type NetEvent = { network_id: string; ts: number; severity: Severity; kind: string; message: string; ip: string | null; mac: string | null };
-export type PiAgent = { agent: string; state: string; updated?: string; last_error?: string | null; [key: string]: unknown };
+export type PiAgent = {
+  agent: string; state: string; updated?: string; last_error?: string | null; detail?: string | null; [key: string]: unknown;
+};
 export type PiHealth = {
   boot: number | null; temperature: number | null; undervoltage: boolean | null; disk_free_percent: number | null;
   wifi_dbm: number | null; memory_percent?: number | null; model?: string | null; hostname?: string | null; ip?: string | null;
@@ -104,13 +107,14 @@ export type SentinelSettings = {
   camera: PiAgent | null; live_until: number; live_frame: { seq: number; taken: number | null; received: number | null };
 };
 
-/** Why a running Pi can seem silent: the gateway looks for another name. */
-export const noReport = (deviceId: string) => `No report from a Pi called "${deviceId}". If yours is running, AIR_DEVICE_ID `
-  + "on the gateway (Render, Environment) must be the same as SENTINEL_DEVICE_ID on the Pi.";
+export const noReport = (deviceId: string) => `No report from a Pi called "${deviceId}". A Pi that is running shows up under `
+  + "Devices, with the name set as SENTINEL_DEVICE_ID on it.";
 
 // ---- the Raspberry Pis at home ----
 export type Device = {
-  name: string; kind: "sentinel" | "assistant"; selected: boolean; ts: number | null; online: boolean;
+  name: string; kind: "sentinel" | "assistant"; sensors: Sensor[]; ts: number | null; online: boolean;
+  selected: boolean; // it is the gateway's AIR_DEVICE_ID
+  retired: boolean; // silent for more than a week: renamed or put away
   health: PiHealth | null; agents: PiAgent[]; settings?: Partial<PiSettings> | null;
   strip?: { name: string; seen: string; away: boolean };
 };
@@ -145,7 +149,8 @@ export type AlarmLights = {
           source: string | null; stopped_by?: string } | null;
   strips: { name: string; seen: string; away: boolean }[];
 };
-export type Session = { url: string; key: string };
+/** With a `device`, the calls are about that one; otherwise about the gateway's AIR_DEVICE_ID. */
+export type Session = { url: string; key: string; device?: string };
 
 export function loadSession(): Session | null {
   const raw = sessionStorage.getItem(STORE);
@@ -163,9 +168,14 @@ export function gatewayUrl(s: Session, path: string): string {
   return s.url.replace(/\/$/, "") + path;
 }
 
+function callUrl(s: Session, path: string): string {
+  const device = s.device ? `${path.includes("?") ? "&" : "?"}device=${encodeURIComponent(s.device)}` : "";
+  return gatewayUrl(s, path + device);
+}
+
 /** The raw response, for images; only a rejected key is turned into an error. */
 export async function callRaw(s: Session, path: string): Promise<Response> {
-  const res = await fetch(gatewayUrl(s, path), { headers: { "X-API-Key": s.key }, cache: "no-store" });
+  const res = await fetch(callUrl(s, path), { headers: { "X-API-Key": s.key }, cache: "no-store" });
   if (res.status === 401) throw new AuthError("The API key was not accepted.");
   return res;
 }
@@ -175,7 +185,7 @@ export function saveSentinelSettings(s: Session, changes: Partial<PiSettings>): 
 }
 
 export async function call<T>(s: Session, path: string, init: RequestInit = {}): Promise<T> {
-  const res = await fetch(gatewayUrl(s, path), {
+  const res = await fetch(callUrl(s, path), {
     ...init,
     headers: { "X-API-Key": s.key, "Content-Type": "application/json", ...(init.headers || {}) },
   });

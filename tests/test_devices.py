@@ -84,16 +84,16 @@ def listing(c):
 
 def test_every_pi_is_listed_even_under_another_name(home):
     c, backend, _ = home
-    backend.docs["a"] = pi("draconic_sentinel_01", NOW - 20)
+    backend.docs["a"] = pi("hall_pi", NOW - 20)
     answer, found = listing(c)
     assert answer["air_device_id"] == "sentinel-pi" and answer["error"] is None
     assert found["sentinel-pi"]["ts"] is None and found["sentinel-pi"]["selected"], "the one it looks for: no report"
-    other = found["draconic_sentinel_01"]
+    other = found["hall_pi"]
     assert other["online"] and not other["selected"] and other["agents"][0]["outbox"] == 3 and "_rid" not in other
 
     backend.docs["b"] = pi("sentinel-pi", NOW - 4000)
     answer, found = listing(c)
-    assert [d["name"] for d in answer["devices"]] == ["sentinel-pi", "draconic_sentinel_01"]
+    assert [d["name"] for d in answer["devices"]] == ["sentinel-pi", "hall_pi"]
     assert found["sentinel-pi"]["online"] is False and found["sentinel-pi"]["health"] == HEALTH
 
 
@@ -117,6 +117,26 @@ def test_the_assistant_reports_and_is_remembered(home):
     assert found["drago"]["online"] is False and found["drago"]["health"]["temperature"] == 51.2
     c.app.state.alarm_lights.check_in("drago")
     assert listing(c)[1]["drago"]["online"], "its LED strip just checked in"
+
+
+def test_each_device_says_which_sensors_it_has(home):
+    c, backend, now = home
+    sentinel = pi("hall_pi", NOW - 20)
+    sentinel["agents"] = [{"agent": a, "state": "running"} for a in ("air", "camera", "net", "alerts")]
+    backend.docs["a"], backend.docs["b"] = sentinel, pi("put_away", NOW - 8 * 86400)
+    c.app.state.alarm_lights.check_in("drago")
+    assert listing(c)[1]["drago"]["sensors"] == [], "so far known by its LED strip only"
+
+    microphones = {"agent": "microphones", "state": "running", "detail": "4 microphones, beamforming on"}
+    c.put("/v1/devices/drago_bot/status", headers=ADMIN, json={
+        "health": HEALTH, "strip": "drago", "agents": [{"agent": "assistant", "state": "running"}, microphones]})
+    _, found = listing(c)
+    assert {name: d["sensors"] for name, d in found.items()} == {
+        "sentinel-pi": [], "hall_pi": ["air", "camera", "network"], "put_away": ["air"],
+        "drago_bot": ["microphones"]}
+    assert found["drago_bot"]["strip"]["name"] == "drago", "its LED strip is not a device of its own"
+    assert found["drago_bot"]["agents"][1]["detail"] == "4 microphones, beamforming on"
+    assert [name for name, d in found.items() if d["retired"]] == ["put_away"]
 
 
 def test_devices_when_cosmos_refuses_or_is_down(home):

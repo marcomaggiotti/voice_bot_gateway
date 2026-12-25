@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useState } from "react";
-import type { ViewProps } from "./App";
+import type { Access, ViewProps } from "./App";
 import { AuthError, Entry, EntryPage, Knowledge, call } from "./api";
 import { usePoll } from "./hooks";
 
@@ -41,7 +41,7 @@ export default function Embeddings({ session, onAuthError }: ViewProps) {
   );
 }
 
-function Browser({ collection, session, onAuthError }: ViewProps & { collection: string }) {
+function Browser({ collection, session, onAuthError }: Access & { collection: string }) {
   const c = encodeURIComponent(collection);
   const docs = usePoll<{ documents: { id: string; title: string; chunks: number }[] }>(
     session, `/v1/admin/knowledge/documents?collection=${c}`, 0, onAuthError);
@@ -119,7 +119,7 @@ function Browser({ collection, session, onAuthError }: ViewProps & { collection:
   );
 }
 
-function EntryCard({ entry: e, collection, session, onAuthError }: ViewProps & { entry: Entry; collection: string }) {
+function EntryCard({ entry: e, collection, session, onAuthError }: Access & { entry: Entry; collection: string }) {
   const [open, setOpen] = useState(false);
   const detail = usePoll<Entry & { vector: number[] }>(
     session, open ? `/v1/admin/knowledge/entries/${e.id}?collection=${encodeURIComponent(collection)}` : null, 0, onAuthError);
