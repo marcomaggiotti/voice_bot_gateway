@@ -59,9 +59,17 @@ export type NetSummary = {
 };
 export type NetEvent = { network_id: string; ts: number; severity: Severity; kind: string; message: string; ip: string | null; mac: string | null };
 export type PiAgent = { agent: string; state: string; updated?: string; last_error?: string | null; [key: string]: unknown };
+export type PiHealth = {
+  boot: number | null; temperature: number | null; undervoltage: boolean | null; disk_free_percent: number | null;
+  wifi_dbm: number | null;
+};
+export type Outage = {
+  id: string; start: number; end: number | null; active: boolean; cause: "restarted" | "connection" | null;
+  home: "online" | "silent" | null;
+};
 export type Sentinel = {
   device_id: string;
-  status: { ts: number; collection: { publish_seconds: number; working_period_min: number }; agents: PiAgent[] } | null;
+  status: { ts: number; collection: { publish_seconds: number; working_period_min: number }; agents: PiAgent[]; health?: PiHealth } | null;
   networks: NetSummary[]; events: NetEvent[];
 };
 

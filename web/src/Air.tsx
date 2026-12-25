@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { ViewProps } from "./App";
 import {
-  Air as AirData, AirPoint, AuthError, Metric, PiAgent, PmAlarm, Sentinel, SentinelSettings, Session,
+  Air as AirData, AirPoint, AuthError, Metric, PiAgent, PiHealth, PmAlarm, Sentinel, SentinelSettings, Session,
   gatewayUrl, saveSentinelSettings,
 } from "./api";
 import { ago, duration, usePoll } from "./hooks";
@@ -359,6 +359,16 @@ function agentDetail(a: PiAgent): string {
   return bits.join(" · ");
 }
 
+function healthDetail(h: PiHealth): string {
+  const bits: string[] = [];
+  if (h.boot) bits.push(`on since ${new Date(h.boot * 1000).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`);
+  if (h.temperature != null) bits.push(`${h.temperature} °C${h.temperature >= 80 ? " (too hot)" : ""}`);
+  if (h.undervoltage) bits.push("weak power supply detected");
+  if (h.disk_free_percent != null) bits.push(`${h.disk_free_percent}% of the disk free`);
+  if (h.wifi_dbm != null) bits.push(`Wi-Fi ${h.wifi_dbm} dBm${h.wifi_dbm < -75 ? " (weak)" : ""}`);
+  return bits.join(" · ");
+}
+
 function PiStatus({ data, error }: { data: Sentinel | null; error: string | null }) {
   const st = data?.status;
   return (
@@ -373,6 +383,7 @@ function PiStatus({ data, error }: { data: Sentinel | null; error: string | null
             the sensor measures {st.collection.working_period_min ? `every ${st.collection.working_period_min} min (laser rests in between)` : "continuously"}.
             <span className="muted small"> Change it on the Pi's local page, Data collection.</span>
           </p>
+          {st.health && <p><strong>Health:</strong> {healthDetail(st.health)}</p>}
           <ul className="agents">
             {st.agents.map((a) => (
               <li key={a.agent}>

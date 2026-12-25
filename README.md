@@ -101,6 +101,21 @@ allowed to sleep, so the dashboard asks for it through Cosmos DB: it writes "liv
 the Pi checks every 5 seconds and then sends a frame a second for as long as the Camera tab stays
 open. Frames are kept in memory only. Settings changed in the dashboard travel the same way.
 
+## When the Pi goes offline
+
+The Pi reports every minute. If nothing arrives for `PI_OFFLINE_MINUTES` (10), the gateway records
+the outage and sends a Telegram message, and another when the Pi is back. That one says whether the
+Pi had restarted (no power, or frozen) or kept running (only its connection was gone). If Drago is
+silent too, the message says that your home's power or internet may be down. The Camera tab lists
+the outages of the last 90 days and can send a test message.
+
+Set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in Render, with the same values as on the Pi.
+Without them, outages are only listed.
+
+On Render's free plan the gateway must be awake to notice: Drago's open request keeps it so. If
+Drago stops at the same moment, the gateway stays awake for 15 more minutes, enough for the first
+message; the one saying the Pi is back then waits until something wakes the gateway.
+
 ## Music colours for the LED strip
 
 The voice assistant (drago_bot) tells the gateway what its radio plays: the station, its category
@@ -227,6 +242,8 @@ The `/v1/admin/*` endpoints used by the dashboard accept only `ADMIN_API_KEY`.
 | GET | `/v1/admin/sentinel/alerts?hours=168` | none | movement alerts, newest first, with signed `thumb_url` / `image_url`, and their `total`. `start`/`end` (unix time) instead of `hours`; `limit` and `offset` for pages (admin key) |
 | GET | `/v1/admin/sentinel/alarms?days=30` | none | PM2.5 / PM10 alarms: start, end, peak (admin key) |
 | GET | `/v1/admin/sentinel/sensor-alerts?days=30` | none | the air sensor unplugged, swapped, silent...: start, end, photo (admin key) |
+| GET | `/v1/admin/sentinel/outages?days=90` | none | when the Pi was offline: start, end, cause (admin key) |
+| POST | `/v1/admin/sentinel/outages/test` | none | sends a Telegram test message (admin key) |
 | GET, PUT | `/v1/admin/sentinel/settings` | `{"armed": false, "pm25_alarm": 25, ...}` | the Pi's settings and changes it has not applied yet (admin key) |
 | POST | `/v1/admin/sentinel/live` | `{"seconds": 90}` (0 stops) | asks the Pi for the live view (admin key) |
 | GET | `/v1/admin/sentinel/live/frame?after=<seq>` | none | the latest frame, or 204 if none newer (admin key) |
