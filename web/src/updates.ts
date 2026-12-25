@@ -42,7 +42,7 @@ export function findIssues(now: number, src: {
 
   const offline = settings != null && settings.status_ts != null && !settings.online;
   if (offline) add("offline", "critical", `The Pi is offline: nothing from it for ${minutes(settings.status_ts!, now)}`, "Camera");
-  if (settings && settings.status_ts == null) add("never", "medium", "The Pi has not reported yet", "Camera");
+  if (settings && settings.status_ts == null) add("never", "medium", `No report from a Pi called "${settings.device_id}"`, "Camera");
   if (src.lights?.alarm) add("lights", "critical", "The alarm lights are flashing", "Camera");
   for (const a of src.alarms) {
     if (a.active) add(a.id, "high", `${METRIC[a.metric]} is above your limit: ${a.value} µg/m³, limit ${a.threshold}`, "Air");

@@ -73,7 +73,7 @@ them back:
 Set `COSMOS_ENDPOINT` and `COSMOS_KEY` in Render (Azure portal → Cosmos DB account → Keys).
 Use the **read-write** (primary) key: the dashboard's Camera tab and alarm settings send requests
 to the Pi by writing them into Cosmos DB. With the read-only key, everything else still works.
-`AIR_DEVICE_ID` must match `SENTINEL_DEVICE_ID` on the Pi. Set `AIR_PUBLIC=true` to open the page
+`AIR_DEVICE_ID` must match `SENTINEL_DEVICE_ID` on the Pi; if not, the dashboard says "No report". Set `AIR_PUBLIC=true` to open the page
 and the JSON to anyone with the URL. Results are cached for 30 seconds.
 
 ## Sentinel alerts: photos and live view

@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { ViewProps } from "./App";
 import {
   Air as AirData, AirPoint, AuthError, Metric, PiAgent, PiHealth, PmAlarm, Sentinel, SentinelSettings, Session,
-  gatewayUrl, saveSentinelSettings,
+  gatewayUrl, noReport, saveSentinelSettings,
 } from "./api";
 import { ago, duration, usePoll } from "./hooks";
 
@@ -375,7 +375,7 @@ function PiStatus({ data, error }: { data: Sentinel | null; error: string | null
     <section className="card">
       <h2>Raspberry Pi {st && <span className="muted small">reported {ago(new Date(st.ts * 1000).toISOString())}</span>}</h2>
       {error && <p className="error">{error}</p>}
-      {data && !st && <p className="muted">The Pi has not reported its status yet (it does every minute).</p>}
+      {data && !st && <p className="muted">{noReport(data.device_id)}</p>}
       {st && (
         <>
           <p>

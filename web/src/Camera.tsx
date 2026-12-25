@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ViewProps } from "./App";
 import {
   AlarmLights, AuthError, CameraMode, MotionAlert, Outage, PmAlarm, PiSettings, SentinelSettings, Sensitivity, SensorAlert, Session, call, callRaw,
-  gatewayUrl, saveSentinelSettings,
+  gatewayUrl, noReport, saveSentinelSettings,
 } from "./api";
 import { ago, duration, usePoll } from "./hooks";
 
@@ -49,7 +49,7 @@ export default function Camera({ session, onAuthError }: ViewProps) {
   return (
     <div className="stack">
       <div className="split">
-        <Live session={session} onAuthError={onAuthError} online={view.data?.online ?? null} />
+        <Live session={session} onAuthError={onAuthError} online={view.data?.status_ts != null ? view.data.online : null} />
         <div className="stack">
           <Controls session={session} onAuthError={onAuthError} view={view.data} error={view.error} reload={view.reload} />
           <AlarmCard session={session} onAuthError={onAuthError} />
@@ -199,11 +199,11 @@ function Controls({ session, onAuthError, view, error, reload }: {
         Movement alerts
         {view && (view.online
           ? <span className="badge sev good">Pi online</span>
-          : <span className="badge sev critical">Pi offline</span>)}
+          : <span className="badge sev critical">{view.status_ts ? "Pi offline" : "No report"}</span>)}
         {view?.status_ts && <span className="muted small">reported {ago(isoOf(view.status_ts))}</span>}
       </h2>
       {error && <p className="error">{error}</p>}
-      {view && !view.status_ts && <p className="muted">The Pi has not reported yet. It does every minute once its alert agent runs.</p>}
+      {view && !view.status_ts && <p className="muted small">{noReport(view.device_id)}</p>}
 
       <div className="field">
         <span className="label">Alerts</span>

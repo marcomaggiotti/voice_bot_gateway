@@ -18,6 +18,8 @@ What the code does not say. Setup and endpoints are in README.md.
   404 on every path usually means the wrong address or that the dashboard's was meant.
 - Merging to `main` deploys the code only. New variables in `render.yaml` appear after a Blueprint
   sync, or are added by hand in the Environment tab: always tell the user which ones.
+- A sync writes every fixed `value:` of `render.yaml` over the one in Render. Anything the user sets
+  there must be `sync: false` (`AIR_DEVICE_ID` was reset this way, and the Pi seemed offline).
 - Free plan: the instance sleeps after 15 idle minutes, and the disk and memory are wiped (activity
   log, settings changed in the dashboard). Outgoing IP addresses are shared with strangers, so a free
   API can answer 429 although we made few requests. Weather therefore falls back from Open-Meteo to
