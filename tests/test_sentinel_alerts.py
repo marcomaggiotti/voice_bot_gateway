@@ -179,16 +179,18 @@ def test_build_explains_what_is_missing(tmp_path):
 
 
 class FakeCosmos:
-    """Enough of the Cosmos DB REST API for these endpoints: queries by type, point reads, upserts."""
+    """Enough of the Cosmos DB REST API for these endpoints: queries by type, point reads, upserts,
+    all in one Pi's partition."""
 
-    def __init__(self):
+    def __init__(self, device="sentinel-pi"):
+        self.device = device
         self.docs: dict[str, dict] = {}
         self.writes: list[dict] = []
         self.read_only = False
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         assert unquote(request.headers["authorization"]).startswith("type=master&ver=1.0&sig=")
-        assert request.headers["x-ms-documentdb-partitionkey"] == '["sentinel-pi"]'
+        assert request.headers["x-ms-documentdb-partitionkey"] == json.dumps([self.device])
         path = request.url.path
         if request.method == "GET":
             doc = self.docs.get(path.rsplit("/", 1)[1])
@@ -197,6 +199,7 @@ class FakeCosmos:
         if request.headers.get("x-ms-documentdb-is-upsert") == "True":
             if self.read_only:
                 return httpx.Response(403, json={"code": "Forbidden"})
+            assert body["deviceId"] == self.device
             self.writes.append(body)
             self.docs[body["id"]] = body
             return httpx.Response(200, json=body)
@@ -273,7 +276,7 @@ def test_alert_gallery_uses_signed_photo_urls(sentinel_app):
     assert [a["alert_id"] for a in alerts] == ["motion-20261213-111530", "motion-20261213-101530"], "newest first"
     assert "_rid" not in alerts[0]
     thumb = alerts[1]["thumb_url"]
-    assert thumb.startswith("/v1/admin/sentinel/alerts/motion-20261213-101530/image?variant=thumb&exp=")
+    assert thumb.startswith("/v1/admin/sentinel/alerts/motion-20261213-101530/image?variant=thumb&device=sentinel-pi&exp=")
 
     r = client.get(thumb)  # an <img> sends no API key: the signature is the permission
     assert r.status_code == 200 and r.content == JPEG and r.headers["content-type"] == "image/jpeg"
@@ -329,7 +332,7 @@ def test_pm_alarm_photo_is_stored_and_linked(sentinel_app):
         assert r.status_code == 200
     assert client.put("/v1/sentinel/alerts/pm-pm1-5/image", content=JPEG, headers=DEVICE).status_code == 400
     [alarm] = client.get("/v1/admin/sentinel/alarms?days=1", headers=ADMIN).json()["alarms"]
-    assert alarm["thumb_url"].startswith(f"/v1/admin/sentinel/alerts/{alarm_id}/image?variant=thumb&exp=")
+    assert alarm["thumb_url"].startswith(f"/v1/admin/sentinel/alerts/{alarm_id}/image?variant=thumb&device=")
     assert client.get(alarm["image_url"]).content == JPEG
 
 

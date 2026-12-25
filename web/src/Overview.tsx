@@ -1,43 +1,51 @@
-import type { ReactNode } from "react";
+import { ReactNode, useMemo } from "react";
 import { Tab, ViewProps, href } from "./App";
 import {
-  Air, AlarmLights, MotionAlert, NowPlaying, Outage, Overview as Assistant, PmAlarm, RequestLog, SensorAlert, Sentinel,
-  SentinelSettings, TransitBoard, gatewayUrl, noReport,
+  Air, AlarmLights, Device, DeviceList, MotionAlert, NowPlaying, Outage, Overview as Assistant, PmAlarm, RequestLog, SensorAlert,
+  Sentinel, SentinelSettings, Session, TransitBoard, gatewayUrl,
 } from "./api";
 import { level } from "./Air";
 import Icon, { IconName } from "./Icon";
 import { SevBadge } from "./Network";
 import { Dots } from "./NowPlaying";
 import Sparkline from "./Sparkline";
-import { duration, usePoll } from "./hooks";
-import { findIssues, latestUpdates, piIssues } from "./updates";
+import { duration, usePoll, when } from "./hooks";
+import { SENSORS, Sensor, preferred, withSensor } from "./sensors";
+import { findIssues, healthIssues, latestUpdates } from "./updates";
 
 const MINUTE = 60_000;
 const FEED_LENGTH = 12;
 const FOREVER = 4_000_000_000; // the gateway's largest "end"
 
 const dayStart = () => new Date().setHours(0, 0, 0, 0) / 1000;
-/** "5 min ago" today, the date and time for anything older. */
-function when(ts: number): string {
-  const s = Math.max(0, Date.now() / 1000 - ts);
-  if (s < 60) return "just now";
-  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
-  return new Date(ts * 1000).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-}
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
+/** The device that a sensor's card is about: the one its page opens with. */
+type Source = { sensor: Sensor; device?: Device; none: boolean; session: Session; path: (p: string) => string | null };
+
+function useSource(sensor: Sensor, { session, devices }: ViewProps): Source {
+  const options = withSensor(devices.data, sensor);
+  const device = options ? preferred(options) : undefined;
+  const scoped = useMemo(() => ({ ...session, device: device?.name }), [session, device?.name]);
+  const none = options?.length === 0;
+  const known = devices.data != null || devices.error != null; // without the list, the gateway's default device
+  return { sensor, device, none, session: scoped, path: (p) => (known && !none ? p : null) };
+}
+
 /** The landing page: what needs attention, each feature's latest state, and what happened last. */
-export default function Overview({ session, onAuthError }: ViewProps) {
+export default function Overview(props: ViewProps) {
+  const { session, onAuthError, devices } = props;
+  const camera = useSource("camera", props), airSensor = useSource("air", props), monitor = useSource("network", props);
   const poll = <T,>(path: string, every = MINUTE) => usePoll<T>(session, path, every, onAuthError);
-  const settings = poll<SentinelSettings>("/v1/admin/sentinel/settings", 30_000);
-  const sentinel = poll<Sentinel>("/v1/admin/sentinel");
-  const motions = poll<{ alerts: MotionAlert[]; total: number }>("/v1/admin/sentinel/alerts?hours=168&limit=50");
-  const motionsToday = poll<{ total: number }>(`/v1/admin/sentinel/alerts?start=${dayStart()}&end=${FOREVER}&limit=1`);
-  const air = poll<Air>("/v1/air?hours=24");
-  const alarms = poll<{ alarms: PmAlarm[] }>("/v1/admin/sentinel/alarms?days=30");
-  const sensor = poll<{ alerts: SensorAlert[] }>("/v1/admin/sentinel/sensor-alerts?days=30");
-  const outages = poll<{ outages: Outage[]; telegram: boolean }>("/v1/admin/sentinel/outages?days=90");
+  const pollOf = <T,>(from: Source, path: string, every = MINUTE) => usePoll<T>(from.session, from.path(path), every, onAuthError);
+  const settings = pollOf<SentinelSettings>(camera, "/v1/admin/sentinel/settings", 30_000);
+  const motions = pollOf<{ alerts: MotionAlert[]; total: number }>(camera, "/v1/admin/sentinel/alerts?hours=168&limit=50");
+  const motionsToday = pollOf<{ total: number }>(camera, `/v1/admin/sentinel/alerts?start=${dayStart()}&end=${FOREVER}&limit=1`);
+  const outages = pollOf<{ outages: Outage[]; telegram: boolean }>(camera, "/v1/admin/sentinel/outages?days=90");
+  const air = pollOf<Air>(airSensor, "/v1/air?hours=24");
+  const alarms = pollOf<{ alarms: PmAlarm[] }>(airSensor, "/v1/admin/sentinel/alarms?days=30");
+  const sensor = pollOf<{ alerts: SensorAlert[] }>(airSensor, "/v1/admin/sentinel/sensor-alerts?days=30");
+  const sentinel = pollOf<Sentinel>(monitor, "/v1/admin/sentinel");
   const lights = poll<AlarmLights>("/v1/lights", 10_000);
   const music = poll<NowPlaying>("/v1/music/now-playing", 10_000);
   const assistant = poll<Assistant>("/v1/admin/overview", 30_000);
@@ -48,24 +56,36 @@ export default function Overview({ session, onAuthError }: ViewProps) {
   const alarmList = alarms.data?.alarms ?? [];
   const sensorList = sensor.data?.alerts ?? [];
   const issues = findIssues(now, {
-    settings: settings.data, sentinel: sentinel.data, alarms: alarmList, sensor: sensorList, lights: lights.data,
+    devices: devices.data?.devices ?? [], networks: sentinel.data?.networks ?? [], alarms: alarmList, sensor: sensorList,
+    lights: lights.data,
   });
   const updates = latestUpdates({
     motions: motions.data?.alerts ?? [], alarms: alarmList, sensor: sensorList, outages: outages.data?.outages ?? [],
-    events: sentinel.data?.events ?? [], requests: requests.data ?? [],
+    events: sentinel.data?.events ?? [], requests: requests.data ?? [], sentinel: camera.device?.name,
   }, FEED_LENGTH);
-  const checks = [settings, sentinel, alarms, sensor, lights];
+  const waiting = (c: Poll<unknown>, from?: Source) => !c.data && !c.error && !from?.none;
+  const failed = devices.data?.error != null || [devices, sentinel, alarms, sensor, lights].some((c) => c.error);
+  const loading = waiting(devices) || waiting(sentinel, monitor) || waiting(alarms, airSensor) || waiting(sensor, airSensor) || waiting(lights);
   const feeds = [motions, alarms, sensor, outages, sentinel, requests];
+  const sources = [camera, airSensor, monitor];
+  const others = (devices.data?.devices ?? []).filter((d) => d.kind === "sentinel" && d.ts && !d.retired
+    && !sources.some((s) => s.device?.name === d.name));
 
   return (
     <div className="stack">
-      <Status issues={issues} loading={checks.some((c) => !c.data && !c.error)} failed={checks.some((c) => c.error)} />
+      <Status issues={issues} loading={loading} failed={failed} />
+      {others.length > 0 && (
+        <p className="muted small">
+          The alarms, movements and networks here are those of the devices named on the cards. To see the ones
+          of {others.map((d) => d.name).join(", ")}, choose it on the Camera, Air or Network page.
+        </p>
+      )}
       <div className="overview">
         <div className="features">
-          <CameraCard session={session} settings={settings} motions={motions} today={motionsToday.data?.total ?? null} />
-          <AirCard air={air} alarms={alarmList} />
-          <PiCard settings={settings} sentinel={sentinel.data} outages={outages.data} />
-          <NetworkCard sentinel={sentinel} />
+          <CameraCard from={camera} settings={settings} motions={motions} today={motionsToday.data?.total ?? null} />
+          <AirCard from={airSensor} air={air} alarms={alarmList} />
+          <DevicesCard devices={devices} sentinel={camera.device?.name} outages={outages.data} />
+          <NetworkCard from={monitor} sentinel={sentinel} />
           <LightsCard lights={lights} settings={settings.data} />
           <MusicCard music={music} />
           <AssistantCard assistant={assistant} last={requests.data?.[0] ?? null} />
@@ -74,12 +94,12 @@ export default function Overview({ session, onAuthError }: ViewProps) {
         <section className="card feed">
           <h2>Latest updates</h2>
           {updates.length === 0 && (
-            <p className="muted">{feeds.some((f) => !f.data && !f.error) ? "Loading…" : "Nothing has happened yet."}</p>
+            <p className="muted">{loading || waiting(requests) ? "Loading…" : "Nothing has happened yet."}</p>
           )}
           <ul>
             {updates.map((u) => (
               <li key={u.id}>
-                <a href={href(u.tab)}>
+                <a href={href(u.tab, u.device)}>
                   <span className={`feed-icon ${u.level ?? ""}`}><Icon name={u.icon} /></span>
                   <span className="feed-text">
                     <strong>{u.title}</strong>
@@ -108,11 +128,11 @@ function Status({ issues, loading, failed }: { issues: ReturnType<typeof findIss
     <section className={`status-line ${cls}`} role="status">
       <h2>{title}</h2>
       {issues.length > 0 ? (
-        <ul>{issues.map((i) => <li key={i.id}><a href={href(i.tab)}><span className={`badge sev ${i.level}`}>{i.text}</span></a></li>)}</ul>
+        <ul>{issues.map((i) => <li key={i.id}><a href={href(i.tab, i.device)}><span className={`badge sev ${i.level}`}>{i.text}</span></a></li>)}</ul>
       ) : (
         <p className="muted small">
           {loading ? "The gateway can take up to a minute to wake up." : failed ? "The cards below show what is missing."
-            : "The Pi is reporting, and there are no active alarms or risky devices."}
+            : "The sentinel is reporting, and there are no active alarms or risky devices."}
         </p>
       )}
       {issues.length > 0 && failed && <p className="muted small">Not everything could be checked: see the cards below.</p>}
@@ -124,18 +144,20 @@ function Status({ issues, loading, failed }: { issues: ReturnType<typeof findIss
 
 type Poll<T> = { data: T | null; error: string | null };
 
-function Feature({ icon, title, tab, badge, updated, poll, children }: {
-  icon: IconName; title: string; tab: Tab; badge?: ReactNode; updated?: string | null; poll: Poll<unknown>; children: ReactNode;
+function Feature({ icon, title, tab, from, badge, updated, poll, children }: {
+  icon: IconName; title: string; tab: Tab; from?: Source; badge?: ReactNode; updated?: string | null; poll: Poll<unknown>;
+  children: ReactNode;
 }) {
   return (
     <article className="card feature">
       <header>
         <span className="feature-icon"><Icon name={icon} /></span>
-        <h3><a href={href(tab)}>{title}</a></h3>
+        <h3><a href={href(tab)}>{title}</a>{from?.device && <span className="muted small">{from.device.name}</span>}</h3>
         {poll.data != null && badge}
       </header>
       <div className="feature-body">
-        {poll.data != null ? children : poll.error ? <p className="error small">{poll.error}</p> : <p className="muted small">Loading…</p>}
+        {from?.none ? <p className="muted">No device with {SENSORS[from.sensor].one} yet.</p>
+          : poll.data != null ? children : poll.error ? <p className="error small">{poll.error}</p> : <p className="muted small">Loading…</p>}
       </div>
       <footer className="muted small">
         {poll.data != null && poll.error ? "Could not refresh. " : ""}{poll.data != null ? updated : ""}
@@ -148,14 +170,14 @@ const Badge = ({ cls, children }: { cls: string; children: ReactNode }) => <span
 const Figure = ({ value, unit }: { value: ReactNode; unit?: string }) =>
   <div className="figure">{value}{unit && <span className="unit"> {unit}</span>}</div>;
 
-function CameraCard({ session, settings, motions, today }: {
-  session: ViewProps["session"]; settings: Poll<SentinelSettings>; motions: Poll<{ alerts: MotionAlert[]; total: number }>; today: number | null;
+function CameraCard({ from, settings, motions, today }: {
+  from: Source; settings: Poll<SentinelSettings>; motions: Poll<{ alerts: MotionAlert[]; total: number }>; today: number | null;
 }) {
   const last = motions.data?.alerts[0];
   const armed = settings.data?.settings.armed;
   const offline = settings.data != null && settings.data.status_ts != null && !settings.data.online;
   return (
-    <Feature icon="camera" title="Camera" tab="Camera" poll={motions}
+    <Feature icon="camera" title="Camera" tab="Camera" from={from} poll={motions}
              badge={offline ? <Badge cls="critical">Offline</Badge>
                : armed != null && <Badge cls={armed ? "good" : "info"}>{armed ? "Armed" : "Alerts off"}</Badge>}
              updated={last ? `Last movement ${when(last.ts)}` : null}>
@@ -164,19 +186,19 @@ function CameraCard({ session, settings, motions, today }: {
           <Figure value={today ?? "—"} unit="today" />
           <p className="muted small">{plural(motions.data?.total ?? 0, "movement")} in the last 7 days</p>
         </div>
-        {last?.thumb_url && <img src={gatewayUrl(session, last.thumb_url)} alt="The last movement" onError={hide} />}
+        {last?.thumb_url && <img src={gatewayUrl(from.session, last.thumb_url)} alt="The last movement" onError={hide} />}
       </div>
     </Feature>
   );
 }
 
-function AirCard({ air, alarms }: { air: Poll<Air>; alarms: PmAlarm[] }) {
+function AirCard({ from, air, alarms }: { from: Source; air: Poll<Air>; alarms: PmAlarm[] }) {
   const d = air.data;
   const latest = d?.latest;
   const l = level("pm25", latest?.pm25);
   const active = alarms.some((a) => a.active);
   return (
-    <Feature icon="air" title="Air quality" tab="Air" poll={air}
+    <Feature icon="air" title="Air quality" tab="Air" from={from} poll={air}
              badge={active ? <Badge cls="high">Alarm</Badge> : l && <Badge cls={l.cls}>{l.label}</Badge>}
              updated={latest ? `Measured ${when(latest.ts)}` : null}>
       {latest ? (
@@ -194,41 +216,55 @@ function AirCard({ air, alarms }: { air: Poll<Air>; alarms: PmAlarm[] }) {
   );
 }
 
-function PiCard({ settings, sentinel, outages }: {
-  settings: Poll<SentinelSettings>; sentinel: Sentinel | null; outages: { outages: Outage[]; telegram: boolean } | null;
+/** Every Pi with its state; `outages` are those of `sentinel`. */
+function DevicesCard({ devices, sentinel, outages }: {
+  devices: Poll<DeviceList>; sentinel?: string; outages: { outages: Outage[]; telegram: boolean } | null;
 }) {
-  const s = settings.data;
-  const h = sentinel?.status?.health;
-  const never = s != null && s.status_ts == null;
+  const heard = (devices.data?.devices ?? []).filter((d) => !d.retired && (d.ts || d.strip));
+  const online = heard.filter((d) => d.online);
   const last = outages?.outages[0];
-  const now = Date.now() / 1000;
-  const facts = s?.online && h ? [
-    h.temperature != null && `${h.temperature} °C`,
-    h.disk_free_percent != null && `${h.disk_free_percent}% disk free`,
-    h.wifi_dbm != null && `Wi-Fi ${h.wifi_dbm < -75 ? "weak" : "good"}`,
-  ].filter(Boolean) : [];
+  const troubled = online.some((d) => healthIssues(d).length > 0);
+  const sentinelOff = heard.some((d) => d.kind === "sentinel" && !d.online);
   return (
-    <Feature icon="pi" title="Sentinel Pi" tab="Devices" poll={settings}
-             badge={never ? <Badge cls="info">No report</Badge>
-               : s?.online ? <Badge cls={piIssues(h).length ? "medium" : "good"}>Online</Badge> : <Badge cls="critical">Offline</Badge>}
-             updated={s?.status_ts ? `Reported ${when(s.status_ts)}` : null}>
-      {never ? <p className="muted small">{noReport(s.device_id)}</p>
-        : !s?.online ? <Figure value={duration((now - (s?.status_ts ?? now)) / 60)} unit="without a report" />
-        : h?.boot ? <Figure value={duration((now - h.boot) / 60)} unit="without a restart" />
-        : <Figure value="Running" />}
-      {facts.length > 0 && <p className="small">{facts.join(" · ")}</p>}
-      {last && !last.active && last.end && <p className="muted small">Last offline {when(last.start)}, for {duration((last.end - last.start) / 60)}</p>}
+    <Feature icon="pi" title="Devices" tab="Devices" poll={devices}
+             badge={!heard.length ? <Badge cls="info">No report</Badge>
+               : online.length < heard.length ? <Badge cls={sentinelOff ? "critical" : "medium"}>{heard.length - online.length} offline</Badge>
+               : <Badge cls={troubled ? "medium" : "good"}>Online</Badge>}>
+      <Figure value={online.length} unit={`of ${plural(heard.length, "device")} online`} />
+      <ul className="device-list">
+        {heard.map((d) => (
+          <li key={d.name}>
+            <a href={href("Devices", d.name)}><span className={`dot ${d.online ? "good" : "critical"}`} />{d.name}</a>
+            <span className="muted small">{deviceFacts(d)}</span>
+          </li>
+        ))}
+      </ul>
+      {devices.data?.error && <p className="error small">{devices.data.error}</p>}
+      {last && !last.active && last.end && (
+        <p className="muted small">{sentinel ?? "The Pi"} was last offline {when(last.start)}, for {duration((last.end - last.start) / 60)}</p>
+      )}
       {outages && !outages.telegram && <p className="muted small">No message if it goes offline: Telegram is not set up on the gateway.</p>}
     </Feature>
   );
 }
 
-function NetworkCard({ sentinel }: { sentinel: Poll<Sentinel> }) {
+function deviceFacts({ online, ts, health: h }: Device): string {
+  if (!online) return ts ? `last seen ${when(ts)}` : "offline";
+  const facts = [
+    h?.boot && `on for ${duration((Date.now() / 1000 - h.boot) / 60)}`,
+    h?.temperature != null && `${h.temperature} °C`,
+    h?.disk_free_percent != null && `${h.disk_free_percent}% disk free`,
+    h?.wifi_dbm != null && h.wifi_dbm < -75 && "weak Wi-Fi",
+  ];
+  return facts.filter(Boolean).join(" · ") || "online";
+}
+
+function NetworkCard({ from, sentinel }: { from: Source; sentinel: Poll<Sentinel> }) {
   const net = sentinel.data?.networks[0];
   const worst = (["critical", "high", "medium", "low"] as const).find((s) => net?.devices.some((d) => d.worst === s)) ?? null;
   const risky = net?.devices.filter((d) => d.worst && d.worst !== "info").length ?? 0;
   return (
-    <Feature icon="network" title="Network" tab="Network" poll={sentinel} badge={net && <SevBadge sev={worst} ok="No risks" />}
+    <Feature icon="network" title="Network" tab="Network" from={from} poll={sentinel} badge={net && <SevBadge sev={worst} ok="No risks" />}
              updated={net?.network.last_discovery ? `Checked ${when(net.network.last_discovery)}` : null}>
       {net ? (
         <>

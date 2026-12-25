@@ -22,13 +22,18 @@ Raspberry Pi ◀──wav── text-to-speech (OpenAI)
 `web/` is a React app, deployed by the same Blueprint as the static site `voice-bot-dashboard`.
 It asks for the gateway URL and the `ADMIN_API_KEY` when it opens, and keeps them only for that browser tab.
 
+Camera, Air and Network show one device at a time, chosen at the top of the page among the devices that
+have that sensor. The choice is part of the page's address (`#camera/sentinel-pi`), and the other
+pages open with it too if that device has their sensor.
+
 - **Overview:** the first page. What needs attention now (the Pi offline, an air alarm, a sensor or
   power problem, a device at high risk), a card with the latest state of each feature, and the last
   updates of all of them in one list. Each links to its page. Knowledge has no card: asking for it
   would wake qdrant-manager on every visit.
-- **Devices:** the Raspberry Pis at home. Choose one to see its status: last report, temperature,
-  power, disk, memory, Wi-Fi, address, readings waiting to upload, and each program. All sentinels
-  that report to Cosmos DB are listed, whatever `AIR_DEVICE_ID` is, and the voice assistant.
+- **Devices:** the Raspberry Pis at home and the sensors of each. Choose one to see its status: last
+  report, temperature, power, disk, memory, Wi-Fi, address, readings waiting to upload, and each
+  program. All sentinels that report to Cosmos DB are listed, whatever `AIR_DEVICE_ID` is, and the
+  voice assistant.
 - **Activity:** what Drago's radio is playing, its music style and the colours the LED strip fades
   through (with a preview). Request counts, errors, answer times and OpenAI token use. Every question
   the bot received, with the agent that answered, the answer, timings, web searches, and each tool
@@ -80,8 +85,11 @@ them back:
 Set `COSMOS_ENDPOINT` and `COSMOS_KEY` in Render (Azure portal → Cosmos DB account → Keys).
 Use the **read-write** (primary) key: the dashboard's Camera tab and alarm settings send requests
 to the Pi by writing them into Cosmos DB. With the read-only key, everything else still works.
-`AIR_DEVICE_ID` must match `SENTINEL_DEVICE_ID` on the Pi; if not, the dashboard says "No report". Set `AIR_PUBLIC=true` to open the page
-and the JSON to anyone with the URL. Results are cached for 30 seconds.
+Set `AIR_PUBLIC=true` to open the page and the JSON to anyone with the URL. Results are cached for 30
+seconds.
+
+`AIR_DEVICE_ID` is the Pi (its `SENTINEL_DEVICE_ID`) that these two show unless `?device=<name>` asks
+for another one, and the only one that `AIR_PUBLIC` opens. The dashboard finds the Pis by itself.
 
 ## Sentinel alerts: photos and live view
 
@@ -103,7 +111,7 @@ dashboard's Camera tab lists the alerts and shows the photos through short-lived
 
 The buckets stay private: photos are only served through the gateway. The gateway signs its
 requests itself (Shared Key for Azure, Signature Version 4 for S3 and R2), so it needs no cloud
-SDK. To delete old photos automatically, add a lifecycle rule on the `sentinel-pi/alerts/` prefix
+SDK. To delete old photos automatically, add a lifecycle rule on the prefix `<device name>/alerts/`
 (Azure: Storage account → Lifecycle management; S3: bucket → Management → Lifecycle rules;
 R2: bucket → Settings → Object lifecycle rules).
 
@@ -114,11 +122,12 @@ open. Frames are kept in memory only. Settings changed in the dashboard travel t
 
 ## When the Pi goes offline
 
-The Pi reports every minute. If nothing arrives for `PI_OFFLINE_MINUTES` (10), the gateway records
-the outage and sends a Telegram message, and another when the Pi is back. That one says whether the
-Pi had restarted (no power, or frozen) or kept running (only its connection was gone). If Drago is
-silent too, the message says that your home's power or internet may be down. The Camera tab lists
-the outages of the last 90 days and can send a test message.
+Each sentinel Pi reports every minute, and the gateway watches all that did in the last week. If
+nothing arrives for `PI_OFFLINE_MINUTES` (10), it records the outage and sends a Telegram message with
+the Pi's name, and another when the Pi is back. That one says whether the Pi had restarted (no power,
+or frozen) or kept running (only its connection was gone). If Drago is silent too, the message says
+that your home's power or internet may be down. The Camera tab lists the outages of the last 90 days
+and can send a test message.
 
 Set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in Render, with the same values as on the Pi.
 Without them, outages are only listed.
@@ -214,7 +223,7 @@ again. The strip starts flashing within a few seconds of the movement.
 
 **The Pi has no access to the lights.** It only uploads the movement's photo, with the time and
 day / night mode. The gateway decides, with settings it keeps itself (Cosmos DB document
-`<device>-lights`, not sent to the Pi). `SENTINEL_DEVICE_KEY` cannot command, stop or read the
+`<AIR_DEVICE_ID>-lights`, not sent to any Pi). `SENTINEL_DEVICE_KEY` cannot command, stop or read the
 lights. A movement reported more than 2 minutes late does not start the alarm.
 
 1. The Pi needs `GATEWAY_URL` and `GATEWAY_DEVICE_KEY`, as for the photos. Nothing else.
@@ -249,7 +258,7 @@ The `/v1/admin/*` endpoints used by the dashboard accept only `ADMIN_API_KEY`.
 | GET | `/v1/music/styles` | none | every style, its colours and the words it is recognised by |
 | GET | `/v1/air?hours=24` | none | PM2.5 / PM10 from Cosmos DB: `latest`, `summary`, `points`. `start`/`end` (unix time) instead of `hours`; `metric=pm25\|pm10&min=&max=` adds `filter`: the readings in that µg/m³ range, their count and duration |
 | GET | `/air` | none | the air quality chart page |
-| GET | `/v1/admin/sentinel` | none | the Pi's status, network summaries and events (admin key) |
+| GET | `/v1/admin/sentinel` | none | the Pi's status, network summaries and events (admin key). This and the ones below about a sentinel, and `/v1/air`, are about `AIR_DEVICE_ID` unless `?device=<name>` names another Pi |
 | GET | `/v1/admin/sentinel/alerts?hours=168` | none | movement alerts, newest first, with signed `thumb_url` / `image_url`, and their `total`. `start`/`end` (unix time) instead of `hours`; `limit` and `offset` for pages (admin key) |
 | GET | `/v1/admin/sentinel/alarms?days=30` | none | PM2.5 / PM10 alarms: start, end, peak (admin key) |
 | GET | `/v1/admin/sentinel/sensor-alerts?days=30` | none | the air sensor unplugged, swapped, silent...: start, end, photo (admin key) |
@@ -264,6 +273,21 @@ The `/v1/admin/*` endpoints used by the dashboard accept only `ADMIN_API_KEY`.
 | GET | `/v1/lights?after=<seq>&wait=25&strip=drago` | none | the alarm lights: `seq`, `alarm` (`colors`, `flash`, `seconds_left`, `alert_id`, `source`) or `null`, the `last` alarm and the `strips` that checked in. With `after` and `wait` it answers as soon as `seq` changes, or after `wait` seconds (at most 30) |
 
 `session_id` keeps a short memory per device, so follow-ups like "and tomorrow?" work.
+
+## Adding a page for a new sensor
+
+Any device can bring a new sensor, and its page then lets you choose among the devices that have it.
+The voice assistant's microphones are already reported like this; only their page is missing.
+
+1. The device lists the program that reads the sensor in `agents`, every minute: a sentinel in its
+   `pi_status` document, any other device with `PUT /v1/devices/<name>/status`, e.g.
+   `{"agent": "microphones", "state": "running", "detail": "4 microphones, beamforming on"}`.
+2. `SENSORS` in `app/tools/devices.py` says which sensor that program reads, and `SENSORS` in
+   `web/src/sensors.ts` what the dashboard calls it.
+3. The page's endpoints take `s: OfDevice` (`app/main.py`) instead of the app's settings.
+   `s.air_device_id` is then the chosen device, and `app/tools/air.py`'s `query` reads its data.
+4. The page is added to `PAGES` in `web/src/App.tsx` with `sensor: "microphones"`. That puts the
+   device picker above it and makes its `session` ask about the chosen device.
 
 ## Adding an agent
 

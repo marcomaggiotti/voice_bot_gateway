@@ -39,6 +39,7 @@ export function usePoll<T>(session: Session, path: string | null, everyMs: numbe
   const { data } = state;
   return { data, error, loading, stale: data !== null && state.path !== path, reload: load };
 }
+export type Poll<T> = ReturnType<typeof usePoll<T>>;
 
 export function ago(iso: string): string {
   const s = Math.round((Date.now() - new Date(iso).getTime()) / 1000);
@@ -46,6 +47,15 @@ export function ago(iso: string): string {
   if (s < 3600) return `${Math.floor(s / 60)} min ago`;
   if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
   return new Date(iso).toLocaleString();
+}
+
+/** "5 min ago" today, the date and time for anything older. */
+export function when(ts: number): string {
+  const s = Math.max(0, Date.now() / 1000 - ts);
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  return new Date(ts * 1000).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 }
 
 export function compact(n: number): string {

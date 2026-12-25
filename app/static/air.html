@@ -140,6 +140,8 @@ details summary { cursor: pointer; color: var(--accent); font-size: .85rem; }
     { key: "pm25", name: "PM2.5", color: "var(--series-1)" },
     { key: "pm10", name: "PM10", color: "var(--series-2)" },
   ];
+  // /air?device=NAME shows another Pi than the gateway's AIR_DEVICE_ID.
+  const device = new URLSearchParams(location.search).get("device");
   let hours = 24, data = null;
 
   const $ = (id) => document.getElementById(id);
@@ -192,7 +194,7 @@ details summary { cursor: pointer; color: var(--accent); font-size: .85rem; }
 
   async function loadAir() {
     try {
-      data = await fetchJSON(`${API}?hours=${hours}`);
+      data = await fetchJSON(`${API}?hours=${hours}${device ? `&device=${encodeURIComponent(device)}` : ""}`);
       $("login").classList.add("hidden");
       $("chart-note").textContent = data.count
         ? `${data.count} readings from Cosmos DB, device ${data.device_id}. Points are averages; the table also shows each period's peak.`

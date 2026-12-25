@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from "react";
-import type { ViewProps } from "./App";
+import type { Access } from "./App";
 import { MusicColor, MusicMatched, MusicStyle, NowPlaying as Now } from "./api";
 import { usePoll } from "./hooks";
 
@@ -15,7 +15,7 @@ const css = (c: MusicColor) => `rgb(${c.rgb.join(",")})`;
 const secs = (n: number) => `${Number.isInteger(n) ? n : n.toFixed(1)} s`;
 
 /** What Drago's radio plays, its music style and the colours the LED strip fades through. */
-export default function NowPlaying({ session, onAuthError }: ViewProps) {
+export default function NowPlaying({ session, onAuthError }: Access) {
   const now = usePoll<Now>(session, "/v1/music/now-playing", 5000, onAuthError);
   const all = usePoll<{ styles: MusicStyle[] }>(session, "/v1/music/styles", 0, onAuthError);
   const byId = useMemo(() => new Map((all.data?.styles ?? []).map((s) => [s.id, s])), [all.data]);

@@ -355,6 +355,7 @@ export function agentDetail(a: PiAgent): string {
     if (a.collector) bits.push(`${a.collector} monitor`);
     if (a.devices != null) bits.push(`${a.devices} devices`);
   }
+  if (a.detail) bits.push(a.detail);
   if (a.state === "error" && a.last_error) bits.push(String(a.last_error));
   return bits.join(" · ");
 }

@@ -1,62 +1,68 @@
 // What the Overview says about the whole system: what needs attention, and the latest updates.
 // Plain functions of the gateway's answers, so the page itself only draws.
 import type {
-  AlarmLights, MotionAlert, NetEvent, Outage, PiHealth, PmAlarm, RequestLog, SensorAlert, Sentinel, SentinelSettings, Severity,
+  AlarmLights, Device, MotionAlert, NetEvent, NetSummary, Outage, PmAlarm, RequestLog, SensorAlert, Severity,
 } from "./api";
 import type { IconName } from "./Icon";
 import type { Tab } from "./App";
 import { duration } from "./hooks";
 
 export type Level = "critical" | "high" | "medium";
-export type Issue = { id: string; level: Level; text: string; tab: Tab };
+export type Issue = { id: string; level: Level; text: string; tab: Tab; device?: string };
 export type Update = {
-  id: string; ts: number; icon: IconName; title: string; detail?: string; level?: Level | "good"; tab: Tab; thumb?: string;
+  id: string; ts: number; icon: IconName; title: string; detail?: string; level?: Level | "good"; tab: Tab; device?: string;
+  thumb?: string;
 };
 
 const METRIC = { pm25: "PM2.5", pm10: "PM10" };
-const AGENTS: Record<string, { name: string; tab: Tab }> = {
-  air: { name: "air sensor", tab: "Air" }, camera: { name: "camera", tab: "Camera" },
-  net: { name: "network", tab: "Network" }, alerts: { name: "alerts", tab: "Devices" },
+/** The programs whose failure matters: "<device> has a problem with ..." */
+const AGENTS: Record<string, { what: string; tab: Tab }> = {
+  air: { what: "its air sensor", tab: "Air" }, camera: { what: "its camera", tab: "Camera" },
+  net: { what: "watching the network", tab: "Network" }, alerts: { what: "sending alerts", tab: "Devices" },
+  microphones: { what: "its microphones", tab: "Devices" },
 };
 const HOT = 80, DISK_LOW = 10;
 
 const minutes = (from: number, to: number) => duration(Math.max(1, (to - from) / 60));
 const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-export function piIssues(h: PiHealth | undefined): string[] {
+export function healthIssues({ name, health: h }: Device): string[] {
   if (!h) return [];
   const list: string[] = [];
-  if (h.temperature != null && h.temperature >= HOT) list.push(`The Pi is too hot: ${h.temperature} °C`);
-  if (h.undervoltage) list.push("The Pi's power supply is too weak");
-  if (h.disk_free_percent != null && h.disk_free_percent < DISK_LOW) list.push(`The Pi's disk is almost full: ${h.disk_free_percent}% free`);
+  if (h.temperature != null && h.temperature >= HOT) list.push(`${name} is too hot: ${h.temperature} °C`);
+  if (h.undervoltage) list.push(`The power supply of ${name} is too weak`);
+  if (h.disk_free_percent != null && h.disk_free_percent < DISK_LOW) list.push(`The disk of ${name} is almost full: ${h.disk_free_percent}% free`);
   return list;
 }
 
 export function findIssues(now: number, src: {
-  settings: SentinelSettings | null; sentinel: Sentinel | null; alarms: PmAlarm[]; sensor: SensorAlert[];
-  lights: AlarmLights | null;
+  devices: Device[]; networks: NetSummary[]; alarms: PmAlarm[]; sensor: SensorAlert[]; lights: AlarmLights | null;
 }): Issue[] {
   const issues: Issue[] = [];
-  const add = (id: string, level: Level, text: string, tab: Tab) => issues.push({ id, level, text, tab });
-  const { settings, sentinel } = src;
+  const add = (id: string, level: Level, text: string, tab: Tab, device?: string) => issues.push({ id, level, text, tab, device });
 
-  const offline = settings != null && settings.status_ts != null && !settings.online;
-  if (offline) add("offline", "critical", `The Pi is offline: nothing from it for ${minutes(settings.status_ts!, now)}`, "Devices");
-  if (settings && settings.status_ts == null) add("never", "medium", `No report from a Pi called "${settings.device_id}"`, "Devices");
+  // The sentinels have to be on all the time; the voice assistant may be switched off.
+  const sentinels = src.devices.filter((d) => d.kind === "sentinel" && !d.retired);
+  for (const d of sentinels) {
+    if (d.ts && !d.online) add(`offline-${d.name}`, "critical", `${d.name} is offline: nothing from it for ${minutes(d.ts, now)}`, "Devices", d.name);
+  }
+  if (sentinels.length && !sentinels.some((d) => d.ts)) {
+    add("never", "medium", `No report from a Pi called "${sentinels[0].name}"`, "Devices", sentinels[0].name);
+  }
+  for (const d of src.devices) {
+    if (!d.online) continue; // its last words about itself are old news
+    for (const a of d.agents) {
+      const known = AGENTS[a.agent];
+      if (a.state === "error" && known) add(`agent-${d.name}-${a.agent}`, "high", `${d.name} has a problem with ${known.what}`, known.tab, d.name);
+    }
+    healthIssues(d).forEach((text, i) => add(`health-${d.name}-${i}`, "medium", text, "Devices", d.name));
+  }
   if (src.lights?.alarm) add("lights", "critical", "The alarm lights are flashing", "Camera");
   for (const a of src.alarms) {
     if (a.active) add(a.id, "high", `${METRIC[a.metric]} is above your limit: ${a.value} µg/m³, limit ${a.threshold}`, "Air");
   }
   for (const a of src.sensor) if (a.active) add(a.id, "high", `Air sensor: ${a.label}`, "Camera");
-  if (!offline) {
-    // An offline Pi's last words about itself are old news.
-    for (const a of sentinel?.status?.agents ?? []) {
-      const known = AGENTS[a.agent];
-      if (a.state === "error" && known) add(`agent-${a.agent}`, "high", `The Pi's ${known.name} program has an error`, known.tab);
-    }
-    piIssues(sentinel?.status?.health).forEach((text, i) => add(`health-${i}`, "medium", text, "Devices"));
-  }
-  for (const n of sentinel?.networks ?? []) {
+  for (const n of src.networks) {
     const risky = n.devices.filter((d) => d.worst === "critical" || d.worst === "high");
     if (risky.length) {
       add(`net-${n.network.id}`, risky.some((d) => d.worst === "critical") ? "critical" : "high",
@@ -69,9 +75,11 @@ export function findIssues(now: number, src: {
 
 const EVENT_LEVEL: Partial<Record<Severity, Level>> = { critical: "critical", high: "high", medium: "medium" };
 
-/** Everything that happened, newest first. Movements in a row are one line, or they hide the rest. */
+/** Everything that happened, newest first. Movements in a row are one line, or they hide the rest.
+ * `sentinel`: the Pi that the outages are of. */
 export function latestUpdates(src: {
   motions: MotionAlert[]; alarms: PmAlarm[]; sensor: SensorAlert[]; outages: Outage[]; events: NetEvent[]; requests: RequestLog[];
+  sentinel?: string;
 }, limit: number): Update[] {
   const items: (Update & { movement?: MotionAlert })[] = [];
   for (const m of src.motions) items.push({ id: m.id, ts: m.ts, icon: "camera", title: "Movement", tab: "Camera", thumb: m.thumb_url, movement: m });
@@ -84,9 +92,10 @@ export function latestUpdates(src: {
     items.push({ id: `${a.id}-start`, ts: a.start, icon: "air", title: "Air sensor problem", detail: upper(a.label), level: "high", tab: "Camera" });
     if (a.end) items.push({ id: `${a.id}-end`, ts: a.end, icon: "air", title: "Air sensor works again", detail: `After ${minutes(a.start, a.end)}`, level: "good", tab: "Camera" });
   }
+  const pi = { icon: "pi", tab: "Devices", device: src.sentinel } as const;
   for (const o of src.outages) {
-    items.push({ id: `${o.id}-start`, ts: o.start, icon: "pi", title: "Pi offline", level: "critical", tab: "Devices" });
-    if (o.end) items.push({ id: `${o.id}-end`, ts: o.end, icon: "pi", title: "Pi back online", detail: `After ${minutes(o.start, o.end)}`, level: "good", tab: "Devices" });
+    items.push({ ...pi, id: `${o.id}-start`, ts: o.start, title: "Pi offline", detail: src.sentinel, level: "critical" });
+    if (o.end) items.push({ ...pi, id: `${o.id}-end`, ts: o.end, title: "Pi back online", detail: `After ${minutes(o.start, o.end)}`, level: "good" });
   }
   src.events.forEach((e, i) => {
     if (e.severity !== "info") items.push({ id: `event-${e.ts}-${i}`, ts: e.ts, icon: "network", title: "Network", detail: e.message, level: EVENT_LEVEL[e.severity], tab: "Network" });

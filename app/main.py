@@ -23,8 +23,10 @@ Dashboard endpoints (X-API-Key: ADMIN_API_KEY)
   GET  /v1/admin/transit         live departures from the home stop + disruptions
   GET  /v1/admin/knowledge       qdrant-manager collections
   GET  /v1/admin/knowledge/...   what is stored: documents, entries (search), one entry's embedding
-  GET  /v1/admin/devices         the Raspberry Pis and how each is doing
+  GET  /v1/admin/devices         the Raspberry Pis, the sensors of each and how it is doing
   PUT  /v1/devices/{name}/status a Pi reports how it is doing
+Everything below about a sentinel, /v1/air included, takes ?device=<name>; without it, it is
+about AIR_DEVICE_ID.
   GET  /v1/admin/sentinel        the Raspberry Pi sentinel: agents, collection frequency,
                                  network devices, findings and events (from Cosmos DB)
   GET  /v1/admin/sentinel/alerts         movement alerts, with signed photo URLs: ?hours=, or
@@ -41,7 +43,7 @@ Dashboard endpoints (X-API-Key: ADMIN_API_KEY)
   POST /v1/admin/lights                  {"alarm": true, "seconds": 10} test the alarm lights;
                                          {"alarm": false} stops them
 
-Raspberry Pi uploads (X-Device-Key: SENTINEL_DEVICE_KEY)
+Raspberry Pi uploads (X-Device-Key: SENTINEL_DEVICE_KEY; ?device= says which Pi it is)
   PUT  /v1/sentinel/alerts/{id}/image?variant=full|thumb   alert photo -> media storage
                              (id: a movement, motion-..., a PM alarm, pm-pm25-..., or the
                              air sensor, sensor-disconnected-...). With
@@ -87,7 +89,7 @@ from app.agents import Orchestrator
 from app.config import Settings, get_settings
 from app.memory import ConversationMemory
 from app.runtime import RuntimeSettings
-from app.tools import air, alarm_lights, devices, knowledge, music, pi_watch, sentinel, transit
+from app.tools import air, alarm_lights, devices, knowledge, live, music, pi_watch, sentinel, transit
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log = logging.getLogger("gateway")
@@ -110,9 +112,9 @@ async def lifespan(app: FastAPI):
     app.state.openai = openai
     app.state.runtime = runtime
     app.state.activity = activity.ActivityLog(settings.activity_capacity)
-    app.state.air_cache = {}
+    app.state.overviews = {}  # by device: when it was read, and what
     app.state.air_rows = OrderedDict()
-    app.state.live = {"seq": 0, "ts": 0.0, "received": 0.0, "data": b""}
+    app.state.live = live.LiveFrames()
     app.state.media = None
     app.state.music = music.NowPlaying()
     app.state.music_styles = music.Classifier()
@@ -126,7 +128,7 @@ async def lifespan(app: FastAPI):
     # Wake the knowledge base early in case it is a sleeping free instance.
     warm = asyncio.create_task(knowledge.warm(http, settings.qdrant_manager_url))
     lights = app.state.alarm_lights
-    watch = asyncio.create_task(pi_watch.PiWatch(settings, http, lambda: lights.view()["strips"]).run())
+    watch = asyncio.create_task(pi_watch.HomeWatch(settings, http, lambda: lights.view()["strips"]).run())
     yield
     watch.cancel()
     warm.cancel()
@@ -478,15 +480,17 @@ class DeviceHealth(BaseModel):
 
 class DevicePart(BaseModel):
     model_config = ConfigDict(extra="ignore")
-    agent: str = Field(max_length=40)
+    agent: str = Field(max_length=40, description="a sensor's program is named in app/tools/devices.py")
     state: Literal["running", "error", "stopped"]
     last_error: str | None = Field(default=None, max_length=300)
+    detail: str | None = Field(default=None, max_length=200, description="shown next to the state")
 
 
 class DeviceStatus(BaseModel):
     model_config = ConfigDict(extra="ignore")
     health: DeviceHealth
     agents: list[DevicePart] = Field(default=[], max_length=10)
+    strip: str | None = Field(default=None, max_length=64, description="the name its LED strip checks in with")
 
 
 @app.put("/v1/devices/{name}/status", dependencies=[Auth])
@@ -505,14 +509,32 @@ async def list_devices(request: Request) -> dict:
     return await devices.listing(state.http, state.settings, state.devices, state.alarm_lights.view()["strips"])
 
 
+def chosen_device(
+    request: Request, device: str | None = Query(None, max_length=100, description="a Pi's name; default AIR_DEVICE_ID")
+) -> Settings:
+    """The settings, about the Pi that the dashboard chose or that is uploading."""
+    s: Settings = request.app.state.settings
+    if not device or device == s.air_device_id:
+        return s
+    if not devices.valid_name(device):
+        raise HTTPException(422, "not a device name")
+    return s.for_device(device)
+
+
+# What an endpoint about a sensor takes instead of the app's settings.
+OfDevice = Annotated[Settings, Depends(chosen_device)]
+
+
 # ---------------------------------------------------------------- air quality
 
 AIR_PAGE = Path(__file__).parent / "static" / "air.html"
 AIR_CACHE_SECONDS = 30
 
 
-def require_air_access(request: Request, x_api_key: Annotated[str | None, Header()] = None) -> None:
-    if request.app.state.settings.air_public:
+def require_air_access(request: Request, s: OfDevice, x_api_key: Annotated[str | None, Header()] = None) -> None:
+    """AIR_PUBLIC opens the readings of AIR_DEVICE_ID, not those of every device."""
+    home: Settings = request.app.state.settings
+    if home.air_public and s.air_device_id == home.air_device_id:
         return
     require_key(request, x_api_key)
 
@@ -526,17 +548,19 @@ async def air_page() -> HTMLResponse:
 AIR_ROWS_BUDGET = 150_000  # readings kept in the cache (about 100 days of one a minute)
 
 
-async def _air_rows(request: Request, key: tuple, since: int, until: int, ttl: int) -> tuple[int, int, list[dict]]:
+async def _air_rows(
+    request: Request, s: Settings, period: tuple, since: int, until: int, ttl: int
+) -> tuple[int, int, list[dict]]:
     """The readings of a time range, cached so that changing the µg/m³ filter costs no query."""
     cache: OrderedDict = request.app.state.air_rows
+    key = (s.air_device_id, *period)
     now = air.now()
     hit = cache.get(key)
     if hit and now - hit[0] < ttl:
         cache.move_to_end(key)
         return hit[1], hit[2], hit[3]
-    s: Settings = request.app.state.settings
     try:
-        rows = await air.air_between(request.app.state.http, s, since, None if key[0] == "hours" else until)
+        rows = await air.air_between(request.app.state.http, s, since, None if period[0] == "hours" else until)
     except httpx.HTTPStatusError as exc:
         raise HTTPException(502, f"Cosmos DB answered {exc.response.status_code}") from exc
     except httpx.HTTPError as exc:
@@ -550,7 +574,7 @@ async def _air_rows(request: Request, key: tuple, since: int, until: int, ttl: i
 
 @app.get("/v1/air", dependencies=[Depends(require_air_access)])
 async def air_readings(
-    request: Request,
+    request: Request, s: OfDevice,
     hours: float = Query(24, gt=0, le=24 * 31),
     start: int | None = Query(None, ge=0, description="unix time; replaces hours"),
     end: int | None = Query(None, ge=0, description="unix time, default now"),
@@ -558,7 +582,6 @@ async def air_readings(
     min_value: float | None = Query(None, alias="min", ge=0, le=5000),
     max_value: float | None = Query(None, alias="max", ge=0, le=5000),
 ) -> dict:
-    s: Settings = request.app.state.settings
     if not (s.cosmos_endpoint and s.cosmos_key):
         raise HTTPException(503, "air quality is not configured (COSMOS_ENDPOINT / COSMOS_KEY)")
     now = air.now()
@@ -569,11 +592,11 @@ async def air_readings(
         if until - start > 31 * 86400:
             raise HTTPException(400, "at most 31 days at a time")
         recent = now - until < 600  # a range that ends now still gets new readings
-        since, until, rows = await _air_rows(request, ("range", start, until), start, until,
+        since, until, rows = await _air_rows(request, s, ("range", start, until), start, until,
                                              AIR_CACHE_SECONDS if recent else 600)
         hours = (until - since) / 3600
     else:
-        since, until, rows = await _air_rows(request, ("hours", round(hours, 2)), now - int(hours * 3600), now,
+        since, until, rows = await _air_rows(request, s, ("hours", round(hours, 2)), now - int(hours * 3600), now,
                                              AIR_CACHE_SECONDS)
     result = air.payload(rows, since, until, s.air_device_id, round(hours, 2))
     if min_value is not None or max_value is not None:
@@ -584,13 +607,12 @@ async def air_readings(
 
 
 @app.get("/v1/admin/sentinel", dependencies=[Admin])
-async def sentinel_overview(request: Request) -> dict:
-    s: Settings = request.app.state.settings
+async def sentinel_overview(request: Request, s: OfDevice) -> dict:
     if not (s.cosmos_endpoint and s.cosmos_key):
         raise HTTPException(503, "the sentinel is not configured (COSMOS_ENDPOINT / COSMOS_KEY)")
-    cache: dict = request.app.state.air_cache
+    cache: dict = request.app.state.overviews
     now = air.now()
-    hit = cache.get("sentinel")
+    hit = cache.get(s.air_device_id)
     if hit and now - hit[0] < AIR_CACHE_SECONDS:
         return hit[1]
     try:
@@ -599,7 +621,7 @@ async def sentinel_overview(request: Request) -> dict:
         raise HTTPException(502, f"Cosmos DB answered {exc.response.status_code}") from exc
     except httpx.HTTPError as exc:
         raise HTTPException(502, f"Cosmos DB unreachable: {type(exc).__name__}") from exc
-    cache["sentinel"] = (now, result)
+    cache[s.air_device_id] = (now, result)
     return result
 
 
@@ -647,8 +669,27 @@ def media_store(request: Request):
     return state.media
 
 
-def media_key(s: Settings, alert_id: str, variant: str) -> str:
-    return f"{s.air_device_id}/alerts/{alert_id}{'.thumb' if variant == 'thumb' else ''}.jpg"
+def media_key(device: str, alert_id: str, variant: str) -> str:
+    return f"{device}/alerts/{alert_id}{'.thumb' if variant == 'thumb' else ''}.jpg"
+
+
+async def _photo(request: Request, s: Settings, alert_id: str, variant: str) -> bytes | None:
+    """An alert's photo. A Pi that does not say its name yet has its photos stored under
+    AIR_DEVICE_ID, which may have been another name (its default) when they were uploaded."""
+    state, store, device = request.app.state, media_store(request), s.air_device_id
+    data = await store.get(media_key(device, alert_id, variant))
+    for folder in {state.settings.air_device_id, Settings.model_fields["air_device_id"].default} - {device}:
+        if data is None:
+            data = await store.get(media_key(folder, alert_id, variant))
+            # Two cameras can see something in the same second: it is then the other's photo.
+            if data and await air.read_doc(state.http, s.for_device(folder), f"{folder}-{alert_id}"):
+                data = None
+    return data
+
+
+def _image_path(s: Settings, alert_id: str, variant: str) -> str:
+    return (f"/v1/admin/sentinel/alerts/{alert_id}/image?variant={variant}"
+            f"&device={quote(s.air_device_id, safe='')}")
 
 
 def _media_signature(s: Settings, path: str, exp: int) -> str:
@@ -659,7 +700,7 @@ def _media_signature(s: Settings, path: str, exp: int) -> str:
 def signed_image_url(s: Settings, alert_id: str, variant: str, now: float) -> str:
     """A photo URL the dashboard can put in an <img>, valid 1-2 hours: the same URL for a whole
     hour, so the browser caches the photo."""
-    path = f"/v1/admin/sentinel/alerts/{alert_id}/image?variant={variant}"
+    path = _image_path(s, alert_id, variant)
     exp = (int(now) // 3600 + 2) * 3600
     return f"{path}&exp={exp}&sig={_media_signature(s, path, exp)}"
 
@@ -680,19 +721,18 @@ async def _read_jpeg(request: Request, limit: int) -> bytes:
 
 @app.put("/v1/sentinel/alerts/{alert_id}/image", dependencies=[Device])
 async def upload_alert_image(
-    request: Request, alert_id: str, variant: Literal["full", "thumb"] = Query("full"),
+    request: Request, s: OfDevice, alert_id: str, variant: Literal["full", "thumb"] = Query("full"),
     x_event_time: Annotated[float | None, Header()] = None,
     x_camera_mode: Annotated[Literal["day", "night"] | None, Header()] = None,
 ) -> dict:
     if not ALERT_ID.match(alert_id):
         raise HTTPException(400, "bad alert id")
-    s: Settings = request.app.state.settings
     data = await _read_jpeg(request, s.max_image_bytes)
     # Before storing it: the lights must not wait for the storage, or fail with it.
     if variant == "full" and x_event_time is not None and alert_id.startswith("motion-"):
         await _movement_reported(request, alert_id, x_event_time, x_camera_mode)
     store = media_store(request)
-    key = media_key(s, alert_id, variant)
+    key = media_key(s.air_device_id, alert_id, variant)
     try:
         await store.put(key, data, "image/jpeg")
     except media.MediaError as exc:
@@ -715,27 +755,30 @@ async def _movement_reported(request: Request, alert_id: str, seen_at: float, mo
 
 
 @app.put("/v1/sentinel/live", dependencies=[Device])
-async def upload_live_frame(request: Request, x_frame_time: Annotated[str | None, Header()] = None) -> dict:
+async def upload_live_frame(
+    request: Request, s: OfDevice, device: str | None = Query(None),
+    x_frame_time: Annotated[str | None, Header()] = None,
+) -> dict:
     data = await _read_jpeg(request, LIVE_MAX_BYTES)
     try:
         taken = float(x_frame_time) if x_frame_time else time.time()
     except ValueError:
         taken = time.time()
-    live = request.app.state.live
-    live.update(seq=live["seq"] + 1, ts=taken, received=time.time(), data=data)
-    return {"seq": live["seq"]}
+    frames: live.LiveFrames = request.app.state.live
+    # A Pi that does not say its name yet is the one whose live view was started.
+    camera = s.air_device_id if device else frames.asked or s.air_device_id
+    return {"seq": frames.put(camera, data, taken)}
 
 
 @app.get("/v1/admin/sentinel/alerts", dependencies=[Admin])
 async def sentinel_alerts(
-    request: Request, hours: float = Query(24 * 7, gt=0, le=24 * 90),
+    request: Request, s: OfDevice, hours: float = Query(24 * 7, gt=0, le=24 * 90),
     start: int | None = Query(None, ge=0, description="unix time; with end, replaces hours"),
     end: int | None = Query(None, ge=0, le=4_000_000_000, description="unix time, not included"),
     limit: int = Query(200, ge=1, le=500), offset: int = Query(0, ge=0, le=100_000),
 ) -> dict:
     if (start is None) != (end is None) or (start is not None and start >= end):
         raise HTTPException(422, "start and end go together, start first")
-    s: Settings = request.app.state.settings
     _cosmos_ready(s)
     now = time.time()
     try:
@@ -755,24 +798,25 @@ async def sentinel_alerts(
 @app.get("/v1/admin/sentinel/alerts/{alert_id}/image")
 async def sentinel_alert_image(
     request: Request,
+    s: OfDevice,
     alert_id: str,
     variant: Literal["full", "thumb"] = Query("full"),
     exp: int | None = Query(None),
     sig: str | None = Query(None, max_length=64),
     x_api_key: Annotated[str | None, Header()] = None,
 ) -> Response:
-    s: Settings = request.app.state.settings
-    path = f"/v1/admin/sentinel/alerts/{alert_id}/image?variant={variant}"
-    signed = bool(exp and sig and exp >= time.time()
-                  and hmac.compare_digest(sig.encode(), _media_signature(s, path, exp).encode()))
+    signed = bool(exp and sig and exp >= time.time() and hmac.compare_digest(
+        sig.encode(), _media_signature(s, _image_path(s, alert_id, variant), exp).encode()))
     if not signed:
         require_admin(request, x_api_key)
     if not ALERT_ID.match(alert_id):
         raise HTTPException(404, "no such alert")
     try:
-        data = await media_store(request).get(media_key(s, alert_id, variant))
+        data = await _photo(request, s, alert_id, variant)
     except media.MediaError as exc:
         raise HTTPException(502, f"media storage: {exc}") from exc
+    except httpx.HTTPError as exc:
+        raise _cosmos_error(exc) from exc
     if data is None:
         raise HTTPException(404, "photo not uploaded (yet)")
     return Response(data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
@@ -780,9 +824,8 @@ async def sentinel_alert_image(
 
 @app.get("/v1/admin/sentinel/alarms", dependencies=[Admin])
 async def sentinel_alarms(
-    request: Request, days: float = Query(30, gt=0, le=365), limit: int = Query(200, ge=1, le=500)
+    request: Request, s: OfDevice, days: float = Query(30, gt=0, le=365), limit: int = Query(200, ge=1, le=500)
 ) -> dict:
-    s: Settings = request.app.state.settings
     _cosmos_ready(s)
     try:
         now = time.time()
@@ -795,9 +838,8 @@ async def sentinel_alarms(
 
 @app.get("/v1/admin/sentinel/sensor-alerts", dependencies=[Admin])
 async def sentinel_sensor_alerts(
-    request: Request, days: float = Query(30, gt=0, le=365), limit: int = Query(200, ge=1, le=500)
+    request: Request, s: OfDevice, days: float = Query(30, gt=0, le=365), limit: int = Query(200, ge=1, le=500)
 ) -> dict:
-    s: Settings = request.app.state.settings
     _cosmos_ready(s)
     now = time.time()
     try:
@@ -809,8 +851,7 @@ async def sentinel_sensor_alerts(
 
 
 @app.get("/v1/admin/sentinel/outages", dependencies=[Admin])
-async def sentinel_outages(request: Request, days: float = Query(90, gt=0, le=365)) -> dict:
-    s: Settings = request.app.state.settings
+async def sentinel_outages(request: Request, s: OfDevice, days: float = Query(90, gt=0, le=365)) -> dict:
     _cosmos_ready(s)
     try:
         rows = await pi_watch.outages(request.app.state.http, s, int(time.time() - days * 86400))
@@ -864,19 +905,19 @@ NULLABLE_SETTINGS = {"motion_min_percent", "pm25_alarm", "pm10_alarm"}
 
 
 @app.get("/v1/admin/sentinel/settings", dependencies=[Admin])
-async def sentinel_settings(request: Request) -> dict:
-    s: Settings = request.app.state.settings
+async def sentinel_settings(request: Request, s: OfDevice) -> dict:
     _cosmos_ready(s)
+    state = request.app.state
     try:
-        view = await sentinel.settings_view(request.app.state.http, s)
+        lights = await sentinel.lights_settings(state.http, state.settings)
+        view = await sentinel.settings_view(state.http, s, lights)
     except httpx.HTTPError as exc:
         raise _cosmos_error(exc) from exc
-    return {**view, "live_frame": _live_meta(request.app.state.live)}
+    return {**view, "live_frame": state.live.meta(s.air_device_id)}
 
 
 @app.put("/v1/admin/sentinel/settings", dependencies=[Admin])
-async def put_sentinel_settings(request: Request, body: SentinelSettings) -> dict:
-    s: Settings = request.app.state.settings
+async def put_sentinel_settings(request: Request, s: OfDevice, body: SentinelSettings) -> dict:
     _cosmos_ready(s)
     changes = body.model_dump(exclude_unset=True)
     empty = sorted(k for k, v in changes.items() if v is None and k not in NULLABLE_SETTINGS)
@@ -887,51 +928,45 @@ async def put_sentinel_settings(request: Request, body: SentinelSettings) -> dic
     for k in NULLABLE_SETTINGS:
         if changes.get(k) is not None:
             changes[k] = round(changes[k], 1)
-    http = request.app.state.http
+    state = request.app.state
     try:
         lights = {k: changes.pop(k) for k in sentinel.LIGHTS_FIELDS if k in changes}
         if lights:
-            request.app.state.lights_settings = await sentinel.save_lights_settings(http, s, lights)
+            state.lights_settings = await sentinel.save_lights_settings(state.http, state.settings, lights)
         if changes:
-            await sentinel.request_settings(http, s, changes)
+            await sentinel.request_settings(state.http, s, changes)
     except httpx.HTTPError as exc:
         raise _cosmos_error(exc, writing=True) from exc
-    try:
-        view = await sentinel.settings_view(http, s)
-    except httpx.HTTPError as exc:
-        raise _cosmos_error(exc) from exc
-    request.app.state.air_cache.pop("sentinel", None)
-    return {**view, "live_frame": _live_meta(request.app.state.live)}
+    state.overviews.pop(s.air_device_id, None)
+    return await sentinel_settings(request, s)
 
 
 class LiveRequest(BaseModel):
     seconds: float = Field(default=90, ge=0, le=sentinel.LIVE_MAX_SECONDS, description="0 stops the live view")
 
 
-def _live_meta(live: dict) -> dict:
-    return {"seq": live["seq"], "taken": live["ts"] or None, "received": live["received"] or None}
-
-
 @app.post("/v1/admin/sentinel/live", dependencies=[Admin])
-async def sentinel_live(request: Request, body: LiveRequest) -> dict:
-    s: Settings = request.app.state.settings
+async def sentinel_live(request: Request, s: OfDevice, body: LiveRequest) -> dict:
     _cosmos_ready(s)
+    frames: live.LiveFrames = request.app.state.live
+    if body.seconds > 0:
+        frames.asked = s.air_device_id
     try:
         until = await sentinel.request_live(request.app.state.http, s, body.seconds)
     except httpx.HTTPError as exc:
         raise _cosmos_error(exc, writing=True) from exc
-    return {"live_until": until, **_live_meta(request.app.state.live)}
+    return {"live_until": until, **frames.meta(s.air_device_id)}
 
 
 @app.get("/v1/admin/sentinel/live/frame", dependencies=[Admin])
-async def sentinel_live_frame(request: Request, after: int = Query(0, ge=0)) -> Response:
-    live = request.app.state.live
+async def sentinel_live_frame(request: Request, s: OfDevice, after: int = Query(0, ge=0)) -> Response:
+    frame = request.app.state.live.get(s.air_device_id)
     # A different number than the dashboard's last one, not a higher one: the count restarts
     # with the gateway.
-    if not live["data"] or live["seq"] == after:
-        return Response(status_code=204, headers={"X-Frame-Seq": str(live["seq"])})
-    return Response(live["data"], media_type="image/jpeg", headers={
-        "X-Frame-Seq": str(live["seq"]), "X-Frame-Time": f"{live['ts']:.3f}", "Cache-Control": "no-store"})
+    if not frame["data"] or frame["seq"] == after:
+        return Response(status_code=204, headers={"X-Frame-Seq": str(frame["seq"])})
+    return Response(frame["data"], media_type="image/jpeg", headers={
+        "X-Frame-Seq": str(frame["seq"]), "X-Frame-Time": f"{frame['ts']:.3f}", "Cache-Control": "no-store"})
 
 
 # ------------------------------------------------- alarm lights (white and red on a movement)
