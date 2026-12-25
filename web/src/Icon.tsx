@@ -8,6 +8,7 @@ const PATHS = {
   ask: "M4 5h16v11H11l-4 4v-4H4zM8 9h8M8 12h5",
   transit: "M6 4h12v13H6zM6 11h12M9 20l1-3M15 20l-1-3M9 14h.01M15 14h.01",
   knowledge: "M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11M9 8h6",
+  embeddings: "M12 4l8 4-8 4-8-4zM4 12l8 4 8-4M4 16l8 4 8-4",
   settings: "M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5",
   pi: "M6 6h12v12H6zM10 10h4v4h-4zM9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3",
   lights: "M9 18h6M10 21h4M8.5 15a6 6 0 1 1 7 0v3h-7z",

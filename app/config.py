@@ -39,6 +39,8 @@ class Settings(BaseSettings):
 
     # ---- qdrant-manager (knowledge base) --------------------------------
     qdrant_manager_url: str = "https://qdrant-manager-ovky.onrender.com"
+    # Its QM_API_KEY, if it has one.
+    qdrant_manager_api_key: str = ""
     qdrant_cooking_collection: str = "recipes"
     qdrant_general_collection: str = "documents"
     qdrant_search_limit: int = 5

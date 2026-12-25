@@ -1,4 +1,4 @@
-import type { ViewProps } from "./App";
+import { ViewProps, href } from "./App";
 import { Knowledge as K } from "./api";
 import { usePoll } from "./hooks";
 
@@ -20,6 +20,7 @@ export default function Knowledge({ session, onAuthError }: ViewProps) {
                 .map((c) => <tr key={c.name}><td>{c.name}</td><td className="num">{c.points_count ?? "—"}</td></tr>)}
             </tbody>
           </table>
+          <p className="small"><a href={href("Embeddings")}>See what is stored</a></p>
         </>
       )}
     </section>

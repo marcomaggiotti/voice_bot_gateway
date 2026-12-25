@@ -26,6 +26,9 @@ It asks for the gateway URL and the `ADMIN_API_KEY` when it opens, and keeps the
   power problem, a device at high risk), a card with the latest state of each feature, and the last
   updates of all of them in one list. Each links to its page. Knowledge has no card: asking for it
   would wake qdrant-manager on every visit.
+- **Devices:** the Raspberry Pis at home. Choose one to see its status: last report, temperature,
+  power, disk, memory, Wi-Fi, address, readings waiting to upload, and each program. All sentinels
+  that report to Cosmos DB are listed, whatever `AIR_DEVICE_ID` is, and the voice assistant.
 - **Activity:** what Drago's radio is playing, its music style and the colours the LED strip fades
   through (with a preview). Request counts, errors, answer times and OpenAI token use. Every question
   the bot received, with the agent that answered, the answer, timings, web searches, and each tool
@@ -36,7 +39,7 @@ It asks for the gateway URL and the `ADMIN_API_KEY` when it opens, and keeps the
   within a range (e.g. PM2.5 above 25), how many and for how long. Below: the PM2.5 / PM10 alarm
   thresholds and the list of alarms, the Pi's status (each agent: air sensor, camera, network
   sentinel) and the data collection frequency.
-- **Camera:** the Pi's camera. Arm or disarm movement alerts, sensitivity and how much of the picture must move, alarm lights settings,
+- **Camera:** the Pi's camera. Arm or disarm movement alerts, sensitivity and how much of the picture must move, the pause between pictures, alarm lights settings,
   day / night mode; the alarm lights (whether they flash, a 10-second test, Stop, and which LED
   strips check in); the live view on request (a frame a second while the tab is open); the
   gallery of movement alerts, with the photo of each; and the list of air (PM2.5 / PM10) alarms,
@@ -47,6 +50,10 @@ It asks for the gateway URL and the `ADMIN_API_KEY` when it opens, and keeps the
   Only networks the Pi has cloud sync turned on for appear here (`sentinel-net cloud on` on the Pi).
 - **Ask:** send the bot a question as text.
 - **Knowledge:** the qdrant-manager collections and how many chunks each holds.
+- **Embeddings:** what those collections store: search the texts by meaning or by exact words, and
+  see the embedding (the numbers) of each. If qdrant-manager has a `QM_API_KEY`, the gateway needs
+  the same value in `QDRANT_MANAGER_API_KEY`; without it neither this page nor the assistant's
+  recipe and document search works.
 - **Settings:** choose the home tram stop from a search list, and set the home town used for weather.
 
 The request log and dashboard setting changes are kept in memory. They reset when the gateway

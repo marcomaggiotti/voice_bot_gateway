@@ -11,11 +11,14 @@ import Ask from "./Ask";
 import Air from "./Air";
 import Network from "./Network";
 import Camera from "./Camera";
+import Devices from "./Devices";
+import Embeddings from "./Embeddings";
 
 export type ViewProps = { session: Session; onAuthError: () => void };
 
 const PAGES = {
   Overview: { icon: "overview", view: Overview },
+  Devices: { icon: "pi", view: Devices },
   Camera: { icon: "camera", view: Camera },
   Air: { icon: "air", view: Air },
   Network: { icon: "network", view: Network },
@@ -23,14 +26,15 @@ const PAGES = {
   Ask: { icon: "ask", view: Ask },
   Transit: { icon: "transit", view: Transit },
   Knowledge: { icon: "knowledge", view: Knowledge },
+  Embeddings: { icon: "embeddings", view: Embeddings },
   Settings: { icon: "settings", view: SettingsView },
 } satisfies Record<string, { icon: IconName; view: (props: ViewProps) => React.ReactNode }>;
 export type Tab = keyof typeof PAGES;
 
 const GROUPS: { title: string | null; tabs: Tab[] }[] = [
   { title: null, tabs: ["Overview"] },
-  { title: "Home", tabs: ["Camera", "Air", "Network"] },
-  { title: "Assistant", tabs: ["Activity", "Ask", "Transit", "Knowledge"] },
+  { title: "Home", tabs: ["Devices", "Camera", "Air", "Network"] },
+  { title: "Assistant", tabs: ["Activity", "Ask", "Transit", "Knowledge", "Embeddings"] },
   { title: null, tabs: ["Settings"] },
 ];
 

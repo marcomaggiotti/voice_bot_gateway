@@ -208,7 +208,7 @@ function PiCard({ settings, sentinel, outages }: {
     h.wifi_dbm != null && `Wi-Fi ${h.wifi_dbm < -75 ? "weak" : "good"}`,
   ].filter(Boolean) : [];
   return (
-    <Feature icon="pi" title="Sentinel Pi" tab="Air" poll={settings}
+    <Feature icon="pi" title="Sentinel Pi" tab="Devices" poll={settings}
              badge={never ? <Badge cls="info">No report</Badge>
                : s?.online ? <Badge cls={piIssues(h).length ? "medium" : "good"}>Online</Badge> : <Badge cls="critical">Offline</Badge>}
              updated={s?.status_ts ? `Reported ${when(s.status_ts)}` : null}>

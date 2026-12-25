@@ -22,7 +22,7 @@ const SENSITIVITY: { value: Sensitivity; label: string }[] = [
 // What the Pi uses when no percentage is set (sentinel/motion.py).
 const DEFAULT_PERCENT: Record<Sensitivity, number> = { low: 3, medium: 1.2, high: 0.4 };
 const FIELD_NAMES: Record<string, string> = {
-  armed: "alerts on/off", motion_sensitivity: "sensitivity", motion_min_percent: "minimum movement", lights_on_motion: "lights", lights_seconds: "lights duration",
+  armed: "alerts on/off", motion_sensitivity: "sensitivity", motion_min_percent: "minimum movement", motion_every_minutes: "pause between alerts", lights_on_motion: "lights", lights_seconds: "lights duration",
   lights_only_at_night: "lights only at night", camera_mode: "day/night mode", pm25_alarm: "PM2.5 alarm",
   pm10_alarm: "PM10 alarm", publish_seconds: "collection frequency", working_period_min: "sensor schedule",
 };
@@ -190,7 +190,7 @@ function Controls({ session, onAuthError, view, error, reload }: {
   const ch = view?.channels ?? {};
   const cam = view?.camera;
   const armed = value("armed");
-  const formFields = ["motion_sensitivity", "motion_min_percent", "lights_on_motion", "lights_seconds", "lights_only_at_night"] as const;
+  const formFields = ["motion_sensitivity", "motion_min_percent", "motion_every_minutes", "lights_on_motion", "lights_seconds", "lights_only_at_night"] as const;
   const dirty = formFields.some((k) => k in draft);
 
   return (
@@ -246,6 +246,12 @@ function Controls({ session, onAuthError, view, error, reload }: {
                  onChange={(e) => edit({ motion_min_percent: e.target.value === "" ? null : Number(e.target.value) })} />
           <span className="muted small">Raise it to get fewer pictures. It is the number shown under each one.
             Empty: the sensitivity decides.</span>
+        </label>
+        <label>
+          Take at most one picture every (minutes)
+          <input type="number" min={0} max={1440} step={1} required disabled={!view} value={value("motion_every_minutes") ?? 10}
+                 onChange={(e) => edit({ motion_every_minutes: Number(e.target.value) })} />
+          <span className="muted small">Movements in between are ignored: no picture, message or lights. 0: no pause.</span>
         </label>
         <label className="check">
           <input type="checkbox" checked={value("lights_on_motion") ?? true} disabled={!view}

@@ -33,7 +33,7 @@ ONLINE_SECONDS = 180  # the Pi uploads its status every minute
 LIVE_MAX_SECONDS = 300
 # The settings the dashboard can change, with the Pi's own limits (sentinel/alert_settings.py,
 # sentinel/collection.py, sentinel/camera_control.py).
-ALERT_FIELDS = ("armed", "motion_sensitivity", "motion_min_percent", "pm25_alarm", "pm10_alarm")
+ALERT_FIELDS = ("armed", "motion_sensitivity", "motion_min_percent", "motion_every_minutes", "pm25_alarm", "pm10_alarm")
 OTHER_FIELDS = ("camera_mode", "publish_seconds", "working_period_min")
 LIGHTS_FIELDS = (*alarm_lights.DEFAULTS, "lights_minutes")  # minutes: in old commands only
 

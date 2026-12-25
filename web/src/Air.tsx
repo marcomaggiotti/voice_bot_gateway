@@ -328,12 +328,12 @@ function every(seconds: number) {
   return seconds === 3600 ? "hour" : `${seconds / 3600} hours`;
 }
 
-const STATE_CLS: Record<string, string> = { running: "good", error: "critical", stopped: "medium", starting: "medium" };
-const AGENT_NAMES: Record<string, string> = {
+export const STATE_CLS: Record<string, string> = { running: "good", error: "critical", stopped: "medium", starting: "medium" };
+export const AGENT_NAMES: Record<string, string> = {
   air: "Air quality (SDS011)", camera: "Camera", net: "Network sentinel", alerts: "Alerts (Telegram, gateway)",
 };
 
-function agentDetail(a: PiAgent): string {
+export function agentDetail(a: PiAgent): string {
   const bits: string[] = [];
   if (a.agent === "air") {
     if (a.sensor_problem) bits.push(`sensor problem: ${a.sensor_problem}`);

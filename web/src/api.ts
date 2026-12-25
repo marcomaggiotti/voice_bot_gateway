@@ -61,7 +61,7 @@ export type NetEvent = { network_id: string; ts: number; severity: Severity; kin
 export type PiAgent = { agent: string; state: string; updated?: string; last_error?: string | null; [key: string]: unknown };
 export type PiHealth = {
   boot: number | null; temperature: number | null; undervoltage: boolean | null; disk_free_percent: number | null;
-  wifi_dbm: number | null;
+  wifi_dbm: number | null; memory_percent?: number | null; model?: string | null; hostname?: string | null; ip?: string | null;
 };
 export type Outage = {
   id: string; start: number; end: number | null; active: boolean; cause: "restarted" | "connection" | null;
@@ -91,7 +91,7 @@ export type SensorAlert = {
 export type Sensitivity = "low" | "medium" | "high";
 export type CameraMode = "auto" | "day" | "night";
 export type PiSettings = {
-  armed: boolean; motion_sensitivity: Sensitivity; motion_min_percent: number | null; lights_on_motion: boolean; lights_seconds: number;
+  armed: boolean; motion_sensitivity: Sensitivity; motion_min_percent: number | null; motion_every_minutes: number; lights_on_motion: boolean; lights_seconds: number;
   lights_only_at_night: boolean; pm25_alarm: number | null; pm10_alarm: number | null; camera_mode: CameraMode;
   publish_seconds: number; working_period_min: number;
 };
@@ -107,6 +107,21 @@ export type SentinelSettings = {
 /** Why a running Pi can seem silent: the gateway looks for another name. */
 export const noReport = (deviceId: string) => `No report from a Pi called "${deviceId}". If yours is running, AIR_DEVICE_ID `
   + "on the gateway (Render, Environment) must be the same as SENTINEL_DEVICE_ID on the Pi.";
+
+// ---- the Raspberry Pis at home ----
+export type Device = {
+  name: string; kind: "sentinel" | "assistant"; selected: boolean; ts: number | null; online: boolean;
+  health: PiHealth | null; agents: PiAgent[]; settings?: Partial<PiSettings> | null;
+  strip?: { name: string; seen: string; away: boolean };
+};
+export type DeviceList = { air_device_id: string; error: string | null; devices: Device[] };
+
+// ---- what the knowledge base stores ----
+export type Entry = {
+  id: string; score: number | null; title: string; text: string; document_id: string | null; source: string | null;
+  category: string | null; tags: string[]; model: string | null; position: number | null; other: Record<string, unknown>;
+};
+export type EntryPage = { entries: Entry[]; next: string | null };
 
 const STORE = "voicebot.session";
 
