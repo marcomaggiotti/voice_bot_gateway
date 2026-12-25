@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Tab, ViewProps, href } from "./App";
 import {
   Air, AlarmLights, MotionAlert, NowPlaying, Outage, Overview as Assistant, PmAlarm, RequestLog, SensorAlert, Sentinel,
-  SentinelSettings, TransitBoard, gatewayUrl,
+  SentinelSettings, TransitBoard, gatewayUrl, noReport,
 } from "./api";
 import { level } from "./Air";
 import Icon, { IconName } from "./Icon";
@@ -153,7 +153,7 @@ function CameraCard({ session, settings, motions, today }: {
 }) {
   const last = motions.data?.alerts[0];
   const armed = settings.data?.settings.armed;
-  const offline = settings.data != null && !settings.data.online;
+  const offline = settings.data != null && settings.data.status_ts != null && !settings.data.online;
   return (
     <Feature icon="camera" title="Camera" tab="Camera" poll={motions}
              badge={offline ? <Badge cls="critical">Offline</Badge>
@@ -212,7 +212,7 @@ function PiCard({ settings, sentinel, outages }: {
              badge={never ? <Badge cls="info">No report</Badge>
                : s?.online ? <Badge cls={piIssues(h).length ? "medium" : "good"}>Online</Badge> : <Badge cls="critical">Offline</Badge>}
              updated={s?.status_ts ? `Reported ${when(s.status_ts)}` : null}>
-      {never ? <p className="muted">It has not reported yet.</p>
+      {never ? <p className="muted small">{noReport(s.device_id)}</p>
         : !s?.online ? <Figure value={duration((now - (s?.status_ts ?? now)) / 60)} unit="without a report" />
         : h?.boot ? <Figure value={duration((now - h.boot) / 60)} unit="without a restart" />
         : <Figure value="Running" />}

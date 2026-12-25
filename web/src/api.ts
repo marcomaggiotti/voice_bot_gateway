@@ -104,6 +104,10 @@ export type SentinelSettings = {
   camera: PiAgent | null; live_until: number; live_frame: { seq: number; taken: number | null; received: number | null };
 };
 
+/** Why a running Pi can seem silent: the gateway looks for another name. */
+export const noReport = (deviceId: string) => `No report from a Pi called "${deviceId}". If yours is running, AIR_DEVICE_ID `
+  + "on the gateway (Render, Environment) must be the same as SENTINEL_DEVICE_ID on the Pi.";
+
 const STORE = "voicebot.session";
 
 export type MusicColor = { name: string; rgb: [number, number, number] };
