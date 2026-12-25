@@ -16,7 +16,7 @@ export type Update = {
 const METRIC = { pm25: "PM2.5", pm10: "PM10" };
 const AGENTS: Record<string, { name: string; tab: Tab }> = {
   air: { name: "air sensor", tab: "Air" }, camera: { name: "camera", tab: "Camera" },
-  net: { name: "network", tab: "Network" }, alerts: { name: "alerts", tab: "Air" },
+  net: { name: "network", tab: "Network" }, alerts: { name: "alerts", tab: "Devices" },
 };
 const HOT = 80, DISK_LOW = 10;
 
@@ -41,8 +41,8 @@ export function findIssues(now: number, src: {
   const { settings, sentinel } = src;
 
   const offline = settings != null && settings.status_ts != null && !settings.online;
-  if (offline) add("offline", "critical", `The Pi is offline: nothing from it for ${minutes(settings.status_ts!, now)}`, "Camera");
-  if (settings && settings.status_ts == null) add("never", "medium", `No report from a Pi called "${settings.device_id}"`, "Camera");
+  if (offline) add("offline", "critical", `The Pi is offline: nothing from it for ${minutes(settings.status_ts!, now)}`, "Devices");
+  if (settings && settings.status_ts == null) add("never", "medium", `No report from a Pi called "${settings.device_id}"`, "Devices");
   if (src.lights?.alarm) add("lights", "critical", "The alarm lights are flashing", "Camera");
   for (const a of src.alarms) {
     if (a.active) add(a.id, "high", `${METRIC[a.metric]} is above your limit: ${a.value} µg/m³, limit ${a.threshold}`, "Air");
@@ -54,7 +54,7 @@ export function findIssues(now: number, src: {
       const known = AGENTS[a.agent];
       if (a.state === "error" && known) add(`agent-${a.agent}`, "high", `The Pi's ${known.name} program has an error`, known.tab);
     }
-    piIssues(sentinel?.status?.health).forEach((text, i) => add(`health-${i}`, "medium", text, "Air"));
+    piIssues(sentinel?.status?.health).forEach((text, i) => add(`health-${i}`, "medium", text, "Devices"));
   }
   for (const n of sentinel?.networks ?? []) {
     const risky = n.devices.filter((d) => d.worst === "critical" || d.worst === "high");
@@ -85,8 +85,8 @@ export function latestUpdates(src: {
     if (a.end) items.push({ id: `${a.id}-end`, ts: a.end, icon: "air", title: "Air sensor works again", detail: `After ${minutes(a.start, a.end)}`, level: "good", tab: "Camera" });
   }
   for (const o of src.outages) {
-    items.push({ id: `${o.id}-start`, ts: o.start, icon: "pi", title: "Pi offline", level: "critical", tab: "Camera" });
-    if (o.end) items.push({ id: `${o.id}-end`, ts: o.end, icon: "pi", title: "Pi back online", detail: `After ${minutes(o.start, o.end)}`, level: "good", tab: "Camera" });
+    items.push({ id: `${o.id}-start`, ts: o.start, icon: "pi", title: "Pi offline", level: "critical", tab: "Devices" });
+    if (o.end) items.push({ id: `${o.id}-end`, ts: o.end, icon: "pi", title: "Pi back online", detail: `After ${minutes(o.start, o.end)}`, level: "good", tab: "Devices" });
   }
   src.events.forEach((e, i) => {
     if (e.severity !== "info") items.push({ id: `event-${e.ts}-${i}`, ts: e.ts, icon: "network", title: "Network", detail: e.message, level: EVENT_LEVEL[e.severity], tab: "Network" });

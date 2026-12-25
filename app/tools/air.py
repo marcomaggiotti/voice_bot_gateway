@@ -37,9 +37,10 @@ def auth_header(key: str, verb: str, resource_type: str, resource_link: str, dat
 
 async def query(
     http: httpx.AsyncClient, endpoint: str, key: str, database: str, container: str,
-    partition_key: str, sql: str, parameters: list[dict], timeout: float = 20.0,
+    partition_key: str | None, sql: str, parameters: list[dict], timeout: float = 20.0,
 ) -> list[dict]:
-    """Run a query inside one partition, following continuation pages."""
+    """Run a query inside one partition, following continuation pages. Without a partition key it
+    covers all devices; Cosmos DB then only takes plain filters (no ORDER BY, no COUNT)."""
     link = f"dbs/{database}/colls/{container}"
     url = f"{endpoint.rstrip('/')}/{link}/docs"
     out: list[dict] = []
@@ -51,7 +52,8 @@ async def query(
             "x-ms-date": date,
             "x-ms-version": API_VERSION,
             "x-ms-documentdb-isquery": "True",
-            "x-ms-documentdb-partitionkey": json.dumps([partition_key]),
+            **({"x-ms-documentdb-query-enablecrosspartition": "True"} if partition_key is None
+               else {"x-ms-documentdb-partitionkey": json.dumps([partition_key])}),
             "x-ms-max-item-count": "1000",
             "Content-Type": "application/query+json",
         }

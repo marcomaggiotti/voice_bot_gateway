@@ -362,3 +362,26 @@ select {
 .feed-icon.medium { color: var(--text-primary); background: color-mix(in srgb, var(--warning) 30%, transparent); }
 .feed-icon.high { color: var(--serious); background: color-mix(in srgb, var(--serious) 14%, transparent); }
 .feed-icon.critical { color: var(--critical); background: color-mix(in srgb, var(--critical) 14%, transparent); }
+
+/* ---- Devices ---- */
+.devices { display: flex; flex-wrap: wrap; gap: 1rem; margin-bottom: .75rem; }
+.device { display: grid; justify-items: center; gap: .3rem; width: 210px; padding: 1.1rem .75rem; border-radius: 10px; text-align: center;
+  background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--border); overflow-wrap: anywhere; }
+.device:hover { border-color: var(--accent); }
+.device.active { border-color: var(--accent); background: var(--selected); }
+.raspberry .berry { fill: #c2255c; stroke: var(--surface-1); stroke-width: 1; }
+.raspberry .leaf { fill: #2f9e44; }
+.raspberry.off { filter: grayscale(1); opacity: .55; }
+.facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: .9rem 1.25rem; margin: .75rem 0; }
+.facts dt { font-size: .8rem; color: var(--text-secondary); }
+.facts dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+
+/* ---- Embeddings ---- */
+.entry-search { margin: .9rem 0; align-items: end; }
+.entry-search select { max-width: 260px; }
+.entries { list-style: none; margin: 0; padding: 0; }
+.entries li { padding: .9rem 0; border-top: 1px solid var(--border); }
+.entries p { margin: .2rem 0; }
+.entry-text { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 80ch; max-height: 14rem; overflow-y: auto; }
+.embedding pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 11rem; overflow-y: auto; padding: .7rem; border-radius: 8px;
+  background: var(--surface-0); font-size: .8rem; }

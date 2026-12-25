@@ -22,6 +22,9 @@ Dashboard endpoints (X-API-Key: ADMIN_API_KEY)
   GET  /v1/admin/stations?q=     stop search, for picking the home stop
   GET  /v1/admin/transit         live departures from the home stop + disruptions
   GET  /v1/admin/knowledge       qdrant-manager collections
+  GET  /v1/admin/knowledge/...   what is stored: documents, entries (search), one entry's embedding
+  GET  /v1/admin/devices         the Raspberry Pis and how each is doing
+  PUT  /v1/devices/{name}/status a Pi reports how it is doing
   GET  /v1/admin/sentinel        the Raspberry Pi sentinel: agents, collection frequency,
                                  network devices, findings and events (from Cosmos DB)
   GET  /v1/admin/sentinel/alerts         movement alerts, with signed photo URLs: ?hours=, or
@@ -73,6 +76,7 @@ from urllib.parse import quote
 
 import httpx
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
+from fastapi import Path as PathParam
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from openai import AsyncOpenAI
@@ -83,7 +87,7 @@ from app.agents import Orchestrator
 from app.config import Settings, get_settings
 from app.memory import ConversationMemory
 from app.runtime import RuntimeSettings
-from app.tools import air, alarm_lights, knowledge, music, pi_watch, sentinel, transit
+from app.tools import air, alarm_lights, devices, knowledge, music, pi_watch, sentinel, transit
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log = logging.getLogger("gateway")
@@ -113,6 +117,7 @@ async def lifespan(app: FastAPI):
     app.state.music = music.NowPlaying()
     app.state.music_styles = music.Classifier()
     app.state.alarm_lights = alarm_lights.AlarmLights()
+    app.state.devices = devices.Reports()
     app.state.lights_settings = dict(alarm_lights.DEFAULTS)  # the last ones read
     app.state.orchestrator = Orchestrator(
         settings, openai, http,
@@ -416,14 +421,88 @@ async def transit_board(request: Request, station: str = Query("", max_length=20
 async def knowledge_status(request: Request) -> dict:
     s: Settings = request.app.state.settings
     try:
-        resp = await request.app.state.http.get(
-            f"{s.qdrant_manager_url.rstrip('/')}/api/collections",
-            params={"with_stats": "true"}, timeout=s.qdrant_timeout,
-        )
-        resp.raise_for_status()
-        return {"url": s.qdrant_manager_url, "reachable": True, **resp.json()}
-    except httpx.HTTPError as exc:
-        return {"url": s.qdrant_manager_url, "reachable": False, "error": type(exc).__name__}
+        return {"url": s.qdrant_manager_url, "reachable": True,
+                **await knowledge.collections(request.app.state.http, s)}
+    except knowledge.KnowledgeError as exc:
+        return {"url": s.qdrant_manager_url, "reachable": False, "error": str(exc)}
+
+
+Collection = Annotated[str, Query(min_length=1, max_length=255)]
+
+
+@app.exception_handler(knowledge.KnowledgeError)
+async def knowledge_failed(request: Request, exc: knowledge.KnowledgeError) -> JSONResponse:
+    return JSONResponse({"detail": str(exc)}, status_code=502)
+
+
+@app.get("/v1/admin/knowledge/documents", dependencies=[Admin])
+async def knowledge_documents(request: Request, collection: Collection) -> dict:
+    return {"documents": await knowledge.documents(request.app.state.http, request.app.state.settings, collection)}
+
+
+@app.get("/v1/admin/knowledge/entries", dependencies=[Admin])
+async def knowledge_entries(
+    request: Request, collection: Collection, q: str = Query("", max_length=500),
+    by: Literal["words", "meaning"] = Query("words", description="how `q` is searched"),
+    document: str = Query("", max_length=500), offset: str | None = Query(None, max_length=500),
+    limit: int = Query(20, ge=1, le=100),
+) -> dict:
+    http, s = request.app.state.http, request.app.state.settings
+    if q.strip() and by == "meaning":
+        return await knowledge.by_meaning(http, s, collection, q.strip(), document, limit)
+    return await knowledge.browse(http, s, collection, words=q.strip(), document=document, offset=offset, limit=limit)
+
+
+@app.get("/v1/admin/knowledge/entries/{entry_id}", dependencies=[Admin])
+async def knowledge_entry(
+    request: Request, collection: Collection, entry_id: str = PathParam(pattern=r"^[A-Za-z0-9-]{1,64}$")
+) -> dict:
+    return await knowledge.entry(request.app.state.http, request.app.state.settings, collection, entry_id)
+
+
+# ---------------------------------------------------------------- devices
+
+
+class DeviceHealth(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    boot: float | None = None
+    temperature: float | None = None
+    undervoltage: bool | None = None
+    disk_free_percent: float | None = None
+    memory_percent: float | None = None
+    wifi_dbm: float | None = None
+    model: str | None = Field(default=None, max_length=100)
+    hostname: str | None = Field(default=None, max_length=100)
+    ip: str | None = Field(default=None, max_length=45)
+
+
+class DevicePart(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    agent: str = Field(max_length=40)
+    state: Literal["running", "error", "stopped"]
+    last_error: str | None = Field(default=None, max_length=300)
+
+
+class DeviceStatus(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    health: DeviceHealth
+    agents: list[DevicePart] = Field(default=[], max_length=10)
+
+
+@app.put("/v1/devices/{name}/status", dependencies=[Auth])
+async def report_device(
+    request: Request, body: DeviceStatus, name: str = PathParam(max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
+) -> dict:
+    """A Pi at home says how it is doing (the voice assistant does, every minute)."""
+    state = request.app.state
+    await state.devices.report(state.http, state.settings, name, body.model_dump())
+    return {"ok": True}
+
+
+@app.get("/v1/admin/devices", dependencies=[Admin])
+async def list_devices(request: Request) -> dict:
+    state = request.app.state
+    return await devices.listing(state.http, state.settings, state.devices, state.alarm_lights.view()["strips"])
 
 
 # ---------------------------------------------------------------- air quality
@@ -770,6 +849,7 @@ class SentinelSettings(BaseModel):
     motion_sensitivity: Literal["low", "medium", "high"] | None = None
     motion_min_percent: float | None = Field(default=None, ge=0.1, le=45,
                                              description="% of the picture; null: the sensitivity decides")
+    motion_every_minutes: int | None = Field(default=None, ge=0, le=1440, description="pause between movement alerts")
     lights_on_motion: bool | None = None
     lights_seconds: int | None = Field(default=None, ge=5, le=7200)
     lights_only_at_night: bool | None = None

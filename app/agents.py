@@ -103,6 +103,7 @@ def build_agents(
                 collection,
                 args["query"],
                 limit=settings.qdrant_search_limit,
+                api_key=settings.qdrant_manager_api_key,
                 timeout=settings.qdrant_timeout,
             )
 
