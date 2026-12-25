@@ -22,6 +22,10 @@ Raspberry Pi ◀──wav── text-to-speech (OpenAI)
 `web/` is a React app, deployed by the same Blueprint as the static site `voice-bot-dashboard`.
 It asks for the gateway URL and the `ADMIN_API_KEY` when it opens, and keeps them only for that browser tab.
 
+- **Overview:** the first page. What needs attention now (the Pi offline, an air alarm, a sensor or
+  power problem, a device at high risk), a card with the latest state of each feature, and the last
+  updates of all of them in one list. Each links to its page. Knowledge has no card: asking for it
+  would wake qdrant-manager on every visit.
 - **Activity:** what Drago's radio is playing, its music style and the colours the LED strip fades
   through (with a preview). Request counts, errors, answer times and OpenAI token use. Every question
   the bot received, with the agent that answered, the answer, timings, web searches, and each tool

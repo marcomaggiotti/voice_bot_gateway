@@ -107,7 +107,7 @@ function Sequence({ style, bare = false }: { style: MusicStyle; bare?: boolean }
   );
 }
 
-function Dots({ style }: { style: MusicStyle }) {
+export function Dots({ style }: { style: MusicStyle }) {
   return (
     <span className="dots" aria-hidden="true">
       {style.colors.map((c) => <span key={c.name} style={{ background: css(c) }} />)}

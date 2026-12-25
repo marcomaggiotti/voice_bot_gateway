@@ -40,7 +40,7 @@ const SERIES = [
 const fmt = (v: number | null | undefined) => (v == null ? "—" : v.toFixed(1));
 
 /** European Air Quality Index bands, simplified to four states. */
-function level(key: "pm25" | "pm10", v: number | null | undefined) {
+export function level(key: "pm25" | "pm10", v: number | null | undefined) {
   if (v == null) return null;
   const [good, moderate, poor] = key === "pm25" ? [10, 25, 50] : [20, 50, 100];
   if (v <= good) return { label: "Good", cls: "good" };
