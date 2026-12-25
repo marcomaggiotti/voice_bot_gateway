@@ -560,7 +560,7 @@ function OutageList({ session, onAuthError }: { session: Session; onAuthError: (
             add TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in Render.</p>)}
       {test && <p className={test.failed ? "error small" : "muted small"} role="status">{test.text}</p>}
       {list.data && outages.length === 0 && <p className="muted">No outage recorded.</p>}
-      <ul className="alarm-list">
+      <ul className="alarm-list no-photo">
         {outages.map((o) => (
           <li key={o.id}>
             <div>

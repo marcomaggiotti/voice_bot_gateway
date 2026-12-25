@@ -214,6 +214,7 @@ select {
 .gallery-search { align-items: center; gap: .5rem 1rem; }
 .gallery-search label { display: inline-flex; align-items: center; gap: .4rem; font-size: .9rem; }
 .gallery-search input { width: auto; }
+.alarm-list.no-photo li { display: block; }
 .pager-start { align-items: center; flex-wrap: wrap; }
 .pager { justify-content: center; align-items: center; flex-wrap: wrap; margin-top: 1rem; }
 .gallery { list-style: none; padding: 0; margin: .75rem 0 0; display: grid; gap: .9rem;
