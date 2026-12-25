@@ -24,9 +24,13 @@ Dashboard endpoints (X-API-Key: ADMIN_API_KEY)
   GET  /v1/admin/knowledge       qdrant-manager collections
   GET  /v1/admin/sentinel        the Raspberry Pi sentinel: agents, collection frequency,
                                  network devices, findings and events (from Cosmos DB)
-  GET  /v1/admin/sentinel/alerts         movement alerts, with signed photo URLs
+  GET  /v1/admin/sentinel/alerts         movement alerts, with signed photo URLs: ?hours=, or
+                                         ?start=&end= (unix time); pages with &limit=&offset=
   GET  /v1/admin/sentinel/alerts/{id}/image?variant=full|thumb   a photo (key or signed URL)
   GET  /v1/admin/sentinel/alarms         PM2.5 / PM10 alarms, with the photo of each start
+  GET  /v1/admin/sentinel/sensor-alerts  the air sensor unplugged, swapped, silent..., with photos
+  GET  /v1/admin/sentinel/outages        when the Pi was offline, and whether Telegram is set up
+  POST /v1/admin/sentinel/outages/test   send a Telegram test message
   GET/PUT /v1/admin/sentinel/settings    alert settings, PM alarm thresholds, camera mode,
                                          collection frequency (sent to the Pi via Cosmos DB)
   POST /v1/admin/sentinel/live           {"seconds": 90} start or extend the live view; 0 stops
@@ -36,10 +40,12 @@ Dashboard endpoints (X-API-Key: ADMIN_API_KEY)
 
 Raspberry Pi uploads (X-Device-Key: SENTINEL_DEVICE_KEY)
   PUT  /v1/sentinel/alerts/{id}/image?variant=full|thumb   alert photo -> media storage
-                             (id: a movement, motion-..., or a PM alarm, pm-pm25-...)
+                             (id: a movement, motion-..., a PM alarm, pm-pm25-..., or the
+                             air sensor, sensor-disconnected-...). With
+                             X-Event-Time (unix time) and X-Camera-Mode (day | night), a
+                             movement's photo is also its report: the gateway then decides
+                             whether the LED strips flash (GET /v1/lights)
   PUT  /v1/sentinel/live                                    live view frame (kept in memory)
-  POST /v1/sentinel/lights   {"seconds": 180, "alert_id": "motion-..."} a movement: the LED
-                             strips that check in (GET /v1/lights) flash white and red
 
 Air quality (X-API-Key: either key, or none when AIR_PUBLIC=true)
   GET  /air                 chart page of the Raspberry Pi's PM2.5 / PM10 readings
@@ -77,10 +83,12 @@ from app.agents import Orchestrator
 from app.config import Settings, get_settings
 from app.memory import ConversationMemory
 from app.runtime import RuntimeSettings
-from app.tools import air, alarm_lights, knowledge, music, sentinel, transit
+from app.tools import air, alarm_lights, knowledge, music, pi_watch, sentinel, transit
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log = logging.getLogger("gateway")
+# httpx logs every request URL at INFO, and Telegram's URLs contain the bot token.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
 @asynccontextmanager
@@ -105,13 +113,17 @@ async def lifespan(app: FastAPI):
     app.state.music = music.NowPlaying()
     app.state.music_styles = music.Classifier()
     app.state.alarm_lights = alarm_lights.AlarmLights()
+    app.state.lights_settings = dict(alarm_lights.DEFAULTS)  # the last ones read
     app.state.orchestrator = Orchestrator(
         settings, openai, http,
         ConversationMemory(settings.memory_turns, settings.memory_ttl_seconds), runtime,
     )
     # Wake the knowledge base early in case it is a sleeping free instance.
     warm = asyncio.create_task(knowledge.warm(http, settings.qdrant_manager_url))
+    lights = app.state.alarm_lights
+    watch = asyncio.create_task(pi_watch.PiWatch(settings, http, lambda: lights.view()["strips"]).run())
     yield
+    watch.cancel()
     warm.cancel()
     await http.aclose()
     await openai.close()
@@ -515,7 +527,7 @@ async def sentinel_overview(request: Request) -> dict:
 # ------------------------------------------------- sentinel: alert photos, live view, settings
 
 # A movement alert, or a PM alarm (its photo is the moment it started).
-ALERT_ID = re.compile(r"^(motion-\d{8}-\d{6}(-\d+)?|pm-pm(25|10)-\d{1,12})$")
+ALERT_ID = re.compile(r"^(motion-\d{8}-\d{6}(-\d+)?|pm-pm(25|10)-\d{1,12}|sensor-(disconnected|identity)-\d{1,12})$")
 LIVE_MAX_BYTES = 2 * 1024 * 1024
 
 
@@ -589,13 +601,18 @@ async def _read_jpeg(request: Request, limit: int) -> bytes:
 
 @app.put("/v1/sentinel/alerts/{alert_id}/image", dependencies=[Device])
 async def upload_alert_image(
-    request: Request, alert_id: str, variant: Literal["full", "thumb"] = Query("full")
+    request: Request, alert_id: str, variant: Literal["full", "thumb"] = Query("full"),
+    x_event_time: Annotated[float | None, Header()] = None,
+    x_camera_mode: Annotated[Literal["day", "night"] | None, Header()] = None,
 ) -> dict:
     if not ALERT_ID.match(alert_id):
         raise HTTPException(400, "bad alert id")
     s: Settings = request.app.state.settings
-    store = media_store(request)
     data = await _read_jpeg(request, s.max_image_bytes)
+    # Before storing it: the lights must not wait for the storage, or fail with it.
+    if variant == "full" and x_event_time is not None and alert_id.startswith("motion-"):
+        await _movement_reported(request, alert_id, x_event_time, x_camera_mode)
+    store = media_store(request)
     key = media_key(s, alert_id, variant)
     try:
         await store.put(key, data, "image/jpeg")
@@ -603,6 +620,19 @@ async def upload_alert_image(
         log.warning("alert photo %s not stored: %s", key, exc)
         raise HTTPException(502, f"media storage: {exc}") from exc
     return {"stored": key, "bytes": len(data), "storage": store.name}
+
+
+async def _movement_reported(request: Request, alert_id: str, seen_at: float, mode: str | None) -> None:
+    """The gateway's decision, with its own settings: do the LED strips flash?"""
+    state = request.app.state
+    s: Settings = state.settings
+    if s.cosmos_endpoint and s.cosmos_key:
+        try:
+            state.lights_settings = await sentinel.lights_settings(state.http, s)
+        except httpx.HTTPError as exc:
+            log.warning("lights settings not read, using the last ones: %s", type(exc).__name__)
+    decision = state.alarm_lights.movement(alert_id, seen_at, mode, state.lights_settings)
+    log.info("movement %s: alarm lights %s", alert_id, decision)
 
 
 @app.put("/v1/sentinel/live", dependencies=[Device])
@@ -619,20 +649,28 @@ async def upload_live_frame(request: Request, x_frame_time: Annotated[str | None
 
 @app.get("/v1/admin/sentinel/alerts", dependencies=[Admin])
 async def sentinel_alerts(
-    request: Request, hours: float = Query(24 * 7, gt=0, le=24 * 90), limit: int = Query(200, ge=1, le=500)
+    request: Request, hours: float = Query(24 * 7, gt=0, le=24 * 90),
+    start: int | None = Query(None, ge=0, description="unix time; with end, replaces hours"),
+    end: int | None = Query(None, ge=0, le=4_000_000_000, description="unix time, not included"),
+    limit: int = Query(200, ge=1, le=500), offset: int = Query(0, ge=0, le=100_000),
 ) -> dict:
+    if (start is None) != (end is None) or (start is not None and start >= end):
+        raise HTTPException(422, "start and end go together, start first")
     s: Settings = request.app.state.settings
     _cosmos_ready(s)
     now = time.time()
     try:
-        rows = await sentinel.motion_alerts(request.app.state.http, s, int(now - hours * 3600), limit)
+        # A minute of margin at the end: the Pi's clock may be slightly ahead.
+        since, until = (start, end) if start is not None else (int(now - hours * 3600), int(now) + 60)
+        rows, total = await sentinel.motion_alerts(request.app.state.http, s, since, until, limit, offset)
     except httpx.HTTPError as exc:
         raise _cosmos_error(exc) from exc
     for row in rows:
         if ALERT_ID.match(str(row.get("alert_id", ""))):
             row["thumb_url"] = signed_image_url(s, row["alert_id"], "thumb", now)
             row["image_url"] = signed_image_url(s, row["alert_id"], "full", now)
-    return {"device_id": s.air_device_id, "hours": hours, "storage": s.media_storage, "alerts": rows}
+    return {"device_id": s.air_device_id, "hours": hours, "storage": s.media_storage, "total": total,
+            "offset": offset, "limit": limit, "alerts": rows}
 
 
 @app.get("/v1/admin/sentinel/alerts/{alert_id}/image")
@@ -672,21 +710,68 @@ async def sentinel_alarms(
         rows = await sentinel.pm_alarms(request.app.state.http, s, int(now - days * 86400), limit)
     except httpx.HTTPError as exc:
         raise _cosmos_error(exc) from exc
+    _link_photos(s, rows, now)
+    return {"device_id": s.air_device_id, "days": days, "alarms": rows}
+
+
+@app.get("/v1/admin/sentinel/sensor-alerts", dependencies=[Admin])
+async def sentinel_sensor_alerts(
+    request: Request, days: float = Query(30, gt=0, le=365), limit: int = Query(200, ge=1, le=500)
+) -> dict:
+    s: Settings = request.app.state.settings
+    _cosmos_ready(s)
+    now = time.time()
+    try:
+        rows = await sentinel.sensor_alerts(request.app.state.http, s, int(now - days * 86400), limit)
+    except httpx.HTTPError as exc:
+        raise _cosmos_error(exc) from exc
+    _link_photos(s, rows, now)
+    return {"device_id": s.air_device_id, "days": days, "alerts": rows}
+
+
+@app.get("/v1/admin/sentinel/outages", dependencies=[Admin])
+async def sentinel_outages(request: Request, days: float = Query(90, gt=0, le=365)) -> dict:
+    s: Settings = request.app.state.settings
+    _cosmos_ready(s)
+    try:
+        rows = await pi_watch.outages(request.app.state.http, s, int(time.time() - days * 86400))
+    except httpx.HTTPError as exc:
+        raise _cosmos_error(exc) from exc
+    return {"device_id": s.air_device_id, "days": days, "outages": rows, "telegram": pi_watch.telegram_ready(s),
+            "offline_minutes": s.pi_offline_minutes}
+
+
+@app.post("/v1/admin/sentinel/outages/test", dependencies=[Admin])
+async def sentinel_outage_test(request: Request) -> dict:
+    s: Settings = request.app.state.settings
+    if not pi_watch.telegram_ready(s):
+        raise HTTPException(503, "Telegram is not set up: add TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID")
+    try:
+        await pi_watch.send_telegram(request.app.state.http, s,
+                                     "Test: you will get a message here when the sentinel Pi goes offline.")
+    except pi_watch.TelegramError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    return {"sent": True}
+
+
+def _link_photos(s: Settings, rows: list[dict], now: float) -> None:
     for row in rows:
         if row.get("image") and ALERT_ID.match(str(row.get("alert_id", ""))):
             row["thumb_url"] = signed_image_url(s, row["alert_id"], "thumb", now)
             row["image_url"] = signed_image_url(s, row["alert_id"], "full", now)
-    return {"device_id": s.air_device_id, "days": days, "alarms": rows}
 
 
 class SentinelSettings(BaseModel):
-    """What the dashboard can change on the Pi; the limits are the Pi's own."""
+    """What the dashboard can change on the Pi (the limits are the Pi's own), and the lights
+    settings, which stay on the gateway."""
 
     model_config = ConfigDict(extra="forbid")
     armed: bool | None = None
     motion_sensitivity: Literal["low", "medium", "high"] | None = None
+    motion_min_percent: float | None = Field(default=None, ge=0.1, le=45,
+                                             description="% of the picture; null: the sensitivity decides")
     lights_on_motion: bool | None = None
-    lights_minutes: float | None = Field(default=None, ge=0.5, le=120)
+    lights_seconds: int | None = Field(default=None, ge=5, le=7200)
     lights_only_at_night: bool | None = None
     pm25_alarm: float | None = Field(default=None, ge=1, le=2000, description="µg/m³; null turns it off")
     pm10_alarm: float | None = Field(default=None, ge=1, le=2000, description="µg/m³; null turns it off")
@@ -695,7 +780,7 @@ class SentinelSettings(BaseModel):
     working_period_min: int | None = Field(default=None, ge=0, le=30)
 
 
-NULLABLE_SETTINGS = {"pm25_alarm", "pm10_alarm"}
+NULLABLE_SETTINGS = {"motion_min_percent", "pm25_alarm", "pm10_alarm"}
 
 
 @app.get("/v1/admin/sentinel/settings", dependencies=[Admin])
@@ -719,12 +804,16 @@ async def put_sentinel_settings(request: Request, body: SentinelSettings) -> dic
         raise HTTPException(422, f"{', '.join(empty)} cannot be empty")
     if not changes:
         raise HTTPException(422, "nothing to change")
-    for k in ("lights_minutes", "pm25_alarm", "pm10_alarm"):
+    for k in NULLABLE_SETTINGS:
         if changes.get(k) is not None:
             changes[k] = round(changes[k], 1)
     http = request.app.state.http
     try:
-        await sentinel.request_settings(http, s, changes)
+        lights = {k: changes.pop(k) for k in sentinel.LIGHTS_FIELDS if k in changes}
+        if lights:
+            request.app.state.lights_settings = await sentinel.save_lights_settings(http, s, lights)
+        if changes:
+            await sentinel.request_settings(http, s, changes)
     except httpx.HTTPError as exc:
         raise _cosmos_error(exc, writing=True) from exc
     try:
@@ -773,31 +862,17 @@ STRIP_NAME = r"^[A-Za-z0-9_.-]+$"
 class LightsCommand(BaseModel):
     alarm: bool = True
     seconds: float = Field(default=180, gt=0, le=alarm_lights.MAX_SECONDS)
-    alert_id: str | None = Field(default=None, max_length=40)
-
-
-def _apply_lights(request: Request, body: LightsCommand, source: str) -> dict:
-    if body.alert_id is not None and not ALERT_ID.match(body.alert_id):
-        raise HTTPException(400, "bad alert id")
-    lights: alarm_lights.AlarmLights = request.app.state.alarm_lights
-    if not body.alarm:
-        log.info("alarm lights stopped (%s)", source)
-        return lights.stop(source)
-    log.info("alarm lights on for %.0f s (%s%s)", body.seconds, source,
-             f", {body.alert_id}" if body.alert_id else "")
-    return lights.trigger(body.seconds, body.alert_id, source)
-
-
-@app.post("/v1/sentinel/lights", dependencies=[Device])
-async def sentinel_lights(request: Request, body: LightsCommand) -> dict:
-    """The Pi saw a movement (or wants the alarm off): pass it on to the LED strips."""
-    return _apply_lights(request, body, "sentinel")
 
 
 @app.post("/v1/admin/lights", dependencies=[Admin])
 async def admin_lights(request: Request, body: LightsCommand) -> dict:
-    """The dashboard's Test and Stop buttons."""
-    return _apply_lights(request, body, "dashboard")
+    """The dashboard's Test and Stop buttons. A movement starts the alarm in _movement_reported."""
+    lights: alarm_lights.AlarmLights = request.app.state.alarm_lights
+    if not body.alarm:
+        log.info("alarm lights stopped (dashboard)")
+        return lights.stop("dashboard")
+    log.info("alarm lights on for %.0f s (dashboard)", body.seconds)
+    return lights.trigger(body.seconds, None, "dashboard")
 
 
 @app.get("/v1/lights", dependencies=[Auth])

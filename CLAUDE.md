@@ -1,0 +1,44 @@
+# Voice gateway: notes for Claude
+
+What the code does not say. Setup and endpoints are in README.md.
+
+## The parts
+
+- **This repo**: FastAPI gateway and React dashboard (`web/`, a separate Render static site).
+- **drago_bot**: the voice assistant, on its own Raspberry Pi. Turns speech into text and speaks the
+  answers itself, so it uses `POST /v1/ask` (text), never `/v1/voice`. English only.
+- **sentinel_sensor_gear**: the sentinel, on another Pi (SDS011 air sensor, camera, network). It must
+  not control the LED strips: the gateway decides, Drago's strip obeys.
+- **qdrant_manager**: recipes and notes. **Aipollo** (podcast-search): Drago's "record" uploads go
+  there, with their own key, not the gateway's.
+
+## Render
+
+- The gateway's real address has a suffix; the plain `voice-bot-gateway.onrender.com` is not it. A
+  404 on every path usually means the wrong address or that the dashboard's was meant.
+- Merging to `main` deploys the code only. New variables in `render.yaml` appear after a Blueprint
+  sync, or are added by hand in the Environment tab: always tell the user which ones.
+- Free plan: the instance sleeps after 15 idle minutes, and the disk and memory are wiped (activity
+  log, settings changed in the dashboard). Outgoing IP addresses are shared with strangers, so a free
+  API can answer 429 although we made few requests. Weather therefore falls back from Open-Meteo to
+  MET Norway; the place-name lookup has no fallback.
+- `ADMIN_API_KEY` opens the dashboard; while it is unset, `GATEWAY_API_KEY` does.
+
+## Drago
+
+- It reads `~/.config/drago/config.json` if that exists, else the repo's `config.json`. The Pi pulls
+  `main` every 5 minutes, so edits to the repo copy there can be lost.
+- `record` borrows the key settings of `ask_api` unless it has its own.
+- A Bluetooth speaker swallows the first moments of each sound: short beeps need silence before them.
+
+## Outside services
+
+- OpenAI shuts down the current text-to-speech models on 2027-01-06. Only `/v1/voice` uses them.
+- Disruptions need a key for opentransportdata.swiss's **GTFS-RT Service Alerts**; one for another of
+  its plans (OJP 2.0, SIRI-SX) does not work. How the key is sent was never checked with the real API.
+
+## Working here
+
+- Transit, weather, OpenAI, Cosmos DB and Telegram usually cannot be reached from a cloud session:
+  tests use fakes, and the user makes the real check. Say so.
+- Never ask for keys in the chat.

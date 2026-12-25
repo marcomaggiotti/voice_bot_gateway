@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ViewProps } from "./App";
 import {
-  AlarmLights, AuthError, CameraMode, MotionAlert, PmAlarm, PiSettings, SentinelSettings, Sensitivity, Session, call, callRaw,
+  AlarmLights, AuthError, CameraMode, MotionAlert, Outage, PmAlarm, PiSettings, SentinelSettings, Sensitivity, SensorAlert, Session, call, callRaw,
   gatewayUrl, saveSentinelSettings,
 } from "./api";
 import { ago, duration, usePoll } from "./hooks";
@@ -19,13 +19,25 @@ const SENSITIVITY: { value: Sensitivity; label: string }[] = [
   { value: "medium", label: "Medium: a person crossing the room" },
   { value: "high", label: "High: small or distant movements" },
 ];
+// What the Pi uses when no percentage is set (sentinel/motion.py).
+const DEFAULT_PERCENT: Record<Sensitivity, number> = { low: 3, medium: 1.2, high: 0.4 };
 const FIELD_NAMES: Record<string, string> = {
-  armed: "alerts on/off", motion_sensitivity: "sensitivity", lights_on_motion: "lights", lights_minutes: "lights duration",
+  armed: "alerts on/off", motion_sensitivity: "sensitivity", motion_min_percent: "minimum movement", lights_on_motion: "lights", lights_seconds: "lights duration",
   lights_only_at_night: "lights only at night", camera_mode: "day/night mode", pm25_alarm: "PM2.5 alarm",
   pm10_alarm: "PM10 alarm", publish_seconds: "collection frequency", working_period_min: "sensor schedule",
 };
 
 const isoOf = (ts: number) => new Date(ts * 1000).toISOString();
+const PAGE_SIZE = 24;
+/** Midnight of a date field's day ("2026-12-19"), in this browser's time zone, as unix time. */
+const midnight = (day: string, plusDays = 0) => {
+  const [y, m, d] = day.split("-").map(Number);
+  return new Date(y, m - 1, d + plusDays).getTime() / 1000;
+};
+const today = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
 const stamp = (ts: number) => new Date(ts * 1000).toLocaleString(undefined,
   { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 const shortStamp = (ts: number) => new Date(ts * 1000).toLocaleString(undefined,
@@ -33,8 +45,6 @@ const shortStamp = (ts: number) => new Date(ts * 1000).toLocaleString(undefined,
 
 export default function Camera({ session, onAuthError }: ViewProps) {
   const view = usePoll<SentinelSettings>(session, "/v1/admin/sentinel/settings", 10000, onAuthError);
-  const [hours, setHours] = useState(168);
-  const alerts = usePoll<{ alerts: MotionAlert[] }>(session, `/v1/admin/sentinel/alerts?hours=${hours}`, 30000, onAuthError);
 
   return (
     <div className="stack">
@@ -42,12 +52,13 @@ export default function Camera({ session, onAuthError }: ViewProps) {
         <Live session={session} onAuthError={onAuthError} online={view.data?.online ?? null} />
         <div className="stack">
           <Controls session={session} onAuthError={onAuthError} view={view.data} error={view.error} reload={view.reload} />
-          <AlarmCard session={session} onAuthError={onAuthError} piAsks={view.data?.channels.alarm_lights ?? null} />
+          <AlarmCard session={session} onAuthError={onAuthError} />
         </div>
       </div>
-      <Gallery session={session} alerts={alerts.data?.alerts ?? null} error={alerts.error} stale={alerts.stale}
-               hours={hours} setHours={setHours} />
+      <Gallery session={session} onAuthError={onAuthError} />
       <AirAlarmList session={session} onAuthError={onAuthError} />
+      <SensorAlertList session={session} onAuthError={onAuthError} />
+      <OutageList session={session} onAuthError={onAuthError} />
     </div>
   );
 }
@@ -179,7 +190,7 @@ function Controls({ session, onAuthError, view, error, reload }: {
   const ch = view?.channels ?? {};
   const cam = view?.camera;
   const armed = value("armed");
-  const formFields = ["motion_sensitivity", "lights_on_motion", "lights_minutes", "lights_only_at_night"] as const;
+  const formFields = ["motion_sensitivity", "motion_min_percent", "lights_on_motion", "lights_seconds", "lights_only_at_night"] as const;
   const dirty = formFields.some((k) => k in draft);
 
   return (
@@ -204,7 +215,7 @@ function Controls({ session, onAuthError, view, error, reload }: {
         </div>
         <span className="muted small">
           {armed === false ? "Movement is ignored; the camera still takes its photos."
-            : "A movement saves a photo and a clip, sends Telegram, turns on the lights and shows up below."}
+            : "A movement saves a photo and a clip, sends Telegram and shows up below. The gateway then flashes the LED strips, if turned on."}
         </span>
       </div>
 
@@ -228,16 +239,24 @@ function Controls({ session, onAuthError, view, error, reload }: {
             {SENSITIVITY.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
           </select>
         </label>
+        <label>
+          Take a picture when at least this much of it moves (%)
+          <input type="number" min={0.1} max={45} step={0.1} disabled={!view} value={value("motion_min_percent") ?? ""}
+                 placeholder={String(DEFAULT_PERCENT[value("motion_sensitivity") ?? "medium"])}
+                 onChange={(e) => edit({ motion_min_percent: e.target.value === "" ? null : Number(e.target.value) })} />
+          <span className="muted small">Raise it to get fewer pictures. It is the number shown under each one.
+            Empty: the sensitivity decides.</span>
+        </label>
         <label className="check">
           <input type="checkbox" checked={value("lights_on_motion") ?? true} disabled={!view}
                  onChange={(e) => edit({ lights_on_motion: e.target.checked })} />
-          Turn on the lights on a movement
+          Flash the LED strips on a movement
         </label>
         <div className="row inline-fields">
           <label>
-            Lights stay on (minutes)
-            <input type="number" min={0.5} max={120} step={0.5} value={value("lights_minutes") ?? 3} disabled={!view}
-                   onChange={(e) => edit({ lights_minutes: Number(e.target.value) })} />
+            Flash for (seconds)
+            <input type="number" min={5} max={7200} step={1} value={value("lights_seconds") ?? 180} disabled={!view}
+                   onChange={(e) => edit({ lights_seconds: Number(e.target.value) })} />
           </label>
           <label className="check">
             <input type="checkbox" checked={value("lights_only_at_night") ?? false} disabled={!view}
@@ -262,8 +281,6 @@ function Controls({ session, onAuthError, view, error, reload }: {
       {view && (
         <p className="muted small">
           Telegram {ch.telegram ? "set up" : "not set up"} ·{" "}
-          {ch.lights ? `${ch.lights} Bluetooth light${ch.lights > 1 ? "s" : ""}` : ch.alarm_lights ? "" : "no Bluetooth lights set up"}
-          {ch.lights && ch.alarm_lights ? " + " : ""}{ch.alarm_lights ? "alarm lights through the gateway" : ""} ·{" "}
           photos to the gateway {ch.gateway ? "on" : "not set up"}
           {ch.motion_detection === false && " · motion detection is off on the Pi (MOTION_DETECTION)"}
           {cam?.last_motion ? ` · last movement ${ago(String(cam.last_motion))}` : ""}
@@ -281,7 +298,7 @@ const STRIP_NAMES: Record<string, string> = { drago: "Drago's LED strip" };
 const clockOf = (iso: string | null) => iso ? new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "";
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
-function AlarmCard({ session, onAuthError, piAsks }: { session: Session; onAuthError: () => void; piAsks: boolean | null }) {
+function AlarmCard({ session, onAuthError }: { session: Session; onAuthError: () => void }) {
   const poll = usePoll<AlarmLights>(session, "/v1/lights", 5000, onAuthError);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -345,7 +362,6 @@ function AlarmCard({ session, onAuthError, piAsks }: { session: Session; onAuthE
             : strips.length
               ? `${strips.map((s) => STRIP_NAMES[s.name] ?? s.name).join(", ")} last checked in ${ago(strips[0].seen)}: it may be off or offline.`
               : "No LED strip has checked in since the gateway started. Drago needs its latest update."}
-          {piAsks === false && " · The Pi doesn't ask for the alarm yet: add gateway to BLE_LIGHTS on the Pi."}
         </p>
       )}
     </section>
@@ -354,24 +370,53 @@ function AlarmCard({ session, onAuthError, piAsks }: { session: Session; onAuthE
 
 // -------------------------------------------------------------------------- gallery
 
-function Gallery({ session, alerts, error, stale, hours, setHours }: {
-  session: Session; alerts: MotionAlert[] | null; error: string | null; stale: boolean;
-  hours: number; setHours: (h: number) => void;
-}) {
+function Gallery({ session, onAuthError }: { session: Session; onAuthError: () => void }) {
+  const [hours, setHours] = useState(168);
+  // Set while searching by date; an empty "to" means that one day.
+  const [dates, setDates] = useState<{ from: string; to: string }>({ from: "", to: "" });
+  const [page, setPage] = useState(0);
+  const last = dates.to || dates.from;
+  const typing = [dates.from, dates.to].some((d) => d && d < "2020");  // the year is half typed
+  const badDates = typing || (!!dates.from && last < dates.from);
+  const period = dates.from ? `start=${midnight(dates.from)}&end=${midnight(last, 1)}` : `hours=${hours}`;
+  const poll = usePoll<{ alerts: MotionAlert[]; total: number }>(session,
+    badDates ? null : `/v1/admin/sentinel/alerts?${period}&limit=${PAGE_SIZE}&offset=${page * PAGE_SIZE}`, 30000, onAuthError);
   // The open photo is tracked by id, so a new alert arriving does not swap it for another.
   const [openId, setOpenId] = useState<string | null>(null);
+  const { error, stale } = poll;
+  const alerts = poll.data?.alerts ?? null;
   const list = alerts ?? [];
   const open = openId ? list.findIndex((a) => a.alert_id === openId) : -1;
-  const label = RANGES.find((r) => r.hours === hours)!.label;
+  const total = poll.data?.total ?? 0;
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  useEffect(() => { if (poll.data && !stale && page >= pages) setPage(pages - 1); }, [poll.data, stale, page, pages]);
+
+  const dayName = (day: string) => new Date(midnight(day) * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  const label = !dates.from ? `in the last ${RANGES.find((r) => r.hours === hours)!.label}`
+    : last === dates.from ? `on ${dayName(dates.from)}` : `from ${dayName(dates.from)} to ${dayName(last)}`;
+  function choose(next: { hours?: number; from?: string; to?: string }) {
+    if (next.hours) setHours(next.hours);
+    setDates(next.hours ? { from: "", to: "" } : { from: next.from ?? dates.from, to: next.to ?? dates.to });
+    setPage(0);
+    setOpenId(null);
+  }
 
   return (
     <section className="card">
-      <h2>Movement alerts <span className="muted small">{alerts ? `${list.length} in the last ${label}` : "loading…"}</span></h2>
-      <div className="row ranges" role="group" aria-label="Time range">
-        {RANGES.map((r) => (
-          <button key={r.hours} className={r.hours === hours ? "tab active" : "tab"} onClick={() => setHours(r.hours)}>{r.label}</button>
-        ))}
+      <h2>Movement alerts <span className="muted small">{alerts && !stale ? `${total} ${label}` : badDates ? "" : "loading…"}</span></h2>
+      <div className="row ranges gallery-search">
+        <div className="row" role="group" aria-label="Time range">
+          {RANGES.map((r) => (
+            <button key={r.hours} className={!dates.from && r.hours === hours ? "tab active" : "tab"}
+                    onClick={() => choose({ hours: r.hours })}>{r.label}</button>
+          ))}
+        </div>
+        <label>From <input type="date" value={dates.from} max={today()} onChange={(e) => choose(e.target.value ? { from: e.target.value } : { from: "", to: "" })} /></label>
+        <label>To <input type="date" value={dates.to} min={dates.from} max={today()} disabled={!dates.from}
+                         onChange={(e) => choose({ to: e.target.value })} /></label>
+        {dates.from && <button className="ghost" onClick={() => choose({ from: "", to: "" })}>Clear dates</button>}
       </div>
+      {badDates && !typing && <p className="error">"To" is before "From".</p>}
       {error && <p className="error">{error}</p>}
       {alerts && list.length === 0 && <p className="muted">No movement in this period.</p>}
       <ul className={stale ? "gallery refreshing" : "gallery"}>
@@ -385,6 +430,15 @@ function Gallery({ session, alerts, error, stale, hours, setHours }: {
           </li>
         ))}
       </ul>
+      {total > PAGE_SIZE && (
+        <nav className="row pager" aria-label="Pages of movement alerts">
+          <button className="ghost" disabled={page === 0} onClick={() => setPage(0)}>First</button>
+          <button className="ghost" disabled={page === 0} onClick={() => setPage(page - 1)}>Newer</button>
+          <span className="muted small" role="status">Page {page + 1} of {pages}</span>
+          <button className="ghost" disabled={page >= pages - 1} onClick={() => setPage(page + 1)}>Older</button>
+          <button className="ghost" disabled={page >= pages - 1} onClick={() => setPage(pages - 1)}>Last</button>
+        </nav>
+      )}
       {open >= 0 && (
         <Lightbox session={session} alerts={list} index={open} onIndex={(i) => setOpenId(list[i].alert_id)}
                   onClose={() => setOpenId(null)} />
@@ -433,6 +487,91 @@ function AirAlarmList({ session, onAuthError }: { session: Session; onAuthError:
             </li>
           );
         })}
+      </ul>
+    </section>
+  );
+}
+
+function SensorAlertList({ session, onAuthError }: { session: Session; onAuthError: () => void }) {
+  const list = usePoll<{ alerts: SensorAlert[] }>(session, "/v1/admin/sentinel/sensor-alerts?days=30", 60000, onAuthError);
+  const alerts = list.data?.alerts ?? [];
+  const now = Date.now() / 1000;
+  return (
+    <section className="card">
+      <h2>Air sensor problems <span className="muted small">{list.data ? `${alerts.length} in the last 30 days` : "loading…"}</span></h2>
+      {list.error && <p className="error">{list.error}</p>}
+      {list.data && alerts.length === 0 && <p className="muted">None: not unplugged, swapped or silent.</p>}
+      <ul className="alarm-list">
+        {alerts.map((a) => (
+          <li key={a.id}>
+            {a.image_url
+              ? <a className="alarm-photo" href={gatewayUrl(session, a.image_url)} target="_blank" rel="noopener"
+                   aria-label={`Photo taken when the air sensor was ${a.problem}`}>
+                  <Photo src={a.thumb_url ? gatewayUrl(session, a.thumb_url) : null} />
+                </a>
+              : <span className="alarm-photo"><span className="nophoto">No photo</span></span>}
+            <div>
+              <strong>{a.label}</strong>{" "}
+              {a.active ? <span className="badge sev critical">ongoing</span> : <span className="badge sev good">ended</span>}
+              <div className="small">{stamp(a.start)}{a.end && !a.active ? ` → ${shortStamp(a.end)}` : ""}
+                {" · "}{duration(((a.active ? now : a.end ?? now) - a.start) / 60)}</div>
+              {a.detail && <div className="muted small">{a.detail}</div>}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+const CAUSES = {
+  restarted: "The Pi had restarted: it was off, without power or frozen.",
+  connection: "The Pi had kept running: only its connection was gone.",
+};
+
+function OutageList({ session, onAuthError }: { session: Session; onAuthError: () => void }) {
+  const list = usePoll<{ outages: Outage[]; telegram: boolean; offline_minutes: number }>(
+    session, "/v1/admin/sentinel/outages?days=90", 60000, onAuthError);
+  const [test, setTest] = useState<{ text: string; failed?: boolean } | null>(null);
+  const outages = list.data?.outages ?? [];
+  const now = Date.now() / 1000;
+
+  async function sendTest() {
+    setTest({ text: "Sending…" });
+    try {
+      await call(session, "/v1/admin/sentinel/outages/test", { method: "POST" });
+      setTest({ text: "Sent: check Telegram." });
+    } catch (e) {
+      if (e instanceof AuthError) onAuthError();
+      else setTest({ text: (e as Error).message, failed: true });
+    }
+  }
+
+  return (
+    <section className="card">
+      <h2>Pi offline <span className="muted small">{list.data ? `${outages.length} in the last 90 days` : "loading…"}</span></h2>
+      {list.error && <p className="error">{list.error}</p>}
+      {list.data && (list.data.telegram
+        ? <div className="row pager-start">
+            <span className="small">You get a Telegram message after {list.data.offline_minutes} minutes without the Pi.</span>
+            <button className="ghost" onClick={sendTest}>Send a test</button>
+          </div>
+        : <p className="small"><span className="badge sev high">No message</span> Telegram is not set up on the gateway:
+            add TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in Render.</p>)}
+      {test && <p className={test.failed ? "error small" : "muted small"} role="status">{test.text}</p>}
+      {list.data && outages.length === 0 && <p className="muted">No outage recorded.</p>}
+      <ul className="alarm-list no-photo">
+        {outages.map((o) => (
+          <li key={o.id}>
+            <div>
+              <strong>{duration(((o.active ? now : o.end ?? now) - o.start) / 60)}</strong>{" "}
+              {o.active ? <span className="badge sev critical">offline now</span> : <span className="badge sev good">back</span>}
+              <div className="small">{stamp(o.start)}{o.end ? ` → ${shortStamp(o.end)}` : ""}</div>
+              {o.cause && <div className="muted small">{CAUSES[o.cause]}</div>}
+              {o.home === "silent" && <div className="muted small">Drago was silent too: probably the home's power or internet.</div>}
+            </div>
+          </li>
+        ))}
       </ul>
     </section>
   );

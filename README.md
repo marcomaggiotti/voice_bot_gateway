@@ -32,7 +32,7 @@ It asks for the gateway URL and the `ADMIN_API_KEY` when it opens, and keeps the
   within a range (e.g. PM2.5 above 25), how many and for how long. Below: the PM2.5 / PM10 alarm
   thresholds and the list of alarms, the Pi's status (each agent: air sensor, camera, network
   sentinel) and the data collection frequency.
-- **Camera:** the Pi's camera. Arm or disarm movement alerts, sensitivity, Bluetooth lights,
+- **Camera:** the Pi's camera. Arm or disarm movement alerts, sensitivity and how much of the picture must move, alarm lights settings,
   day / night mode; the alarm lights (whether they flash, a 10-second test, Stop, and which LED
   strips check in); the live view on request (a frame a second while the tab is open); the
   gallery of movement alerts, with the photo of each; and the list of air (PM2.5 / PM10) alarms,
@@ -100,6 +100,21 @@ R2: bucket → Settings → Object lifecycle rules).
 allowed to sleep, so the dashboard asks for it through Cosmos DB: it writes "live until <time>",
 the Pi checks every 5 seconds and then sends a frame a second for as long as the Camera tab stays
 open. Frames are kept in memory only. Settings changed in the dashboard travel the same way.
+
+## When the Pi goes offline
+
+The Pi reports every minute. If nothing arrives for `PI_OFFLINE_MINUTES` (10), the gateway records
+the outage and sends a Telegram message, and another when the Pi is back. That one says whether the
+Pi had restarted (no power, or frozen) or kept running (only its connection was gone). If Drago is
+silent too, the message says that your home's power or internet may be down. The Camera tab lists
+the outages of the last 90 days and can send a test message.
+
+Set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in Render, with the same values as on the Pi.
+Without them, outages are only listed.
+
+On Render's free plan the gateway must be awake to notice: Drago's open request keeps it so. If
+Drago stops at the same moment, the gateway stays awake for 15 more minutes, enough for the first
+message; the one saying the Pi is back then waits until something wakes the gateway.
 
 ## Music colours for the LED strip
 
@@ -175,27 +190,29 @@ is missing or the service is down, the agents answer from their own knowledge in
 ## Alarm lights: white and red on a movement
 
 When the Pi's camera sees a movement, LED strips that check in with the gateway flash white and
-red, half a second each, at full brightness, for the Pi's "lights stay on" time (3 minutes by
+red, half a second each, at full brightness, for the "Flash for" time (3 minutes by
 default; a new movement keeps them going).
 
 ```
-Pi camera: movement --POST /v1/sentinel/lights--> gateway <--GET /v1/lights (long polling)-- Drago --Bluetooth--> LED strip
+Pi camera: movement --photo upload--> gateway (decides) <--GET /v1/lights (long polling)-- Drago --Bluetooth--> LED strip
 ```
 
 The gateway cannot reach Drago behind the home router, so Drago keeps a request open: the
 gateway answers it as soon as the alarm starts, and otherwise after 25 seconds, when Drago asks
-again. The strip starts flashing within a second or two of the Pi's request.
+again. The strip starts flashing within a few seconds of the movement.
 
-1. On the sentinel Pi, add `gateway` to `BLE_LIGHTS` in `/etc/sentinel/sentinel.env` (with
-   `GATEWAY_URL` and `GATEWAY_DEVICE_KEY`, as for the photos), then
-   `sudo systemctl restart sentinel-alerts`. `BLE_LIGHTS=gateway, BE:16:F8:00:12:34=elk-bledom`
-   uses both: the alarm through the gateway and a Bluetooth light next to the Pi.
+**The Pi has no access to the lights.** It only uploads the movement's photo, with the time and
+day / night mode. The gateway decides, with settings it keeps itself (Cosmos DB document
+`<device>-lights`, not sent to the Pi). `SENTINEL_DEVICE_KEY` cannot command, stop or read the
+lights. A movement reported more than 2 minutes late does not start the alarm.
+
+1. The Pi needs `GATEWAY_URL` and `GATEWAY_DEVICE_KEY`, as for the photos. Nothing else.
 2. Drago (repo drago_bot) checks in with the gateway address and key it uses for questions.
    `"alarm_lights": false` in its `gateway` settings turns this off.
 3. The dashboard's Camera tab shows whether the alarm runs, and which strips checked in; **Test
-   for 10 s** and **Stop** work from there. On the Pi, `sentinel lights test` does the same test.
+   for 10 s** and **Stop** work from there.
 
-The alarm follows the Pi's settings: "Turn on the lights on a movement", "Lights stay on" and
+The Camera tab's settings decide: "Flash the LED strips on a movement", "Flash for" and
 "Only at night". "Lights off" on Drago (by voice or in its Lights tab) stops the alarm on that
 strip until the next movement.
 
@@ -222,14 +239,16 @@ The `/v1/admin/*` endpoints used by the dashboard accept only `ADMIN_API_KEY`.
 | GET | `/v1/air?hours=24` | none | PM2.5 / PM10 from Cosmos DB: `latest`, `summary`, `points`. `start`/`end` (unix time) instead of `hours`; `metric=pm25\|pm10&min=&max=` adds `filter`: the readings in that µg/m³ range, their count and duration |
 | GET | `/air` | none | the air quality chart page |
 | GET | `/v1/admin/sentinel` | none | the Pi's status, network summaries and events (admin key) |
-| GET | `/v1/admin/sentinel/alerts?hours=168` | none | movement alerts with signed `thumb_url` / `image_url` (admin key) |
+| GET | `/v1/admin/sentinel/alerts?hours=168` | none | movement alerts, newest first, with signed `thumb_url` / `image_url`, and their `total`. `start`/`end` (unix time) instead of `hours`; `limit` and `offset` for pages (admin key) |
 | GET | `/v1/admin/sentinel/alarms?days=30` | none | PM2.5 / PM10 alarms: start, end, peak (admin key) |
+| GET | `/v1/admin/sentinel/sensor-alerts?days=30` | none | the air sensor unplugged, swapped, silent...: start, end, photo (admin key) |
+| GET | `/v1/admin/sentinel/outages?days=90` | none | when the Pi was offline: start, end, cause (admin key) |
+| POST | `/v1/admin/sentinel/outages/test` | none | sends a Telegram test message (admin key) |
 | GET, PUT | `/v1/admin/sentinel/settings` | `{"armed": false, "pm25_alarm": 25, ...}` | the Pi's settings and changes it has not applied yet (admin key) |
 | POST | `/v1/admin/sentinel/live` | `{"seconds": 90}` (0 stops) | asks the Pi for the live view (admin key) |
 | GET | `/v1/admin/sentinel/live/frame?after=<seq>` | none | the latest frame, or 204 if none newer (admin key) |
-| PUT | `/v1/sentinel/alerts/{id}/image?variant=full\|thumb` | JPEG | the Pi's alert photo (`X-Device-Key`) |
+| PUT | `/v1/sentinel/alerts/{id}/image?variant=full\|thumb` | JPEG | the Pi's alert photo (`X-Device-Key`). With the headers `X-Event-Time` and `X-Camera-Mode`, a movement's photo may start the alarm lights |
 | PUT | `/v1/sentinel/live` | JPEG | the Pi's live frame (`X-Device-Key`) |
-| POST | `/v1/sentinel/lights` | `{"seconds": 180, "alert_id": "motion-20261213-231503"}`, or `{"alarm": false}` | starts (or keeps going) the alarm lights (`X-Device-Key`) |
 | POST | `/v1/admin/lights` | `{"seconds": 10}`, or `{"alarm": false}` | tests or stops the alarm lights (admin key) |
 | GET | `/v1/lights?after=<seq>&wait=25&strip=drago` | none | the alarm lights: `seq`, `alarm` (`colors`, `flash`, `seconds_left`, `alert_id`, `source`) or `null`, the `last` alarm and the `strips` that checked in. With `after` and `wait` it answers as soon as `seq` changes, or after `wait` seconds (at most 30) |
 

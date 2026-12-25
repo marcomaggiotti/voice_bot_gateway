@@ -4,6 +4,7 @@ The Pi (repo sentinel_sensor_gear) writes, in the same container as the air read
   pi_status     its agents' health, settings and alert channels (every minute)
   motion_alert  one per movement the camera saw (the photo itself is in the media storage)
   pm_alarm      one per PM2.5 / PM10 alarm: start, end, peak
+  sensor_alert  the air sensor was unplugged, swapped, silent...: start, end, photo
   net_summary   per network with cloud sync on: devices, open ports, findings, counts
   net_event     per network with cloud sync on: what changed (new device, port opened,
                 a device scanning the network, ARP spoofing...)
@@ -12,14 +13,19 @@ The gateway cannot reach the Pi, so the dashboard's requests go the other way: t
 writes them as documents, which the Pi reads every few seconds:
   <device>-cmd-settings  {"rev": n, "values": {...}}  settings changed in the dashboard
   <device>-cmd-live      {"live_until": t}            live view until t
+
+The lights settings are the gateway's own (app/tools/alarm_lights.py). They are kept in
+<device>-lights, which the Pi never reads or receives.
 """
 
 from __future__ import annotations
 
+import asyncio
 import time
 
 import httpx
 
+from app.tools import alarm_lights
 from app.tools.air import query, read_doc, upsert_doc
 
 EVENT_DAYS = 7
@@ -27,9 +33,9 @@ ONLINE_SECONDS = 180  # the Pi uploads its status every minute
 LIVE_MAX_SECONDS = 300
 # The settings the dashboard can change, with the Pi's own limits (sentinel/alert_settings.py,
 # sentinel/collection.py, sentinel/camera_control.py).
-ALERT_FIELDS = ("armed", "motion_sensitivity", "lights_on_motion", "lights_minutes", "lights_only_at_night",
-                "pm25_alarm", "pm10_alarm")
+ALERT_FIELDS = ("armed", "motion_sensitivity", "motion_min_percent", "pm25_alarm", "pm10_alarm")
 OTHER_FIELDS = ("camera_mode", "publish_seconds", "working_period_min")
+LIGHTS_FIELDS = (*alarm_lights.DEFAULTS, "lights_minutes")  # minutes: in old commands only
 
 
 def _clean(doc: dict) -> dict:
@@ -59,16 +65,31 @@ async def overview(http: httpx.AsyncClient, settings, now: float | None = None) 
     }
 
 
-async def motion_alerts(http: httpx.AsyncClient, settings, since: int, limit: int = 300) -> list[dict]:
-    rows = await _docs(http, settings, "SELECT * FROM c WHERE c.type = 'motion_alert' AND c.ts >= @since",
-                       [{"name": "@since", "value": since}])
-    return sorted((_clean(r) for r in rows), key=lambda r: r["ts"], reverse=True)[:limit]
+async def motion_alerts(http: httpx.AsyncClient, settings, since: int, until: int, limit: int,
+                        offset: int = 0) -> tuple[list[dict], int]:
+    """One page of the movements in [since, until), newest first, and how many there are in all."""
+    where = "FROM c WHERE c.type = 'motion_alert' AND c.ts >= @since AND c.ts < @until"
+    period = [{"name": "@since", "value": since}, {"name": "@until", "value": until}]
+    rows, counts = await asyncio.gather(
+        _docs(http, settings, f"SELECT * {where} ORDER BY c.ts DESC OFFSET @offset LIMIT @limit",
+              [*period, {"name": "@offset", "value": offset}, {"name": "@limit", "value": limit}]),
+        _docs(http, settings, f"SELECT VALUE COUNT(1) {where}", period),
+    )
+    return [_clean(r) for r in rows], sum(counts)  # a count can come in several parts
 
 
 async def pm_alarms(http: httpx.AsyncClient, settings, since: int, limit: int = 300) -> list[dict]:
     """Alarms that started since `since`, plus any still going on."""
     rows = await _docs(http, settings,
                        "SELECT * FROM c WHERE c.type = 'pm_alarm' AND (c.ts >= @since OR c.active = true)",
+                       [{"name": "@since", "value": since}])
+    return sorted((_clean(r) for r in rows), key=lambda r: r["ts"], reverse=True)[:limit]
+
+
+async def sensor_alerts(http: httpx.AsyncClient, settings, since: int, limit: int = 300) -> list[dict]:
+    """Problems of the air sensor that started since `since`, plus one still going on."""
+    rows = await _docs(http, settings,
+                       "SELECT * FROM c WHERE c.type = 'sensor_alert' AND (c.ts >= @since OR c.active = true)",
                        [{"name": "@since", "value": since}])
     return sorted((_clean(r) for r in rows), key=lambda r: r["ts"], reverse=True)[:limit]
 
@@ -84,22 +105,37 @@ def _applied_rev(status: dict | None) -> int:
     return _rev({"rev": ((status or {}).get("alerts") or {}).get("remote_rev")})
 
 
+async def lights_settings(http: httpx.AsyncClient, settings) -> dict:
+    doc = await read_doc(http, settings, f"{settings.air_device_id}-lights") or {}
+    return {k: doc.get(k, default) for k, default in alarm_lights.DEFAULTS.items()}
+
+
+async def save_lights_settings(http: httpx.AsyncClient, settings, changes: dict) -> dict:
+    values = {**await lights_settings(http, settings), **changes}
+    await upsert_doc(http, settings, {
+        "id": f"{settings.air_device_id}-lights", "type": "lights_settings", **values, "ts": int(time.time()),
+        "ttl": -1,  # settings do not expire with the readings
+    })
+    return values
+
+
 async def settings_view(http: httpx.AsyncClient, settings, now: float | None = None) -> dict:
-    """The Pi's current settings (as it last reported them) and dashboard changes it has not
+    """The lights settings, the Pi's current settings (as it last reported them) and dashboard changes it has not
     applied yet."""
     now = time.time() if now is None else now
     device = settings.air_device_id
     status = await read_doc(http, settings, f"{device}-status")
     command = await read_doc(http, settings, f"{device}-cmd-settings")
     live = await read_doc(http, settings, f"{device}-cmd-live")
-    current: dict = {}
+    current: dict = await lights_settings(http, settings)
     if status:
         current.update({k: (status.get("alerts") or {}).get(k) for k in ALERT_FIELDS})
         current.update(status.get("collection") or {})
         current["camera_mode"] = status.get("camera_mode")
     pending = None
     if command and _rev(command) > _applied_rev(status):
-        pending = command.get("values") or {}
+        # The lights are no longer the Pi's: an old command may still name them.
+        pending = {k: v for k, v in (command.get("values") or {}).items() if k not in LIGHTS_FIELDS} or None
     camera = next((a for a in (status or {}).get("agents", []) if a.get("agent") == "camera"), None)
     return {
         "device_id": device,
@@ -124,6 +160,7 @@ async def request_settings(http: httpx.AsyncClient, settings, changes: dict, now
     status = await read_doc(http, settings, f"{device}-status")
     values = dict(command.get("values") or {}) if command and _rev(command) > _applied_rev(status) else {}
     values.update(changes)
+    values = {k: v for k, v in values.items() if k not in LIGHTS_FIELDS}
     rev = max(int(now * 1000), _rev(command) + 1)
     await upsert_doc(http, settings, {
         "id": f"{device}-cmd-settings", "type": "command", "rev": rev, "values": values, "ts": int(now),

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -99,6 +100,12 @@ class Settings(BaseSettings):
     # Development only: a Render instance's disk is wiped on every deploy.
     media_local_dir: str = "/tmp/voice-gateway/media"
     max_image_bytes: int = 8 * 1024 * 1024
+
+    # Telegram message when the Pi stops reporting, and when it is back (app/tools/pi_watch.py).
+    # The same bot and chat as on the Pi. Without them, outages are only listed in the dashboard.
+    telegram_bot_token: str = ""
+    telegram_chat_id: str = ""  # one id, or several separated by commas
+    pi_offline_minutes: float = Field(default=10, ge=3)
 
     # ---- music colours (the voice assistant's LED strip) ----------------
     # Ask the AI model (ROUTER_MODEL) for the style of songs whose station doesn't name one:
