@@ -1,11 +1,11 @@
 import { Tab, href } from "./App";
 import type { Device } from "./api";
+import { stateOf } from "./checks";
 import { when } from "./hooks";
 
 function state(d: Device): { dot: string; text: string } {
-  if (d.online) return { dot: "good", text: "online" };
-  if (!d.ts) return { dot: "", text: "no report" };
-  return d.retired ? { dot: "", text: `not in use since ${when(d.ts)}` } : { dot: "critical", text: `offline, last seen ${when(d.ts)}` };
+  const { cls, text } = stateOf(d);
+  return { dot: d.online ? "good" : cls === "critical" ? cls : "", text: `${d.online ? "online" : text.toLowerCase()}${!d.online && d.ts ? `, last seen ${when(d.ts)}` : ""}` };
 }
 
 /** Which device's data a page shows. Each choice is a link, so it has its own address. */

@@ -7,8 +7,19 @@ What the code does not say. Setup and endpoints are in README.md.
 - **This repo**: FastAPI gateway and React dashboard (`web/`, a separate Render static site).
 - **drago_bot**: the voice assistant, on its own Raspberry Pi. Turns speech into text and speaks the
   answers itself, so it uses `POST /v1/ask` (text), never `/v1/voice`. English only.
-- **sentinel_sensor_gear**: the sentinel, on another Pi (SDS011 air sensor, camera, network). It must
-  not control the LED strips: the gateway decides, Drago's strip obeys.
+- **sentinel_sensor_gear**: the sentinel, on another Pi (SDS011 air sensor, camera, network), and on the
+  Pi of a Pioreactor. It must not control the LED strips: the gateway decides, Drago's strip obeys.
+- **A device is never forgotten because it is silent.** On 26 December 2026 the voice assistant crashed at
+  every start; the gateway had only heard of it in memory, restarted, and nobody noticed that a Pi was
+  missing. So `app/tools/registry.py` keeps the list of devices and their options in Cosmos DB,
+  `devices.py` turns whatever an online device should do but does not into one of its `problems`, and
+  `pi_watch.py` announces both. A new way to fail must end up there, not as a sensor that quietly vanishes.
+- **The options of a device have the same names everywhere:** `FEATURES` in `registry.py` and in
+  `web/src/sensors.ts`, `sentinel/features.py` in sentinel_sensor_gear, and `deploy/setup_device.py` in both
+  Pi repos. The set-up commands on the Devices page (`web/src/DeviceSetup.tsx`) must match those installers.
+- **A Pioreactor is only read.** The sentinel on its Pi must not start, stop or change anything there, and
+  neither may the dashboard. What it does now comes with the device's status, what it measured from
+  `app/tools/bioreactor.py`.
 - There can be several Pis with the same sensor. Every dashboard page about a sensor therefore gets the
   device picker (README, "Adding a page for a new sensor"), and nothing in the dashboard may depend on
   `AIR_DEVICE_ID`: it is only the default for calls that name no device.

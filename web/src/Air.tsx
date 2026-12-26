@@ -5,6 +5,7 @@ import {
   gatewayUrl, noReport, saveSentinelSettings,
 } from "./api";
 import { ago, duration, usePoll } from "./hooks";
+import { FeatureName, sendsAlerts } from "./sensors";
 
 const RANGES = [
   { hours: 6, label: "6 h" }, { hours: 24, label: "24 h" }, { hours: 168, label: "7 days" }, { hours: 720, label: "30 days" },
@@ -328,15 +329,24 @@ function every(seconds: number) {
   return seconds === 3600 ? "hour" : `${seconds / 3600} hours`;
 }
 
-export const STATE_CLS: Record<string, string> = { running: "good", error: "critical", stopped: "medium", starting: "medium" };
+export const STATE_CLS: Record<string, string> = { running: "good", error: "critical", stopped: "medium", starting: "medium", off: "info" };
 export const AGENT_NAMES: Record<string, string> = {
-  air: "Air quality (SDS011)", camera: "Camera", net: "Network sentinel", alerts: "Alerts (Telegram, gateway)",
+  air: "Air quality (SDS011)", camera: "Camera", temperature: "Temperature", net: "Network sentinel", bioreactor: "Pioreactor",
+  alerts: "Alerts (Telegram, gateway)",
 };
 
-export function agentDetail(a: PiAgent): string {
+/** `features`: those of its device. */
+export function agentDetail(a: PiAgent, features?: FeatureName[]): string {
+  if (a.state === "off") return "switched off in the options of this device";
   const bits: string[] = [];
-  if (a.agent === "air") {
-    if (a.sensor_problem) bits.push(`sensor problem: ${a.sensor_problem}`);
+  if (a.agent === "air" && a.sensor_problem) bits.push(`sensor problem: ${a.sensor_problem}`);
+  if (a.agent === "temperature") {
+    const latest = a.latest as { temperature?: number } | undefined;
+    if (a.sensor) bits.push(String(a.sensor));
+    if (latest?.temperature != null) bits.push(`${latest.temperature.toFixed(1)} °C`);
+  }
+  if (a.agent === "bioreactor" && a.state === "running") bits.push(a.experiment ? String(a.experiment) : "nothing runs on it");
+  if (["air", "temperature", "bioreactor"].includes(a.agent)) {
     if (a.cosmos) bits.push(`Cosmos DB: ${a.cosmos}`);
     if (a.outbox) bits.push(`${a.outbox} readings waiting to upload`);
   }
@@ -346,7 +356,8 @@ export function agentDetail(a: PiAgent): string {
     if (a.last_capture) bits.push(`last image ${ago(String(a.last_capture))}`);
     if (a.last_motion) bits.push(`last movement ${ago(String(a.last_motion))}`);
   }
-  if (a.agent === "alerts") {
+  if (a.agent === "alerts" && features && !sendsAlerts(features)) bits.push("reports how this Pi is doing");
+  else if (a.agent === "alerts") {
     for (const k of ["telegram", "gateway"] as const) if (a[k]) bits.push(`${k === "telegram" ? "Telegram" : "gateway"}: ${a[k]}`);
     if (a.pending) bits.push(`${a.pending} deliveries waiting`);
   }

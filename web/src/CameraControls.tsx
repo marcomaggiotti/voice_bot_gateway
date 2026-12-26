@@ -1,8 +1,9 @@
-import { ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
+import { ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import type { Access } from "./App";
 import {
   AlarmLights, AuthError, CameraMode, MotionAlert, PiSettings, SentinelSettings, Sensitivity, call, noReport, saveSentinelSettings,
 } from "./api";
+import { Amount, Choice, NumberBox, Option, Setting, Switch } from "./controls";
 import { ago, usePoll } from "./hooks";
 
 const isoOf = (ts: number) => new Date(ts * 1000).toISOString();
@@ -86,84 +87,6 @@ function SaveState({ pi }: { pi: PiControls }) {
     <p className="small save-state" role="status">
       {error ? <span className="error">Not saved, so the old value is back: {error}</span> : <span className="muted">{text}</span>}
     </p>
-  );
-}
-
-// ------------------------------------------------------------------------------- form parts
-
-function Switch({ label, on, disabled, onChange }: { label: string; on: boolean; disabled?: boolean; onChange: (on: boolean) => void }) {
-  return (
-    <button type="button" role="switch" aria-checked={on} className="switch" disabled={disabled} onClick={() => onChange(!on)}>
-      <span className="switch-label">{label}</span>
-      <span className="muted small">{on ? "On" : "Off"}</span>
-      <span className="switch-track" aria-hidden="true"><span /></span>
-    </button>
-  );
-}
-
-function Setting({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
-  const id = useId();
-  return (
-    <div className="setting" role="group" aria-labelledby={id}>
-      <span className="label" id={id}>{label}</span>
-      {children}
-      {hint && <span className="muted small">{hint}</span>}
-    </div>
-  );
-}
-
-type Option<T> = { value: T; label: string };
-
-function Choice<T extends string | number | boolean>({ options, value, disabled, onChange, children }: {
-  options: Option<T>[]; value: T | undefined; disabled?: boolean; onChange: (value: T) => void; children?: ReactNode;
-}) {
-  return (
-    <div className="options">
-      {options.map((o) => (
-        <button type="button" key={String(o.value)} className={o.value === value ? "option active" : "option"}
-                aria-pressed={o.value === value} disabled={disabled} onClick={() => onChange(o.value)}>{o.label}</button>
-      ))}
-      {children}
-    </div>
-  );
-}
-
-/** A number that counts once it is complete: on Enter, or on leaving the field. */
-function NumberBox({ label, unit, value, min, max, step = 1, disabled, focus, onChange }: {
-  label: string; unit: string; value: number; min: number; max: number; step?: number; disabled?: boolean; focus?: boolean; onChange: (value: number) => void;
-}) {
-  const [text, setText] = useState<string | null>(null); // while typing
-  const n = Number(text);
-  const bad = text !== null && (text.trim() === "" || !(n >= min && n <= max));
-  const commit = () => {
-    if (text !== null && !bad) {
-      const rounded = Number((Math.round(n / step) * step).toFixed(1));
-      if (rounded !== value) onChange(Math.max(min, rounded));
-    }
-    setText(null);
-  };
-  return (
-    <span className="number-box">
-      <input type="number" inputMode="decimal" aria-label={label} aria-invalid={bad} title={`${min} to ${max}`} min={min} max={max} step={step}
-             disabled={disabled} autoFocus={focus} value={text ?? value} onChange={(e) => setText(e.target.value)} onBlur={commit}
-             onKeyDown={(e) => { if (e.key === "Enter") commit(); }} />
-      <span className="muted">{unit}</span>
-      {bad && <span className="error small">{min} to {max}</span>}
-    </span>
-  );
-}
-
-/** The usual values as buttons, and any other one behind "Other". */
-function Amount({ label, options, value, unit, min, max, disabled, onChange }: {
-  label: string; options: Option<number>[]; value: number; unit: string; min: number; max: number; disabled?: boolean; onChange: (value: number) => void;
-}) {
-  const [asked, setAsked] = useState(false);
-  const other = asked || !options.some((o) => o.value === value);
-  return (
-    <Choice options={options} value={other ? undefined : value} disabled={disabled} onChange={(v) => { setAsked(false); onChange(v); }}>
-      {other ? <NumberBox label={label} unit={unit} value={value} min={min} max={max} disabled={disabled} focus={asked} onChange={onChange} />
-        : <button type="button" className="option" disabled={disabled} onClick={() => setAsked(true)}>Other…</button>}
-    </Choice>
   );
 }
 

@@ -1,22 +1,26 @@
-"""The Devices page, and the stored entries of the knowledge base."""
+"""The Devices page: every device of the home, remembered and checked; and the entries of the knowledge base."""
 
 import json
 
 import httpx
 import pytest
 
+from app.tools import devices
+from app.tools.registry import FEATURES
 from tests.test_gateway import client  # noqa: F401 (fixture)
 from tests.test_sentinel_alerts import ADMIN, COSMOS_KEY
 
 NOW = 1_766_000_000
 HEALTH = {"boot": NOW - 5000, "temperature": 51.2, "disk_free_percent": 63}
+WORKING = [{"agent": a, "state": "running"} for a in ("assistant", "microphones", "ledstrip")]
 
 
 class Backend:
     """Cosmos DB with several Pis, and qdrant-manager."""
 
     def __init__(self):
-        self.docs, self.requests, self.cross_partition, self.up, self.key = {}, [], True, True, ""
+        self.docs, self.requests, self.key = {}, [], ""
+        self.cross_partition = self.up = self.writable = True
 
     def handler(self, request):
         self.requests.append(request)
@@ -29,6 +33,9 @@ class Backend:
             return httpx.Response(200, json=doc) if doc else httpx.Response(404)
         body = json.loads(request.content)
         if request.headers.get("x-ms-documentdb-is-upsert"):
+            if not self.writable:
+                return httpx.Response(403)
+            assert request.headers["x-ms-documentdb-partitionkey"] == json.dumps([body["deviceId"]])
             self.docs[body["id"]] = body
             return httpx.Response(201, json=body)
         assert request.headers["x-ms-documentdb-query-enablecrosspartition"] == "True"
@@ -36,6 +43,10 @@ class Backend:
         if not self.cross_partition:
             return httpx.Response(400)
         return httpx.Response(200, json={"Documents": list(self.docs.values())})
+
+    def written(self, prefix):
+        return [json.loads(r.content) for r in self.requests
+                if r.headers.get("x-ms-documentdb-is-upsert") and json.loads(r.content)["id"].startswith(prefix)]
 
     def knowledge(self, request):
         if self.key and request.headers.get("x-api-key") != self.key:
@@ -62,18 +73,23 @@ def home(client, monkeypatch):  # noqa: F811
     monkeypatch.setattr(state.settings, "cosmos_key", COSMOS_KEY)
     backend, real, now = Backend(), state.http, [NOW]
     state.http = httpx.AsyncClient(transport=httpx.MockTransport(backend.handler))
-    monkeypatch.setattr(state.devices, "clock", lambda: now[0])
     monkeypatch.setattr(state.alarm_lights, "clock", lambda: now[0])
-    state.devices.latest.clear()
-    state.devices._saved.clear()
-    state.alarm_lights.strips.clear()
+    restart(client, now)
     yield client, backend, now
     state.http = real
 
 
-def pi(name, ts):
+def restart(c, now):
+    """The gateway starts again: its memory is empty."""
+    lights = c.app.state.alarm_lights
+    lights.strips.clear()
+    c.app.state.devices = devices.Devices(lambda: lights.strips, clock=lambda: now[0])
+
+
+def pi(name, ts, *agents, **more):
+    agents = agents or ({"agent": "air", "state": "running", "outbox": 3},)
     return {"id": f"{name}-status", "type": "pi_status", "deviceId": name, "ts": ts, "health": HEALTH,
-            "agents": [{"agent": "air", "state": "running", "outbox": 3}], "alerts": {"pm25_alarm": 60}, "_rid": "x"}
+            "agents": list(agents), "alerts": {"pm25_alarm": 60}, "_rid": "x", **more}
 
 
 def listing(c):
@@ -82,12 +98,22 @@ def listing(c):
     return r.json(), {d["name"]: d for d in r.json()["devices"]}
 
 
+def report(c, name="drago", agents=WORKING, strip=None):
+    r = c.put(f"/v1/devices/{name}/status", json={"health": HEALTH, "agents": agents, "strip": strip}, headers=ADMIN)
+    assert r.json() == {"ok": True}
+
+
+def add(c, name, *features, status=200, **more):
+    r = c.post("/v1/admin/devices", json={"name": name, "features": list(features), **more}, headers=ADMIN)
+    assert r.status_code == status, r.text
+    return {d["name"]: d for d in r.json()["devices"]} if status == 200 else r.json()["detail"]
+
+
 def test_every_pi_is_listed_even_under_another_name(home):
     c, backend, _ = home
     backend.docs["a"] = pi("hall_pi", NOW - 20)
     answer, found = listing(c)
-    assert answer["air_device_id"] == "sentinel-pi" and answer["error"] is None
-    assert found["sentinel-pi"]["ts"] is None and found["sentinel-pi"]["selected"], "the one it looks for: no report"
+    assert answer["air_device_id"] == "sentinel-pi" and answer["error"] is None and list(found) == ["hall_pi"]
     other = found["hall_pi"]
     assert other["online"] and not other["selected"] and other["agents"][0]["outbox"] == 3 and "_rid" not in other
 
@@ -106,37 +132,235 @@ def test_the_assistant_reports_and_is_remembered(home):
     for _ in range(4):  # a report a minute, stored every five
         assert c.put(url, json=body, headers=ADMIN).json() == {"ok": True}
         now[0] += 60
-    assert len([r for r in backend.requests if r.headers.get("x-ms-documentdb-is-upsert")]) == 1
+    assert len(backend.written("device-drago")) == 1
     _, found = listing(c)
     assert found["drago"]["online"] and found["drago"]["kind"] == "assistant"
     assert found["drago"]["agents"][0]["last_error"] == "away" and "secret" not in found["drago"]["health"]
 
-    c.app.state.devices.latest.clear()  # the gateway restarted
+    restart(c, now)
     now[0] += 3600
     _, found = listing(c)
     assert found["drago"]["online"] is False and found["drago"]["health"]["temperature"] == 51.2
     c.app.state.alarm_lights.check_in("drago")
-    assert listing(c)[1]["drago"]["online"], "its LED strip just checked in"
+    found = listing(c)[1]["drago"]
+    assert found["online"], "its LED strip just checked in"
+    assert found["health"]["temperature"] == 51.2 and backend.docs["device-drago"]["health"], "which hides nothing"
 
 
 def test_each_device_says_which_sensors_it_has(home):
     c, backend, now = home
-    sentinel = pi("hall_pi", NOW - 20)
-    sentinel["agents"] = [{"agent": a, "state": "running"} for a in ("air", "camera", "net", "alerts")]
-    backend.docs["a"], backend.docs["b"] = sentinel, pi("put_away", NOW - 8 * 86400)
+    backend.docs["a"] = pi("hall_pi", NOW - 20, *({"agent": a, "state": "running"} for a in ("air", "camera", "net", "alerts")))
+    backend.docs["b"] = pi("put_away", NOW - 8 * 86400)
     c.app.state.alarm_lights.check_in("drago")
     assert listing(c)[1]["drago"]["sensors"] == [], "so far known by its LED strip only"
 
     microphones = {"agent": "microphones", "state": "running", "detail": "4 microphones, beamforming on"}
-    c.put("/v1/devices/drago_bot/status", headers=ADMIN, json={
-        "health": HEALTH, "strip": "drago", "agents": [{"agent": "assistant", "state": "running"}, microphones]})
+    report(c, "drago_bot", [{"agent": "assistant", "state": "running"}, microphones], strip="drago")
     _, found = listing(c)
     assert {name: d["sensors"] for name, d in found.items()} == {
-        "sentinel-pi": [], "hall_pi": ["air", "camera", "network"], "put_away": ["air"],
-        "drago_bot": ["microphones"]}
+        "hall_pi": ["camera", "air", "network"], "put_away": ["air"], "drago_bot": ["microphones"]}
     assert found["drago_bot"]["strip"]["name"] == "drago", "its LED strip is not a device of its own"
     assert found["drago_bot"]["agents"][1]["detail"] == "4 microphones, beamforming on"
     assert [name for name, d in found.items() if d["retired"]] == ["put_away"]
+    assert not found["put_away"]["watch"], "an old name from before the list existed raises no alarm"
+
+
+def test_a_silent_device_is_not_forgotten(home):
+    """What happened on 26 December: the assistant crashed before its first report, so only its LED strip
+    was known, and restarting the gateway made the device disappear."""
+    c, backend, now = home
+    c.app.state.alarm_lights.check_in("drago")
+    assert listing(c)[1]["drago"]["online"]
+    now[0] += 7200
+    restart(c, now)
+    drago = listing(c)[1]["drago"]
+    assert not drago["online"] and drago["ts"] == NOW and drago["watch"] and not drago["retired"]
+    now[0] += 30 * 86400
+    assert not listing(c)[1]["drago"]["retired"], "missing until the user removes it"
+
+    report(c, "drago_bot", strip="drago")  # an update makes it report, under its own name
+    c.app.state.alarm_lights.check_in("drago")
+    for _ in range(2):
+        found = listing(c)[1]
+        assert list(found) == ["drago_bot"] and found["drago_bot"]["online"]
+        restart(c, now)
+    assert list(backend.docs["device-registry"]["devices"]) == ["drago_bot"]
+
+
+def test_an_online_device_says_what_does_not_work(home):
+    c, backend, now = home
+    broken = [{"agent": "assistant", "state": "error", "last_error": "AttributeError in assistant.py, line 142"},
+              {"agent": "microphones", "state": "stopped"}, {"agent": "update", "state": "running"}]
+    report(c)
+    report(c, agents=broken)
+    drago = listing(c)[1]["drago"]
+    assert drago["online"] and drago["sensors"] == ["microphones"], "it stays on the page of its microphones"
+    assert drago["problems"] == [
+        {"part": "assistant", "text": "AttributeError in assistant.py, line 142", "kind": "fault"}], "the cause, once"
+    assert len(backend.written("device-drago")) == 2, "a failure is stored at once"
+    for state, why, text in (("starting", None, "still starting"), ("stopped", None, "its program is stopped"),
+                             ("stopped", "not set up", "its program is stopped: not set up")):
+        report(c, agents=[{"agent": "assistant", "state": state, "last_error": why}])
+        assert listing(c)[1]["drago"]["problems"] == [
+            {"part": "assistant", "text": text, "kind": "starting" if state == "starting" else "fault"}]
+
+    iso = "2025-12-17T19:33:00Z"  # 20 seconds before NOW
+    camera, net = {"agent": "camera", "state": "running", "updated": iso}, {"agent": "net", "state": "running", "updated": iso}
+    backend.docs["a"] = pi("hall_pi", NOW, camera, net)
+    assert listing(c)[1]["hall_pi"]["problems"] == []
+    now[0] = NOW + 1000
+    backend.docs["a"] = pi("hall_pi", NOW + 1000, camera, net)
+    assert [(p["part"], "hangs" in p["text"]) for p in listing(c)[1]["hall_pi"]["problems"]] == [("camera", True)]
+    backend.docs["a"] = pi("hall_pi", NOW + 1000, {"agent": "camera", "state": "error", "last_error": "no camera"})
+    assert {p["part"]: p["text"] for p in listing(c)[1]["hall_pi"]["problems"]} == {
+        "camera": "no camera", "network": "the device does not report it"}
+    now[0] += 3600
+    assert listing(c)[1]["hall_pi"]["problems"] == [], "its last words are old news once it is offline"
+
+
+def test_adding_a_device(home):
+    c, backend, now = home
+    assert c.post("/v1/admin/devices", json={"name": "attic", "features": ["camera"]}).status_code == 401
+    for name in ("a b", ".gateway", "a/b", "", "x" * 65):
+        add(c, name, "camera", status=422)
+    add(c, "attic", status=422)
+    add(c, "attic", "toaster", status=422)
+
+    attic = add(c, "attic", "temperature", "camera")["attic"]
+    assert attic["features"] == attic["sensors"] == ["camera", "temperature"] and attic["added_by"] == "user"
+    assert attic["ts"] is None and not attic["online"] and not attic["retired"] and attic["problems"] == []
+    assert backend.docs["attic-cmd-settings"]["values"] == {"features": ["camera", "temperature"]}
+    assert backend.docs["attic-cmd-settings"]["deviceId"] == "attic"
+    assert backend.docs["device-registry"]["deviceId"] == ".gateway" and backend.docs["device-registry"]["ttl"] == -1
+    assert "already" in add(c, "attic", "air", status=409)
+
+    kitchen = add(c, "kitchen", "microphones", watch=False)["kitchen"]
+    assert kitchen["kind"] == "assistant" and kitchen["software"] == ["assistant"] and not kitchen["watch"]
+    assert "kitchen-cmd-settings" not in backend.docs, "the voice assistant's options are set on the device"
+
+    restart(c, now)
+    assert set(listing(c)[1]) == {"attic", "kitchen"}
+    backend.docs["a"] = pi("attic", NOW, {"agent": "camera", "state": "running"},
+                           {"agent": "air", "state": "off"}, features=["camera", "temperature"])
+    attic = listing(c)[1]["attic"]
+    assert attic["online"] and attic["applied"] == ["camera", "temperature"] and attic["sensors"] == ["camera", "temperature"]
+    assert attic["problems"] == [{"part": "temperature", "text": "the device does not report it", "kind": "fault"}]
+
+
+def test_changing_and_removing_a_device(home):
+    c, backend, now = home
+
+    def change(name, status=200, **body):
+        r = c.put(f"/v1/admin/devices/{name}", json=body, headers=ADMIN)
+        assert r.status_code == status, r.text
+        return {d["name"]: d for d in r.json()["devices"]}[name] if status == 200 else r.json()["detail"]
+
+    camera, net = {"agent": "camera", "state": "running"}, {"agent": "net", "state": "running"}
+    backend.docs["a"] = pi("hall_pi", NOW, camera, net)
+    assert listing(c)[1]["hall_pi"]["features"] == ["camera", "network"]
+    assert "hall_pi-cmd-settings" not in backend.docs, "nothing changes on a Pi until the user asks"
+    change("nobody", 404, watch=False)
+    change("hall_pi", 422, features=[])
+
+    assert change("hall_pi", watch=False)["watch"] is False and "hall_pi-cmd-settings" not in backend.docs
+    changed = change("hall_pi", features=["camera", "microphones"])
+    assert changed["features"] == ["camera", "microphones"] and changed["chosen"] and not changed["watch"]
+    assert backend.docs["hall_pi-cmd-settings"]["values"] == {"features": ["camera"]}
+    assert changed["sensors"] == ["camera", "network", "microphones"], "the network until the Pi has stopped it"
+    assert changed["problems"] == [{"part": "assistant", "text": "it has not reported yet", "kind": "setup"}]
+
+    gone = c.delete("/v1/admin/devices/hall_pi", headers=ADMIN)
+    assert gone.status_code == 409 and "still reporting" in gone.json()["detail"]
+    now[0] += 3600
+    assert c.delete("/v1/admin/devices/hall_pi", headers=ADMIN).json()["devices"] == []
+    assert c.delete("/v1/admin/devices/hall_pi", headers=ADMIN).status_code == 404
+    restart(c, now)
+    assert listing(c)[1] == {}, "its last report is still stored, but it is no longer expected"
+    now[0] += 60
+    backend.docs["a"] = pi("hall_pi", now[0], camera, net)
+    assert listing(c)[1]["hall_pi"]["watch"], "switched on again: it is back"
+
+
+def test_an_updated_sentinel_gets_the_options_it_could_not_switch(home):
+    c, backend, now = home
+
+    async def look():
+        return await c.app.state.devices.look(c.app.state.http, c.app.state.settings)
+
+    def options_sent():
+        c.portal.call(look)
+        return [d["values"]["features"] for d in backend.written("attic-cmd-settings")]
+
+    add(c, "attic", "camera")
+    backend.docs["a"] = pi("attic", NOW, {"agent": "camera", "state": "running"})
+    now[0] += 60
+    assert options_sent() == [["camera"]], "its software is too old: once is enough"
+    now[0] += 7200
+    backend.docs["a"] = pi("attic", now[0], {"agent": "camera", "state": "running"}, features=["camera", "air"])
+    assert options_sent() == options_sent() == [["camera"], ["camera"]], "and not every minute"
+    now[0] += 900
+    backend.docs["a"] = pi("attic", now[0], {"agent": "camera", "state": "running"}, features=["camera"])
+    assert len(options_sent()) == 2, "it has them"
+
+
+def test_one_pi_can_be_a_sentinel_and_a_voice_assistant(home):
+    c, backend, now = home
+    backend.docs["a"] = pi("study", NOW, {"agent": "camera", "state": "running"})
+    report(c, "study")
+    study = listing(c)[1]["study"]
+    assert study["software"] == ["sentinel", "assistant"] and study["sensors"] == ["camera", "microphones"]
+    assert [a["agent"] for a in study["agents"]] == ["camera", "assistant", "microphones", "ledstrip"]
+    now[0] += 600
+    report(c, "study")
+    study = listing(c)[1]["study"]
+    assert study["online"] and study["problems"] == [
+        {"part": "sentinel", "text": "nothing from it for 10 minutes", "kind": "fault"}]
+
+
+def test_a_refused_key_is_shown_for_a_device_on_the_list(home):
+    c, backend, now = home
+    add(c, "attic", "camera", "microphones")
+    for name in ("attic", "stranger"):
+        assert c.put(f"/v1/devices/{name}/status", json={}, headers={"X-API-Key": "wrong"}).status_code == 401
+    assert listing(c)[1]["attic"]["refused"] == NOW and "stranger" not in listing(c)[1]
+    report(c, "attic")
+    assert listing(c)[1]["attic"]["refused"] is None
+    c.app.state.settings.sentinel_device_key = "pi-key"
+    c.put("/v1/sentinel/live?device=attic", content=b"x", headers={"X-Device-Key": "wrong"})
+    assert listing(c)[1]["attic"]["refused"] == NOW
+    now[0] += 1000
+    assert listing(c)[1]["attic"]["refused"] is None
+
+
+def test_the_list_is_never_lost_to_trouble_with_cosmos_db(home):
+    c, backend, now = home
+    add(c, "attic", "camera")
+    restart(c, now)
+    backend.up = False
+    report(c)
+    answer, found = listing(c)
+    assert "Cosmos DB" in answer["error"] and list(found) == ["drago"]
+    r = c.post("/v1/admin/devices", json={"name": "cellar", "features": ["air"]}, headers=ADMIN)
+    assert r.status_code == 502, "nothing is added to a list that could not be read"
+    backend.up = True
+    assert set(listing(c)[1]) == set(backend.docs["device-registry"]["devices"]) == {"attic", "drago"}
+
+    backend.writable = False
+    assert "read-write key" in add(c, "cellar", "air", status=502)
+    c.app.state.alarm_lights.check_in("lamp")
+    answer, found = listing(c)
+    assert set(found) == {"attic", "drago", "lamp"} and "could not be stored" in answer["list_error"]
+    assert set(backend.docs["device-registry"]["devices"]) == {"attic", "drago"}
+    backend.writable = True
+    assert listing(c)[0]["list_error"] is None and "lamp" in backend.docs["device-registry"]["devices"]
+
+
+def test_without_cosmos_db_the_list_is_kept_in_memory(home, monkeypatch):
+    c, backend, now = home
+    monkeypatch.setattr(c.app.state.settings, "cosmos_key", "")
+    report(c)
+    assert set(add(c, "attic", "camera")) == {"attic", "drago"} and not backend.requests
+    assert "lost when the gateway restarts" in listing(c)[0]["list_error"]
 
 
 def test_devices_when_cosmos_refuses_or_is_down(home):
@@ -144,10 +368,27 @@ def test_devices_when_cosmos_refuses_or_is_down(home):
     backend.docs["sentinel-pi-status"] = pi("sentinel-pi", NOW)
     backend.cross_partition = False
     assert listing(c)[1]["sentinel-pi"]["online"], "falls back to the configured Pi"
+    add(c, "attic", "camera")
+    backend.docs["attic-status"] = pi("attic", NOW, {"agent": "camera", "state": "running"})
+    assert listing(c)[1]["attic"]["online"], "and to those on the list"
     backend.up = False
     c.app.state.alarm_lights.check_in("drago")
     answer, found = listing(c)
-    assert "Cosmos DB" in answer["error"] and list(found) == ["drago"]
+    assert "Cosmos DB" in answer["error"] and set(found) == {"drago", "attic", "sentinel-pi"}
+
+
+def test_the_list_does_not_grow_without_end(home):
+    c, backend, _ = home
+    for i in range(25):
+        report(c, f"pi{i}")
+    listing(c)
+    assert len(backend.docs["device-registry"]["devices"]) == 20
+    assert "at most" in add(c, "attic", "camera", status=409)
+
+
+def test_the_options_are_those_of_the_dashboard():
+    text = open("web/src/sensors.ts", encoding="utf-8").read()
+    assert all(f"  {name}: {{" in text for name in FEATURES)
 
 
 def test_browsing_the_knowledge_base(home, monkeypatch):

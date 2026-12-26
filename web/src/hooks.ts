@@ -62,6 +62,11 @@ export function compact(n: number): string {
   return new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 }).format(n);
 }
 
+/** With a real minus sign, and zero without one. */
+export function fixed(n: number, digits: number): string {
+  return (Number(n.toFixed(digits)) || 0).toFixed(digits).replace("-", "−");
+}
+
 export function seconds(ms: number): string {
   return ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${ms} ms`;
 }

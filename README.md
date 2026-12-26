@@ -22,20 +22,21 @@ Raspberry Pi ◀──wav── text-to-speech (OpenAI)
 `web/` is a React app, deployed by the same Blueprint as the static site `voice-bot-dashboard`.
 It asks for the gateway URL and the `ADMIN_API_KEY` when it opens, and keeps them only for that browser tab.
 
-Camera, Air, Network and Microphones show one device at a time, chosen at the top of the page among the devices that
-have that sensor. The choice is part of the page's address (`#camera/sentinel-pi`), and the other
+Camera, Air, Temperature, Network, Pioreactor and Microphones show one device at a time, chosen at the top of the page
+among the devices that have that sensor. The choice is part of the page's address (`#camera/sentinel-pi`), and the other
 pages open with it too if that device has their sensor.
 
-- **Overview:** the first page. What needs attention now (the Pi offline, an air alarm, a sensor or
-  power problem, a device at high risk), a card with the latest state of each feature, and the last
+- **Overview:** the first page. What needs attention now (a device offline, a part of it that does not
+  work, an air alarm, a sensor or power problem, a risky device on the network), a card with the latest state of each feature, and the last
   updates of all of them in one list. Each links to its page. **All checks** opens the list of
   everything that was checked, also what is fine, not set up or could not be checked, and the main options.
   It includes whether air readings still arrive, which an air agent that hangs cannot report itself. Knowledge has no card: asking for it
   would wake qdrant-manager on every visit.
-- **Devices:** the Raspberry Pis at home and the sensors of each. Choose one to see its status: last
-  report, temperature, power, disk, memory, Wi-Fi, address, readings waiting to upload, and each
-  program. All sentinels that report to Cosmos DB are listed, whatever `AIR_DEVICE_ID` is, and the
-  voice assistant.
+- **Devices:** the Raspberry Pis at home and the options of each. Choose one to see its status: last
+  report, temperature, power, disk, memory, Wi-Fi, address, readings waiting to upload, each program,
+  and what does not work, with the command that shows why. A Pi that reports is listed by itself,
+  whatever `AIR_DEVICE_ID` is, and stays on the list when it goes silent. Below: when the devices were
+  offline or a part did not work. See [Devices and their options](#devices-and-their-options).
 - **Activity:** what Drago's radio is playing, its music style and the colours the LED strip fades
   through (with a preview). Request counts, errors, answer times and OpenAI token use. Every question
   the bot received, with the agent that answered, the answer, timings, web searches, and each tool
@@ -46,6 +47,8 @@ pages open with it too if that device has their sensor.
   within a range (e.g. PM2.5 above 25), how many and for how long. Below: the PM2.5 / PM10 alarm
   thresholds and the list of alarms, the Pi's status (each agent: air sensor, camera, network
   sentinel) and the data collection frequency.
+- **Temperature:** a sentinel's temperature sensor over 24 h, 7 or 30 days, with the lowest, highest
+  and average value, and the humidity and air pressure if the sensor measures them.
 - **Camera:** the Pi's camera. Movement alerts on or off, how much of the picture must move (with how
   many of the last pictures reach that), the pause between alerts and the sensitivity; the alarm
   lights (whether, how long and when they flash, a 10-second test, and a warning when no LED strip
@@ -56,6 +59,11 @@ pages open with it too if that device has their sensor.
   findings for each (risky services, known advisories such as the 2026 Tapo camera flaws), and the
   last 7 days of events: new devices, ports that opened, devices scanning the network, ARP spoofing.
   Only networks the Pi has cloud sync turned on for appear here (`sentinel-net cloud on` on the Pi).
+- **Pioreactor:** what a [Pioreactor](https://pioreactor.com) (a small bioreactor on a Raspberry Pi of its own) does and
+  measures. Now: the experiment, each activity (stirring, optical density, growth rate, temperature control, dosing) and whether it
+  runs, is paused or crashed, with the commands to run then. Over 24 h, 7 or 30 days, one experiment at a time: optical density by
+  light sensor, growth rate, density compared with the start, temperature and stirring. It is only read: the experiment is
+  controlled on the Pioreactor's own page.
 - **Microphones:** what a device's microphones do, such as the voice assistant's. Status: the level of
   each microphone, faulty ones, beamforming, alert mode. Activity: the commands and alerts, newest
   first. Statistics over 24 h, 7 or 30 days: commands understood or not, by kind and time of day, how
@@ -127,21 +135,46 @@ allowed to sleep, so the dashboard asks for it through Cosmos DB: it writes "liv
 the Pi checks every 5 seconds and then sends a frame a second for as long as the Camera tab stays
 open. Frames are kept in memory only. Settings changed in the dashboard travel the same way.
 
-## When the Pi goes offline
+## Devices and their options
 
-Each sentinel Pi reports every minute, and the gateway watches all that did in the last week. If
-nothing arrives for `PI_OFFLINE_MINUTES` (10), it records the outage and sends a Telegram message with
-the Pi's name, and another when the Pi is back. That one says whether the Pi had restarted (no power,
-or frozen) or kept running (only its connection was gone). If Drago is silent too, the message says
-that your home's power or internet may be down. The Camera tab lists the outages of the last 90 days
-and can send a test message.
+**Add a device** on the Devices page asks for a name and what the new Raspberry Pi should have, and then
+shows every command that sets it up. As soon as the Pi reports, its pages fill.
+
+| Option | Program | Change it later |
+|---|---|---|
+| Camera, air sensor, temperature sensor, network monitor, Pioreactor | the sentinel ([sentinel_sensor_gear](https://github.com/marcomaggiotti/sentinel_sensor_gear)) | on the Devices page: the Pi starts or stops that part within seconds |
+| Microphones, LED strip | the voice assistant ([drago_bot](https://github.com/marcomaggiotti/drago_bot)) | on the Pi. Here the options only say what it should have |
+
+The option **Pioreactor** is for the Pi that came with a Pioreactor: the sentinel is installed next to the Pioreactor's
+own software, which stays as it is, and reads from it.
+
+One Pi can have both programs. The list is kept in Cosmos DB, so it survives a restart of the gateway.
+A device stays on it until you remove it, which is possible once it no longer reports. Its readings and
+pictures stay stored.
+
+## When a device is offline, or a part of it does not work
+
+Every device reports once a minute: a sentinel through Cosmos DB, the voice assistant to the gateway
+itself, from a program that also runs when the assistant does not start. The gateway watches every
+device on the list, and notices what lasts for `PI_OFFLINE_MINUTES` (10):
+
+- **Nothing arrives:** the device is offline.
+- **It reports, but a part of it does not work:** the voice assistant crashes, the camera fails, the
+  temperature sensor is gone, an activity of a Pioreactor crashed or was ended by a power cut. The sentinel itself sends the alerts about the air sensor, and an LED strip
+  that is not connected is only shown on the dashboard.
+
+It then records that and sends a Telegram message, and another when all is well again. For a device that
+was offline, that one says whether the Pi had restarted (no power, or frozen) or kept running (only its
+connection was gone). If the other devices are silent too, the first message says that your home's power
+or internet may be down. The Devices page lists the last 90 days and can send a test message. "Tell me
+when it is offline" turns this off for one device.
 
 Set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in Render, with the same values as on the Pi.
-Without them, outages are only listed.
+Without them, there is no message: the dashboard shows it.
 
-On Render's free plan the gateway must be awake to notice: Drago's open request keeps it so. If
-Drago stops at the same moment, the gateway stays awake for 15 more minutes, enough for the first
-message; the one saying the Pi is back then waits until something wakes the gateway.
+On Render's free plan the gateway must be awake to notice: the voice assistant's reports keep it so. If
+they stop at the same moment, the gateway stays awake for 15 more minutes, enough for the first
+message; the one saying that a sentinel is back then waits until something wakes the gateway.
 
 ## Music colours for the LED strip
 
@@ -265,12 +298,18 @@ The `/v1/admin/*` endpoints used by the dashboard accept only `ADMIN_API_KEY`.
 | GET | `/v1/music/styles` | none | every style, its colours and the words it is recognised by |
 | GET | `/v1/air?hours=24` | none | PM2.5 / PM10 from Cosmos DB: `latest`, `summary`, `points`. `start`/`end` (unix time) instead of `hours`; `metric=pm25\|pm10&min=&max=` adds `filter`: the readings in that µg/m³ range, their count and duration |
 | GET | `/air` | none | the air quality chart page |
-| GET | `/v1/admin/sentinel` | none | the Pi's status, network summaries and events (admin key). This and the ones below about a sentinel, and `/v1/air`, are about `AIR_DEVICE_ID` unless `?device=<name>` names another Pi |
+| PUT | `/v1/devices/<name>/status` | `{"health": {...}, "agents": [{"agent": "microphones", "state": "running"}], "strip": "drago"}` | a device's own report, every minute; sentinels write theirs to Cosmos DB instead |
+| GET | `/v1/admin/devices` | none | every device: whether it is online, its health and programs, `features` (its options) and `problems` (admin key) |
+| POST | `/v1/admin/devices` | `{"name": "attic_pi", "features": ["camera", "temperature"], "watch": true}` | adds a device. Like the next one, it returns the new list (admin key) |
+| PUT, DELETE | `/v1/admin/devices/<name>` | PUT: `{"features": [...], "watch": false}`, one or both | changes or removes a device (admin key) |
+| GET | `/v1/admin/devices/outages?days=90` | none | when a device was offline, or which `parts` of it did not work: start, end, cause (admin key) |
+| POST | `/v1/admin/devices/outages/test` | none | sends a Telegram test message (admin key) |
+| GET | `/v1/admin/temperature?hours=24` | none | temperature, humidity and air pressure: `latest`, `summary`, `points` (admin key) |
+| GET | `/v1/admin/bioreactor?hours=24` | none | what a Pioreactor measured: `latest`, `experiments`, `points`, and the `angles` of its light sensors (admin key) |
+| GET | `/v1/admin/sentinel` | none | the Pi's status, network summaries and events (admin key). This and the ones below about a sentinel, the temperature, the Pioreactor and `/v1/air` are about `AIR_DEVICE_ID` unless `?device=<name>` names another Pi |
 | GET | `/v1/admin/sentinel/alerts?hours=168` | none | movement alerts, newest first, with signed `thumb_url` / `image_url`, and their `total`. `start`/`end` (unix time) instead of `hours`; `limit` and `offset` for pages (admin key) |
 | GET | `/v1/admin/sentinel/alarms?days=30` | none | PM2.5 / PM10 alarms: start, end, peak (admin key) |
 | GET | `/v1/admin/sentinel/sensor-alerts?days=30` | none | the air sensor unplugged, swapped, silent...: start, end, photo (admin key) |
-| GET | `/v1/admin/sentinel/outages?days=90` | none | when the Pi was offline: start, end, cause (admin key) |
-| POST | `/v1/admin/sentinel/outages/test` | none | sends a Telegram test message (admin key) |
 | GET, PUT | `/v1/admin/sentinel/settings` | `{"armed": false, "pm25_alarm": 25, ...}` | the Pi's settings and changes it has not applied yet (admin key) |
 | POST | `/v1/admin/sentinel/live` | `{"seconds": 90}` (0 stops) | asks the Pi for the live view (admin key) |
 | GET | `/v1/admin/sentinel/live/frame?after=<seq>` | none | the latest frame, or 204 if none newer (admin key) |
@@ -290,10 +329,12 @@ The voice assistant's microphones are an example: `web/src/Microphones.tsx` and
 1. The device lists the program that reads the sensor in `agents`, every minute: a sentinel in its
    `pi_status` document, any other device with `PUT /v1/devices/<name>/status`, e.g.
    `{"agent": "microphones", "state": "running", "detail": "4 microphones, beamforming on"}`.
-2. `SENSORS` in `app/tools/devices.py` says which sensor that program reads, and `SENSORS` in
-   `web/src/sensors.ts` what the dashboard calls it.
+2. `FEATURES` in `app/tools/registry.py` says which program reads the sensor, and `FEATURES` in
+   `web/src/sensors.ts` what the dashboard calls it. It is then also an option of a device. A
+   sentinel must know the option too, under the same name (`sentinel/features.py` there).
 3. The page's endpoints take `s: OfDevice` (`app/main.py`) instead of the app's settings.
-   `s.air_device_id` is then the chosen device, and `app/tools/air.py`'s `query` reads its data.
+   `s.air_device_id` is then the chosen device, and `app/tools/air.py`'s `query` reads its data. For readings
+   that a sentinel stores every five minutes, `app/tools/history.py` has the rest (`temperature.py` is an example).
 4. The page is added to `PAGES` in `web/src/App.tsx` with `sensor: "microphones"`. That puts the
    device picker above it and makes its `session` ask about the chosen device.
 
