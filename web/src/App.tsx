@@ -13,6 +13,7 @@ import Air from "./Air";
 import Network from "./Network";
 import Camera from "./Camera";
 import Devices from "./Devices";
+import Microphones from "./Microphones";
 import Embeddings from "./Embeddings";
 import { Poll, usePoll } from "./hooks";
 import { SENSORS, Sensor, preferred, remember, withSensor } from "./sensors";
@@ -33,6 +34,7 @@ const PAGES = {
   Camera: { icon: "camera", view: Camera, sensor: "camera" },
   Air: { icon: "air", view: Air, sensor: "air" },
   Network: { icon: "network", view: Network, sensor: "network" },
+  Microphones: { icon: "microphone", view: Microphones, sensor: "microphones" },
   Activity: { icon: "activity", view: Activity },
   Ask: { icon: "ask", view: Ask },
   Transit: { icon: "transit", view: Transit },
@@ -47,7 +49,7 @@ export const sensorTab = (sensor: Sensor) => TABS.find((t) => pageOf(t).sensor =
 
 const GROUPS: { title: string | null; tabs: Tab[] }[] = [
   { title: null, tabs: ["Overview"] },
-  { title: "Home", tabs: ["Devices", "Camera", "Air", "Network"] },
+  { title: "Home", tabs: ["Devices", "Camera", "Air", "Network", "Microphones"] },
   { title: "Assistant", tabs: ["Activity", "Ask", "Transit", "Knowledge", "Embeddings"] },
   { title: null, tabs: ["Settings"] },
 ];

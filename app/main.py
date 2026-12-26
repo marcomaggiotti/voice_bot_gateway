@@ -25,6 +25,8 @@ Dashboard endpoints (X-API-Key: ADMIN_API_KEY)
   GET  /v1/admin/knowledge/...   what is stored: documents, entries (search), one entry's embedding
   GET  /v1/admin/devices         the Raspberry Pis, the sensors of each and how it is doing
   PUT  /v1/devices/{name}/status a Pi reports how it is doing
+  PUT  /v1/devices/{name}/microphones  and what its microphones do: loudness, commands, alerts
+  GET  /v1/admin/microphones?device=&hours=&tz=  their state, activity and statistics
 Everything below about a sentinel, /v1/air included, takes ?device=<name>; without it, it is
 about AIR_DEVICE_ID.
   GET  /v1/admin/sentinel        the Raspberry Pi sentinel: agents, collection frequency,
@@ -75,6 +77,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import quote
+from zoneinfo import ZoneInfo
 
 import httpx
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
@@ -89,7 +92,7 @@ from app.agents import Orchestrator
 from app.config import Settings, get_settings
 from app.memory import ConversationMemory
 from app.runtime import RuntimeSettings
-from app.tools import air, alarm_lights, devices, knowledge, live, music, pi_watch, sentinel, transit
+from app.tools import air, alarm_lights, devices, knowledge, live, microphones, music, pi_watch, sentinel, transit
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log = logging.getLogger("gateway")
@@ -115,6 +118,7 @@ async def lifespan(app: FastAPI):
     app.state.overviews = {}  # by device: when it was read, and what
     app.state.air_rows = OrderedDict()
     app.state.live = live.LiveFrames()
+    app.state.microphones = microphones.Microphones()
     app.state.media = None
     app.state.music = music.NowPlaying()
     app.state.music_styles = music.Classifier()
@@ -523,6 +527,94 @@ def chosen_device(
 
 # What an endpoint about a sensor takes instead of the app's settings.
 OfDevice = Annotated[Settings, Depends(chosen_device)]
+
+
+# ---------------------------------------------------------------- microphones
+
+
+class HeardSource(BaseModel):
+    kind: Literal["voice", "music", "noise"]
+    where: str = Field(max_length=40)
+
+
+class MicAlertMode(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    available: bool = False
+    enabled: bool = False
+    reason: str | None = Field(default=None, max_length=300)
+    people: int | None = Field(default=None, ge=0)
+    sources: list[HeardSource] = Field(default=[], max_length=8)
+
+
+class MicState(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    channels: int = Field(ge=1, le=16)
+    beamforming: bool | None = None
+    levels_db: list[float] | None = Field(default=None, max_length=16)
+    dead_mics: list[int] | None = Field(default=None, max_length=16)
+    clipping_mics: list[int] | None = Field(default=None, max_length=16)
+    error: str | None = Field(default=None, max_length=500)
+    recording: bool = False
+    alert_mode: MicAlertMode = MicAlertMode()
+
+
+class MicEvent(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    t: int = Field(ge=0, le=4_000_000_000)
+    kind: str = Field(max_length=40, pattern=r"^[a-z_]+$")
+    ok: bool | None = None
+    station: str | None = Field(default=None, max_length=80)
+    label: str | None = Field(default=None, max_length=80)
+    where: str | None = Field(default=None, max_length=40)
+    people: int | None = Field(default=None, ge=0)
+
+
+class MicWindow(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    ts: int = Field(ge=0, le=4_000_000_000)
+    listened: int = Field(default=0, ge=0, le=3600)
+    sound: int = Field(default=0, ge=0, le=3600)
+    level: float = Field(default=-120, ge=-200, le=10)
+    peak: float = Field(default=-120, ge=-200, le=10)
+    events: list[MicEvent] = Field(default=[], max_length=100)
+
+
+class MicReport(BaseModel):
+    now: MicState
+    windows: list[MicWindow] = Field(default=[], max_length=40, description="finished: stored in Cosmos DB")
+    current: MicWindow
+
+
+@app.put("/v1/devices/{name}/microphones", dependencies=[Auth])
+async def report_microphones(
+    request: Request, body: MicReport, name: str = PathParam(max_length=64, pattern=r"^[A-Za-z0-9_-][A-Za-z0-9_.-]*$")
+) -> dict:
+    """What a device's microphones do. An error means that the device should send the windows again."""
+    state = request.app.state
+    report = body.model_dump(exclude_none=True)
+    if report["windows"] and not devices.cosmos_ready(state.settings):
+        raise HTTPException(503, "nothing can be stored: COSMOS_ENDPOINT / COSMOS_KEY are not set")
+    try:
+        await state.microphones.report(state.http, state.settings.for_device(name), **report)
+    except httpx.HTTPError as exc:
+        raise _cosmos_error(exc, writing=True) from exc
+    return {"ok": True}
+
+
+@app.get("/v1/admin/microphones", dependencies=[Admin])
+async def microphones_view(
+    request: Request, s: OfDevice, hours: int = Query(24, ge=1, le=24 * 31),
+    tz: str = Query("UTC", max_length=60, description="time zone of the hours and days"),
+) -> dict:
+    _cosmos_ready(s)
+    try:
+        zone = ZoneInfo(tz)
+    except (KeyError, ValueError, OSError):  # an unknown name is a KeyError
+        raise HTTPException(422, "not a time zone") from None
+    try:
+        return await request.app.state.microphones.view(request.app.state.http, s, hours, zone)
+    except httpx.HTTPError as exc:
+        raise _cosmos_error(exc) from exc
 
 
 # ---------------------------------------------------------------- air quality

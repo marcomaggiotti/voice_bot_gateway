@@ -152,6 +152,26 @@ export type AlarmLights = {
 /** With a `device`, the calls are about that one; otherwise about the gateway's AIR_DEVICE_ID. */
 export type Session = { url: string; key: string; device?: string };
 
+/** What a device's microphones do: GET /v1/admin/microphones. Levels are in dB, 0 the loudest possible. */
+export type MicState = {
+  channels: number; beamforming?: boolean; levels_db?: number[]; dead_mics?: number[]; clipping_mics?: number[];
+  error?: string; recording: boolean;
+  alert_mode: { available: boolean; enabled: boolean; reason?: string; people?: number; sources: { kind: string; where: string }[] };
+};
+export type MicEvent = { t: number; kind: string; ok?: boolean; station?: string; label?: string; where?: string; people?: number };
+export type MicPoint = { ts: number; level: number; peak: number; sound: number };
+export type MicBar = { ts: number; understood: number; missed: number; alerts: number };
+export type MicData = {
+  device_id: string; hours: number; since: number; until: number; now: MicState | null; now_ts: number | null;
+  summary: {
+    listened: number; sound: number; level: number | null; loudest: { ts: number; peak: number } | null;
+    commands: number; not_understood: number; questions: number; questions_failed: number; alerts: number;
+  };
+  points: MicPoint[]; timeline: { hourly: boolean; bars: MicBar[] }; by_hour: number[];
+  kinds: { kind: string; label: string | null; count: number }[];
+  events: MicEvent[]; events_total: number;
+};
+
 export function loadSession(): Session | null {
   const raw = sessionStorage.getItem(STORE);
   return raw ? (JSON.parse(raw) as Session) : null;

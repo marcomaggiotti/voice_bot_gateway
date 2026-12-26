@@ -1,11 +1,12 @@
 import { ReactNode, useMemo } from "react";
 import { Tab, ViewProps, href } from "./App";
 import {
-  Air, AlarmLights, Device, DeviceList, MotionAlert, NowPlaying, Outage, Overview as Assistant, PmAlarm, RequestLog, SensorAlert,
+  Air, AlarmLights, Device, DeviceList, MicData, MotionAlert, NowPlaying, Outage, Overview as Assistant, PmAlarm, RequestLog, SensorAlert,
   Sentinel, SentinelSettings, Session, TransitBoard, gatewayUrl,
 } from "./api";
 import { level } from "./Air";
 import Icon, { IconName } from "./Icon";
+import { describe, micPath, micState } from "./Microphones";
 import { SevBadge } from "./Network";
 import { Dots } from "./NowPlaying";
 import Sparkline from "./Sparkline";
@@ -36,6 +37,7 @@ function useSource(sensor: Sensor, { session, devices }: ViewProps): Source {
 export default function Overview(props: ViewProps) {
   const { session, onAuthError, devices } = props;
   const camera = useSource("camera", props), airSensor = useSource("air", props), monitor = useSource("network", props);
+  const mics = useSource("microphones", props);
   const poll = <T,>(path: string, every = MINUTE) => usePoll<T>(session, path, every, onAuthError);
   const pollOf = <T,>(from: Source, path: string, every = MINUTE) => usePoll<T>(from.session, from.path(path), every, onAuthError);
   const settings = pollOf<SentinelSettings>(camera, "/v1/admin/sentinel/settings", 30_000);
@@ -46,6 +48,7 @@ export default function Overview(props: ViewProps) {
   const alarms = pollOf<{ alarms: PmAlarm[] }>(airSensor, "/v1/admin/sentinel/alarms?days=30");
   const sensor = pollOf<{ alerts: SensorAlert[] }>(airSensor, "/v1/admin/sentinel/sensor-alerts?days=30");
   const sentinel = pollOf<Sentinel>(monitor, "/v1/admin/sentinel");
+  const heard = pollOf<MicData>(mics, micPath(24));
   const lights = poll<AlarmLights>("/v1/lights", 10_000);
   const music = poll<NowPlaying>("/v1/music/now-playing", 10_000);
   const assistant = poll<Assistant>("/v1/admin/overview", 30_000);
@@ -62,11 +65,12 @@ export default function Overview(props: ViewProps) {
   const updates = latestUpdates({
     motions: motions.data?.alerts ?? [], alarms: alarmList, sensor: sensorList, outages: outages.data?.outages ?? [],
     events: sentinel.data?.events ?? [], requests: requests.data ?? [], sentinel: camera.device?.name,
+    mics: { device: mics.device?.name ?? "", events: heard.data?.events ?? [] },
   }, FEED_LENGTH);
   const waiting = (c: Poll<unknown>, from?: Source) => !c.data && !c.error && !from?.none;
   const failed = devices.data?.error != null || [devices, sentinel, alarms, sensor, lights].some((c) => c.error);
   const loading = waiting(devices) || waiting(sentinel, monitor) || waiting(alarms, airSensor) || waiting(sensor, airSensor) || waiting(lights);
-  const feeds = [motions, alarms, sensor, outages, sentinel, requests];
+  const feeds = [motions, alarms, sensor, outages, sentinel, requests, heard];
   const sources = [camera, airSensor, monitor];
   const others = (devices.data?.devices ?? []).filter((d) => d.kind === "sentinel" && d.ts && !d.retired
     && !sources.some((s) => s.device?.name === d.name));
@@ -86,6 +90,7 @@ export default function Overview(props: ViewProps) {
           <AirCard from={airSensor} air={air} alarms={alarmList} />
           <DevicesCard devices={devices} sentinel={camera.device?.name} outages={outages.data} />
           <NetworkCard from={monitor} sentinel={sentinel} />
+          <MicrophonesCard from={mics} heard={heard} />
           <LightsCard lights={lights} settings={settings.data} />
           <MusicCard music={music} />
           <AssistantCard assistant={assistant} last={requests.data?.[0] ?? null} />
@@ -273,6 +278,22 @@ function NetworkCard({ from, sentinel }: { from: Source; sentinel: Poll<Sentinel
           <p className="muted small">{net.network.name || net.network.cidr}</p>
         </>
       ) : <p className="muted">No results here yet. Turn on cloud sync on the Pi to see them.</p>}
+    </Feature>
+  );
+}
+
+function MicrophonesCard({ from, heard }: { from: Source; heard: Poll<MicData> }) {
+  const d = heard.data;
+  const s = d && micState(d);
+  const last = d?.events[0];
+  const told = last && describe(last);
+  return (
+    <Feature icon="microphone" title="Microphones" tab="Microphones" from={from} poll={heard} badge={s && <Badge cls={s.cls}>{s.text}</Badge>}
+             updated={last ? `Last activity ${when(last.t)}` : null}>
+      <Figure value={d?.summary.commands ?? 0} unit={`${d?.summary.commands === 1 ? "command" : "commands"} in 24 h`} />
+      {told ? <p className="small">{told.title}{told.detail && <span className="muted"> · {told.detail}</span>}</p>
+        : <p className="muted small">No commands or alerts in the last 24 hours.</p>}
+      {d?.summary.listened ? <p className="muted small">Sound {Math.round((100 * d.summary.sound) / d.summary.listened)}% of the time</p> : null}
     </Feature>
   );
 }

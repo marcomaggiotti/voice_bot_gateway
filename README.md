@@ -22,7 +22,7 @@ Raspberry Pi ◀──wav── text-to-speech (OpenAI)
 `web/` is a React app, deployed by the same Blueprint as the static site `voice-bot-dashboard`.
 It asks for the gateway URL and the `ADMIN_API_KEY` when it opens, and keeps them only for that browser tab.
 
-Camera, Air and Network show one device at a time, chosen at the top of the page among the devices that
+Camera, Air, Network and Microphones show one device at a time, chosen at the top of the page among the devices that
 have that sensor. The choice is part of the page's address (`#camera/sentinel-pi`), and the other
 pages open with it too if that device has their sensor.
 
@@ -53,6 +53,10 @@ pages open with it too if that device has their sensor.
   findings for each (risky services, known advisories such as the 2026 Tapo camera flaws), and the
   last 7 days of events: new devices, ports that opened, devices scanning the network, ARP spoofing.
   Only networks the Pi has cloud sync turned on for appear here (`sentinel-net cloud on` on the Pi).
+- **Microphones:** what a device's microphones do, such as the voice assistant's. Status: the level of
+  each microphone, faulty ones, beamforming, alert mode. Activity: the commands and alerts, newest
+  first. Statistics over 24 h, 7 or 30 days: commands understood or not, by kind and time of day, how
+  long there was sound and how loud. The device never sends sound or spoken words.
 - **Ask:** send the bot a question as text.
 - **Knowledge:** the qdrant-manager collections and how many chunks each holds.
 - **Embeddings:** what those collections store: search the texts by meaning or by exact words, and
@@ -277,7 +281,8 @@ The `/v1/admin/*` endpoints used by the dashboard accept only `ADMIN_API_KEY`.
 ## Adding a page for a new sensor
 
 Any device can bring a new sensor, and its page then lets you choose among the devices that have it.
-The voice assistant's microphones are already reported like this; only their page is missing.
+The voice assistant's microphones are an example: `web/src/Microphones.tsx` and
+`app/tools/microphones.py`.
 
 1. The device lists the program that reads the sensor in `agents`, every minute: a sentinel in its
    `pi_status` document, any other device with `PUT /v1/devices/<name>/status`, e.g.
