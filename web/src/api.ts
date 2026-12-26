@@ -155,6 +155,24 @@ export type TemperatureData = {
   points: ({ ts: number } & Record<Quantity, number | null>)[];
 };
 
+// ---- Pioreactors ----
+/** Compared with the start of the experiment, per hour, °C, turns per minute. */
+export type BioQuantity = "od_filtered" | "growth_rate" | "temperature" | "rpm";
+/** The optical density by light sensor; `angles` says where each one sits. */
+export type BioValues = Partial<Record<BioQuantity, number | null>> & { od?: Record<string, number | null> | null };
+export type BioData = {
+  device_id: string; hours: number; since: number; until: number;
+  latest: ({ ts: number; experiment?: string | null } & BioValues) | null;
+  experiments: { name: string | null; start: number; end: number }[];
+  angles: Record<string, string>; points: ({ ts: number; experiment: string | null } & BioValues)[];
+};
+export type BioActivity = { name: string; state: string; since: number | null; automation: string | null };
+/** What it does at this moment: in the status of its device, every minute. */
+export type BioReport = PiAgent & {
+  software?: string | null; model?: string | null; experiment?: string | null; activities?: BioActivity[];
+  latest?: (BioValues & { angles?: Record<string, string>; calibrated?: boolean; target_temperature?: number; target_rpm?: number }) | null;
+};
+
 // ---- what the knowledge base stores ----
 export type Entry = {
   id: string; score: number | null; title: string; text: string; document_id: string | null; source: string | null;

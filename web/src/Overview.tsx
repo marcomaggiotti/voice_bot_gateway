@@ -1,18 +1,19 @@
 import { ReactNode, useMemo, useState } from "react";
 import { Tab, ViewProps, href } from "./App";
 import {
-  Air, AlarmLights, Device, DeviceList, MicData, MotionAlert, NowPlaying, OutageList, Overview as Assistant, PmAlarm, RequestLog, SensorAlert,
+  Air, AlarmLights, BioData, Device, DeviceList, MicData, MotionAlert, NowPlaying, OutageList, Overview as Assistant, PmAlarm, RequestLog, SensorAlert,
   Sentinel, SentinelSettings, Session, TemperatureData, TransitBoard, gatewayUrl,
 } from "./api";
 import { level } from "./Air";
+import { bioPath, bioState, bioValues, densityText, growthText, mainSensor } from "./Bioreactor";
 import Icon, { IconName } from "./Icon";
 import { describe, micPath, micState } from "./Microphones";
 import { SevBadge } from "./Network";
 import { Dots } from "./NowPlaying";
 import Sparkline from "./Sparkline";
-import { duration, usePoll, when } from "./hooks";
+import { duration, fixed, usePoll, when } from "./hooks";
 import { FEATURES, NEW_DEVICE, Sensor, partName, partsText, preferred, withSensor } from "./sensors";
-import { Check, Issue, Option, issuesOf, optionsOf, runChecks, stateOf } from "./checks";
+import { Check, Issue, Option, inShort, issuesOf, optionsOf, runChecks, stateOf } from "./checks";
 import { latestUpdates } from "./updates";
 
 const MINUTE = 60_000;
@@ -39,6 +40,7 @@ export default function Overview(props: ViewProps) {
   const { session, onAuthError, devices } = props;
   const camera = useSource("camera", props), airSensor = useSource("air", props), monitor = useSource("network", props);
   const mics = useSource("microphones", props), thermometer = useSource("temperature", props);
+  const reactor = useSource("bioreactor", props);
   const poll = <T,>(path: string, every = MINUTE) => usePoll<T>(session, path, every, onAuthError);
   const pollOf = <T,>(from: Source, path: string, every = MINUTE) => usePoll<T>(from.session, from.path(path), every, onAuthError);
   const settings = pollOf<SentinelSettings>(camera, "/v1/admin/sentinel/settings", 30_000);
@@ -51,6 +53,7 @@ export default function Overview(props: ViewProps) {
   const sentinel = pollOf<Sentinel>(monitor, "/v1/admin/sentinel");
   const heard = pollOf<MicData>(mics, micPath(24));
   const warmth = usePoll<TemperatureData>(thermometer.session, thermometer.device ? "/v1/admin/temperature?hours=24" : null, MINUTE, onAuthError);
+  const grown = usePoll<BioData>(reactor.session, reactor.device ? bioPath(24) : null, MINUTE, onAuthError);
   const lights = poll<AlarmLights>("/v1/lights", 10_000);
   const music = poll<NowPlaying>("/v1/music/now-playing", 10_000);
   const assistant = poll<Assistant>("/v1/admin/overview", 30_000);
@@ -93,6 +96,7 @@ export default function Overview(props: ViewProps) {
           <CameraCard from={camera} settings={settings} motions={motions} today={motionsToday.data?.total ?? null} />
           <AirCard from={airSensor} air={air} alarms={alarmList} />
           {thermometer.device && <TemperatureCard from={thermometer} warmth={warmth} />}
+          {reactor.device && <PioreactorCard from={reactor} grown={grown} />}
           <DevicesCard devices={devices} outages={outages.data} />
           <NetworkCard from={monitor} sentinel={sentinel} />
           <MicrophonesCard from={mics} heard={heard} />
@@ -296,6 +300,32 @@ function TemperatureCard({ from, warmth }: { from: Source; warmth: Poll<Temperat
   );
 }
 
+function PioreactorCard({ from, grown }: { from: Source; grown: Poll<BioData> }) {
+  const d = grown.data;
+  const state = bioState(from.device);
+  const now = d && bioValues(from.device, d.latest);
+  const lastPoints = d?.points.filter((p) => p.experiment === d.experiments[0]?.name) ?? [];
+  const sensor = mainSensor(lastPoints) ?? mainSensor(now ? [now] : []);
+  const density = sensor && now?.od?.[sensor];
+  const line = lastPoints.flatMap((p) => { const v = sensor && p.od?.[sensor]; return typeof v === "number" ? [{ ts: p.ts, value: v }] : []; });
+  const highest = Math.max(0, ...line.map((p) => p.value));
+  const facts = [now?.temperature != null && `${now.temperature.toFixed(1)} °C`, now?.rpm != null && `stirring at ${now.rpm.toFixed(0)} rpm`];
+  return (
+    <Feature icon="flask" title="Pioreactor" tab="Pioreactor" from={from} poll={grown} badge={<Badge cls={state.cls}>{state.text}</Badge>}
+             updated={now ? `Measured ${when(now.ts)}` : null}>
+      {now ? (
+        <>
+          {now.experiment && <p className="headline">{now.experiment}</p>}
+          {typeof density === "number" && <Figure value={densityText(density)} unit="optical density" />}
+          <Sparkline points={line} since={d!.since} until={d!.until} unit="" digits={3} span={highest * 0.2} label="Optical density in the last 24 hours" />
+          {now.growth_rate != null && <p className="small">Growth {fixed(now.growth_rate, 3)} per hour, {growthText(now.growth_rate)}</p>}
+          {facts.some(Boolean) && <p className="muted small">{facts.filter(Boolean).join(" · ").replace(/^s/, "S")}</p>}
+        </>
+      ) : <p className="muted">Nothing was measured in the last 24 hours.</p>}
+    </Feature>
+  );
+}
+
 /** Every device with its state, also one that never reported. */
 function DevicesCard({ devices, outages }: { devices: Poll<DeviceList>; outages: OutageList | null }) {
   const mine = (devices.data?.devices ?? []).filter((d) => !d.retired);
@@ -336,7 +366,7 @@ function deviceFacts(d: Device): string {
   const { online, ts, health: h } = d;
   if (!online) return ts ? `last seen ${when(ts)}` : stateOf(d).text.toLowerCase();
   const fault = d.problems.find((p) => p.kind === "fault");
-  if (fault) return `${partName(fault.part)}: ${fault.text}`;
+  if (fault) return `${partName(fault.part)}: ${inShort(fault)}`;
   const facts = [
     h?.boot && `on for ${duration((Date.now() / 1000 - h.boot) / 60)}`,
     h?.temperature != null && `${h.temperature} °C`,

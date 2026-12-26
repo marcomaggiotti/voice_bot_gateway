@@ -41,6 +41,7 @@ FEATURES = {
     "air": Feature("sentinel", "air"),
     "temperature": Feature("sentinel", "temperature"),
     "network": Feature("sentinel", "net"),
+    "bioreactor": Feature("sentinel", "bioreactor"),
     "microphones": Feature("assistant", "microphones"),
     "ledstrip": Feature("assistant", "ledstrip"),
 }

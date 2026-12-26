@@ -165,7 +165,7 @@ function Status({ device: d }: { device: Device }) {
               <li key={a.agent}>
                 <strong>{AGENT_NAMES[a.agent] ?? partName(a.agent)}</strong>
                 <span className={`badge sev ${(d.online && STATE_CLS[a.state]) || "info"}`}>{a.state}</span>
-                <span className="muted small">{agentDetail(a)}</span>
+                <span className="muted small">{agentDetail(a, d.features)}</span>
               </li>
             ))}
           </ul>

@@ -6,8 +6,8 @@ const W = 300, H = 56, PAD = 5;
 /** One small line without axes. Pointing at it (or the arrow keys) reads the exact values; the line
  * breaks where readings are missing. It starts at zero, or with `span` it shows at least that much
  * around the values. */
-export default function Sparkline({ points, since, until, unit, label, span }: {
-  points: SparkPoint[]; since: number; until: number; unit: string; label: string; span?: number;
+export default function Sparkline({ points, since, until, unit, label, span, digits = 1 }: {
+  points: SparkPoint[]; since: number; until: number; unit: string; label: string; span?: number; digits?: number;
 }) {
   const [at, setAt] = useState<number | null>(null);
   const ref = useRef<HTMLDivElement>(null);
@@ -36,7 +36,7 @@ export default function Sparkline({ points, since, until, unit, label, span }: {
 
   return (
     <div className="spark" ref={ref} tabIndex={0} role="img"
-         aria-label={`${label}: highest ${highest.toFixed(1)}, latest ${points[points.length - 1].value.toFixed(1)} ${unit}`}
+         aria-label={`${label}: highest ${highest.toFixed(digits)}, latest ${points[points.length - 1].value.toFixed(digits)} ${unit}`}
          onPointerMove={(e) => pick(e.clientX)} onPointerDown={(e) => pick(e.clientX)} onPointerLeave={() => setAt(null)}
          onBlur={() => setAt(null)}
          onKeyDown={(e) => { if (e.key === "ArrowLeft") move(-1); else if (e.key === "ArrowRight") move(1); }}>
@@ -48,7 +48,7 @@ export default function Sparkline({ points, since, until, unit, label, span }: {
         <>
           <span className="spark-dot" style={{ left: `${left}%`, top: `${(y(shown.value) / H) * 100}%` }} />
           <span className="spark-tip" style={left > 50 ? { right: `${100 - left}%` } : { left: `${left}%` }} aria-live="polite">
-            <strong>{shown.value.toFixed(1)}</strong> {unit} · {time(shown.ts)}
+            <strong>{shown.value.toFixed(digits)}</strong> {unit} · {time(shown.ts)}
           </span>
         </>
       )}

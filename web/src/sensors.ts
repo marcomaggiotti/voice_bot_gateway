@@ -16,6 +16,8 @@ export const FEATURES = {
   temperature: { name: "Temperature sensor", one: "a temperature sensor", what: "With some sensors also humidity and air pressure",
                  icon: "temperature", software: "sentinel" },
   network: { name: "Network monitor", one: "a network monitor", what: "Finds risky devices on your network", icon: "network", software: "sentinel" },
+  bioreactor: { name: "Pioreactor", one: "a Pioreactor", what: "Cell density, growth, temperature and stirring of your experiments",
+                icon: "flask", software: "sentinel" },
   microphones: { name: "Microphones", one: "microphones", what: "Audio: voice commands and sound alerts", icon: "microphone", software: "assistant" },
   ledstrip: { name: "LED strip", one: "an LED strip", what: "Alarm lights and music colours", icon: "lights", software: "assistant" },
 } satisfies Record<string, FeatureInfo>;
@@ -23,6 +25,9 @@ export type FeatureName = keyof typeof FEATURES;
 export const FEATURE_NAMES = Object.keys(FEATURES) as FeatureName[];
 /** Those that measure something. */
 export type Sensor = Exclude<FeatureName, "ledstrip">;
+
+/** Whether a sentinel sends alerts itself: movements, the air alarm, trouble with the air sensor. */
+export const sendsAlerts = (features: FeatureName[]) => features.includes("camera") || features.includes("air");
 
 /** Other programs of a device, as they report themselves. */
 const PROGRAMS: Record<string, string> = {

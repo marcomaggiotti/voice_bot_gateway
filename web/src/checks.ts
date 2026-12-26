@@ -3,7 +3,7 @@
 import type { AlarmLights, Device, NetSummary, PmAlarm, Problem, SensorAlert, SentinelSettings } from "./api";
 import type { Tab } from "./App";
 import { duration, when } from "./hooks";
-import { FEATURES, FeatureName, partName } from "./sensors";
+import { FEATURES, FeatureName, partName, sendsAlerts } from "./sensors";
 
 export type Level = "critical" | "high" | "medium";
 export type Issue = { id: string; level: Level; text: string; tab: Tab; device?: string };
@@ -18,7 +18,8 @@ export const METRIC = { pm25: "PM2.5", pm10: "PM10" };
 const ORDER: Level[] = ["critical", "high", "medium"];
 /** Where a feature that works is shown. One that does not is explained on the Devices page. */
 const PAGE: Record<FeatureName, Tab> = {
-  camera: "Camera", air: "Air", temperature: "Temperature", network: "Network", microphones: "Microphones", ledstrip: "Camera",
+  camera: "Camera", air: "Air", temperature: "Temperature", network: "Network", bioreactor: "Pioreactor", microphones: "Microphones",
+  ledstrip: "Camera",
 };
 /** Often switched off on purpose, or not urgent. */
 const MINOR = ["ledstrip", "alarm_lights", "music", "update"];
@@ -148,7 +149,7 @@ function deviceChecks(d: Device, now: number, src: Source, add: Add) {
   }
   for (const p of d.problems) if (!d.features.includes(p.part as FeatureName)) problemCheck(d, p, add);
   const alerts = d.agents.find((a) => a.agent === "alerts");
-  if (typeof alerts?.telegram === "string") messageCheck(d, alerts.telegram, add);
+  if (sendsAlerts(d.features) && typeof alerts?.telegram === "string") messageCheck(d, alerts.telegram, add);
 }
 
 /** Something that the device should do but does not. */
@@ -161,7 +162,9 @@ function problemCheck(d: Device, p: Problem, add: Add) {
 }
 
 export const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
-const problemText = (d: Device, p: Problem) => `${partName(p.part)} of ${d.name}: ${p.text}`;
+/** What is wrong; what to do about it, in the sentences after that, is on the Devices page. */
+export const inShort = (p: Problem) => p.text.split(". ")[0];
+const problemText = (d: Device, p: Problem) => `${partName(p.part)} of ${d.name}: ${inShort(p)}`;
 
 /** `telegram`: as the alert agent reports it, "ok", "on", "not set up" or "error: ...". Not being set up may be a choice. */
 function messageCheck(d: Device, telegram: string, add: Add) {

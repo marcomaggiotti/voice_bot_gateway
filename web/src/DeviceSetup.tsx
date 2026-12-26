@@ -26,15 +26,18 @@ export function SetupSteps({ device: d, software, to }: { device: Device; softwa
   const both = d.software.length > 1;
   const second = both && (software === "assistant" || needsProgram(d).length === 1);
   const features = d.features.filter((f) => FEATURES[f]?.software === software);
+  const connect = features.map((f) => CONNECT[f]).filter(Boolean).join(" ");
   return (
     <ol className="steps">
-      <Step title={second ? "Prepare the hardware" : "Prepare the Raspberry Pi"}>
-        <p>{second ? `Use the same Pi as for the ${NAMES[software === "sentinel" ? "assistant" : "sentinel"]}.` : HARDWARE[software]}{" "}
-          {features.map((f) => CONNECT[f]).filter(Boolean).join(" ")} Then log in to the Pi and run the commands below, one after the other.</p>
-      </Step>
+      {features.includes("bioreactor") ? <Step title="Log in to the Pioreactor"><LoginToPioreactor connect={connect} /></Step> : (
+        <Step title={second ? "Prepare the hardware" : "Prepare the Raspberry Pi"}>
+          <p>{second ? `Use the same Pi as for the ${NAMES[software === "sentinel" ? "assistant" : "sentinel"]}.` : HARDWARE[software]}{" "}
+            {connect} Then log in to the Pi and run the commands below, one after the other.</p>
+        </Step>
+      )}
       <Step title="Let it read the program">
         <p>The repository is private, so the Pi needs a key of its own. The second command prints it.</p>
-        <Command>sudo apt install -y git</Command>
+        <Command>{"sudo apt update && sudo apt install -y git"}</Command>
         <Command>{`ssh-keygen -t ed25519 -N "" -C ${quoted(d.name)} -f ~/.ssh/${repo} && cat ~/.ssh/${repo}.pub`}</Command>
         <p>Add the line that starts with <code>ssh-ed25519</code> as a <a href={`https://github.com/${OWNER}/${repo}/settings/keys/new`} target="_blank"
           rel="noopener">deploy key on GitHub</a>, and leave “Allow write access” off.</p>
@@ -61,16 +64,30 @@ const CONNECT: Partial<Record<FeatureName, string>> = {
   microphones: "Connect a ReSpeaker 4-mic array (it needs the seeed-voicecard driver) or a USB microphone, and a speaker.",
 };
 
+function LoginToPioreactor({ connect }: { connect: string }) {
+  return (
+    <>
+      <p>It has a Raspberry Pi of its own: leave its SD card and its software as they are. The sentinel only reads what the Pioreactor measures.
+        Installing keeps the Pi busy for some minutes, so do it between two experiments. {connect}</p>
+      <Command>ssh pioreactor@pioreactor.local</Command>
+      <p className="muted small">If you open the Pioreactor's own page at another address, use that one after the @. The password
+        is <code>raspberry</code>, unless you chose another one.</p>
+      <p>Then run the commands below there, one after the other.</p>
+    </>
+  );
+}
+
 function InstallSentinel({ name, features, to }: { name: string; features: FeatureName[]; to: Addresses }) {
   const cosmos = to.cosmos ? ` --cosmos ${quoted(to.cosmos)}` : "";
+  const oneKey = features.join() === "bioreactor"; // it has no pictures to send to the gateway
   return (
     <>
       <Step title="Install it">
         <Command>{`cd ~/sentinel_sensor_gear && sudo ./deploy/install.sh --name ${quoted(name)}${withParts(features)} --gateway ${quoted(to.gateway)}${cosmos}`}</Command>
-        <p>It asks for two keys, and does not show them while you type:</p>
+        <p>It asks for {oneKey ? "one key, and does not show it" : "two keys, and does not show them"} while you type:</p>
         <ul>
           <li>the primary key of Cosmos DB: Azure portal, your Cosmos DB account, Keys</li>
-          <li>the gateway's key for the sentinels: <code>SENTINEL_DEVICE_KEY</code> in Render, on the gateway's Environment page</li>
+          {!oneKey && <li>the gateway's key for the sentinels: <code>SENTINEL_DEVICE_KEY</code> in Render, on the gateway's Environment page</li>}
         </ul>
       </Step>
       {features.includes("temperature") && <Step title="Connect the temperature sensor"><TemperatureSensor /></Step>}
@@ -135,7 +152,7 @@ export function TemperatureSensor() {
 // The service that does the work of a part: its log says why the part does not work.
 const SERVICE: Record<string, string> = {
   camera: "sentinel-camera", air: "sentinel-air", temperature: "sentinel-temperature", network: "sentinel-net", net: "sentinel-net",
-  sentinel: "sentinel-alerts", alerts: "sentinel-alerts", update: "drago-update",
+  bioreactor: "sentinel-bioreactor", sentinel: "sentinel-alerts", alerts: "sentinel-alerts", update: "drago-update",
 };
 const REPORTS: Record<Software, string> = { sentinel: "sentinel-alerts", assistant: "drago-dashboard" };
 const logOf = (services: string[]) => `journalctl ${services.map((s) => `-u ${s}`).join(" ")} -n 20 --no-pager`;

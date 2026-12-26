@@ -22,6 +22,21 @@ export function Setting({ label, hint, children }: { label: string; hint?: React
   );
 }
 
+/** How far back the pages about a sensor go. */
+export const PERIODS = [{ hours: 24, label: "24 h" }, { hours: 168, label: "7 days" }, { hours: 720, label: "30 days" }];
+export const periodText = (hours: number) => PERIODS.find((p) => p.hours === hours)?.label ?? `${hours} h`;
+
+export function Period({ hours, onChange }: { hours: number; onChange: (hours: number) => void }) {
+  return (
+    <div className="row ranges" role="group" aria-label="Period">
+      {PERIODS.map((p) => (
+        <button key={p.hours} className={p.hours === hours ? "tab active" : "tab"} aria-pressed={p.hours === hours}
+                onClick={() => onChange(p.hours)}>{p.label}</button>
+      ))}
+    </div>
+  );
+}
+
 export type Option<T> = { value: T; label: string };
 
 export function Choice<T extends string | number | boolean>({ options, value, disabled, onChange, children }: {

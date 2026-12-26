@@ -8,6 +8,8 @@
   --accent: #257de0;
   --series-1: #257de0;
   --series-2: #f47230;
+  --series-3: #00b894;
+  --series-4: #f2a600;
   --serious: #f47230;
   --low: #257de0;
   --track: #eef3fa;
@@ -31,6 +33,8 @@
     --accent: #338ced;
     --series-1: #338ced;
     --series-2: #e76624;
+    --series-3: #00a888;
+    --series-4: #d28e05;
     --low: #338ced;
     --track: #1f2a38;
     --good-text: #0aac23;
@@ -440,6 +444,13 @@ code { font-size: .9em; overflow-wrap: anywhere; }
 .remove { display: grid; gap: .6rem; justify-items: start; padding-top: 1rem; border-top: 1px solid var(--border); }
 button.danger { background: var(--critical); }
 details.card > summary + * { margin-top: 1rem; }
+
+/* ---- Pioreactor ---- */
+.bio-filters { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem 1.25rem; }
+.bio-filters label { display: inline-flex; align-items: center; gap: .5rem; min-width: 0; font-size: .9rem; color: var(--text-secondary); }
+.bio-filters select { flex: 1; min-width: 0; max-width: 22rem; }
+.bio-charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+@media (max-width: 900px) { .bio-charts { grid-template-columns: minmax(0, 1fr); } }
 
 /* ---- Embeddings ---- */
 .entry-search { margin: .9rem 0; align-items: end; }

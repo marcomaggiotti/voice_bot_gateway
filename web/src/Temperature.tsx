@@ -1,10 +1,10 @@
 import { useState } from "react";
 import type { ViewProps } from "./App";
 import { Quantity, TemperatureData } from "./api";
-import { usePoll, when } from "./hooks";
+import { Period, periodText } from "./controls";
+import { fixed, usePoll, when } from "./hooks";
 import LineChart from "./LineChart";
 
-const RANGES = [{ hours: 24, label: "24 h" }, { hours: 168, label: "7 days" }, { hours: 720, label: "30 days" }];
 /** `span`: what each chart covers at least. */
 const QUANTITIES: { key: Quantity; name: string; unit: string; digits: number; span: number }[] = [
   { key: "temperature", name: "Temperature", unit: "°C", digits: 1, span: 2 },
@@ -12,7 +12,7 @@ const QUANTITIES: { key: Quantity; name: string; unit: string; digits: number; s
   { key: "pressure", name: "Air pressure", unit: "hPa", digits: 0, span: 4 },
 ];
 type Kind = (typeof QUANTITIES)[number];
-const text = (v: number | null | undefined, k: Kind) => (v == null ? "—" : v.toFixed(k.digits).replace("-", "−"));
+const text = (v: number | null | undefined, k: Kind) => (v == null ? "—" : fixed(v, k.digits));
 
 /** What a temperature sensor measures; humidity and air pressure only if it can. */
 export default function Temperature({ session, onAuthError }: ViewProps) {
@@ -20,17 +20,12 @@ export default function Temperature({ session, onAuthError }: ViewProps) {
   const poll = usePoll<TemperatureData>(session, `/v1/admin/temperature?hours=${hours}`, 60_000, onAuthError);
   const d = poll.data;
   if (!d) return poll.error ? <p className="error">{poll.error}</p> : <p className="muted">Loading…</p>;
-  const label = RANGES.find((r) => r.hours === d.hours)?.label ?? `${d.hours} h`;
+  const label = periodText(d.hours);
   const measured = QUANTITIES.filter((q) => d.summary[q.key]);
   return (
     <div className="stack">
       {poll.error && <p className="error">Could not refresh: {poll.error}</p>}
-      <div className="row ranges" role="group" aria-label="Period">
-        {RANGES.map((r) => (
-          <button key={r.hours} className={r.hours === hours ? "tab active" : "tab"} aria-pressed={r.hours === hours}
-                  onClick={() => setHours(r.hours)}>{r.label}</button>
-        ))}
-      </div>
+      <Period hours={hours} onChange={setHours} />
       <div className={poll.stale ? "stack refreshing" : "stack"}>
         {!measured.length ? (
           <section className="card"><p className="muted">No readings in the last {label}. The first one arrives about 5 minutes after the sensor starts.</p></section>
@@ -71,7 +66,7 @@ function Chart({ d, kind: k, label }: { d: TemperatureData; kind: Kind; label: s
     <section className="card">
       <h2>{k.name} <span className="muted small">{k.unit} · {label}</span></h2>
       {points.length < 2 ? <p className="muted">The line starts with the second reading. One is stored every 5 minutes.</p>
-        : <LineChart points={points} since={d.since} until={d.until} unit={k.unit} digits={k.digits} span={k.span} label={`${k.name} in the last ${label}`} />}
+        : <LineChart lines={[{ name: k.name, points }]} since={d.since} until={d.until} unit={k.unit} digits={k.digits} span={k.span} label={`${k.name} in the last ${label}`} />}
     </section>
   );
 }

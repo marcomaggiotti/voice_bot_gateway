@@ -1,9 +1,9 @@
 import { useState } from "react";
 import type { ViewProps } from "./App";
 import { MicBar, MicData, MicEvent, MicPoint, MicState } from "./api";
+import { Period, periodText } from "./controls";
 import { duration, usePoll, when } from "./hooks";
 
-const RANGES = [{ hours: 24, label: "24 h" }, { hours: 168, label: "7 days" }, { hours: 720, label: "30 days" }];
 const SHORT_LIST = 15;
 const SILENT_AFTER = 180; // seconds without a report; one comes every minute
 const QUIETEST = -90; // where the level bars and the loudness chart start, in dB
@@ -53,17 +53,12 @@ export default function Microphones({ session, onAuthError }: ViewProps) {
   const poll = usePoll<MicData>(session, micPath(hours), 30_000, onAuthError);
   const d = poll.data;
   if (!d) return poll.error ? <p className="error">{poll.error}</p> : <p className="muted">Loading…</p>;
-  const label = RANGES.find((r) => r.hours === d.hours)?.label ?? `${d.hours} h`;
+  const label = periodText(d.hours);
   return (
     <div className="stack">
       {poll.error && <p className="error">Could not refresh: {poll.error}</p>}
       <Status d={d} />
-      <div className="row ranges" role="group" aria-label="Period">
-        {RANGES.map((r) => (
-          <button key={r.hours} className={r.hours === hours ? "tab active" : "tab"} aria-pressed={r.hours === hours}
-                  onClick={() => setHours(r.hours)}>{r.label}</button>
-        ))}
-      </div>
+      <Period hours={hours} onChange={setHours} />
       <div className={poll.stale ? "stack refreshing" : "stack"}>
         <Tiles d={d} label={label} />
         <div className="split">
