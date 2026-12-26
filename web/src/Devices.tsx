@@ -5,7 +5,7 @@ import { AGENT_NAMES, STATE_CLS, agentDetail } from "./Air";
 import { Device, DeviceList, noReport } from "./api";
 import { ago, duration } from "./hooks";
 import { SENSORS } from "./sensors";
-import { healthIssues } from "./updates";
+import { healthIssues } from "./checks";
 
 const isoOf = (ts: number) => new Date(ts * 1000).toISOString();
 const KIND = { sentinel: "Sentinel", assistant: "Voice assistant" };

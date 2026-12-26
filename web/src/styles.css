@@ -309,9 +309,23 @@ select {
 .status-line.high { border-left-color: var(--serious); }
 .status-line.critical { border-left-color: var(--critical); }
 .status-line h2, .status-line p { margin: 0; }
-.status-line ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: .5rem; }
-.status-line .badge { white-space: normal; font-size: .85rem; padding: .25rem .7rem; }
+.status-head { display: flex; gap: .5rem 1rem; align-items: center; justify-content: space-between; }
+.status-head button { flex: none; padding: .3rem .7rem; font-size: .85rem; display: inline-flex; align-items: center; gap: .45rem; }
+.chevron { width: .45rem; height: .45rem; border: solid currentColor; border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(45deg); }
+[aria-expanded="true"] > .chevron { transform: translateY(2px) rotate(225deg); }
+.status-line .issues { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: .5rem; }
+.status-line .issues .badge { white-space: normal; font-size: .85rem; padding: .25rem .7rem; }
 .status-line a { text-decoration: none; }
+.all-checks:not([hidden]) { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr)); gap: 1rem 2rem;
+  border-top: 1px solid var(--border); padding-top: .8rem; margin-top: .3rem; }
+.all-checks h3 { margin: 0 0 .2rem; overflow-wrap: anywhere; }
+.all-checks ul { list-style: none; margin: 0; padding: 0; }
+.all-checks li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .1rem .75rem; align-items: baseline; padding: .4rem 0;
+  border-top: 1px solid var(--border); font-size: .9rem; overflow-wrap: anywhere; }
+.all-checks li > .muted { grid-column: 1 / -1; }
+.all-checks .option { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); }
+.all-checks .option > .small { text-align: right; }
+.all-checks a:hover { text-decoration: underline; }
 .status-line a:hover .badge { background: var(--surface-0); }
 .overview { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 1rem; align-items: start; }
 @media (max-width: 1150px) { .overview { grid-template-columns: minmax(0, 1fr); } }
