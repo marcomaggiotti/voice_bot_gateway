@@ -44,6 +44,10 @@ def _iso(ts: float | None) -> str | None:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts)) if ts else None
 
 
+def strip_view(name: str, seen: float, now: float) -> dict:
+    return {"name": name, "seen": _iso(seen), "away": now - seen > STRIP_AWAY_SECONDS}
+
+
 class AlarmLights:
     def __init__(self, clock: Callable[[], float] = time.time):
         self.clock = clock
@@ -121,7 +125,7 @@ class AlarmLights:
         if last and not last.get("ended") and self.until <= now:
             last["ended"] = _iso(self.until)
         return {"seq": self.seq, "alarm": self.alarm_view(), "last": last,
-                "strips": [{"name": name, "seen": _iso(seen), "away": now - seen > STRIP_AWAY_SECONDS}
+                "strips": [strip_view(name, seen, now)
                            for name, seen in sorted(self.strips.items(), key=lambda kv: -kv[1])]}
 
     async def wait(self, after: int | None, timeout: float) -> dict:

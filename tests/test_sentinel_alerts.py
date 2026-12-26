@@ -395,6 +395,27 @@ def test_settings_reach_the_pi_once_and_quick_edits_are_merged(sentinel_app):
     assert r.status_code == 502 and "read-write key" in r.json()["detail"]
 
 
+def test_a_pi_with_a_wrong_clock_is_online_all_the_same(sentinel_app):
+    client, cosmos, _ = sentinel_app
+    now = int(time.time())
+    status = {"id": "sentinel-pi-status", "type": "pi_status", "ts": now - 90000, "_ts": now - 20, "alerts": {}}
+    cosmos.docs["sentinel-pi-status"] = status
+    view = client.get("/v1/admin/sentinel/settings", headers=ADMIN).json()
+    assert view["online"] and view["status_ts"] == now - 20
+    status["_ts"] = now - 600
+    assert not client.get("/v1/admin/sentinel/settings", headers=ADMIN).json()["online"]
+
+
+def test_the_options_of_a_device_are_no_camera_setting(sentinel_app):
+    client, cosmos, _ = sentinel_app
+    cosmos.docs["sentinel-pi-cmd-settings"] = {"rev": 5, "values": {"features": ["camera"]}, "ts": 1}
+    view = client.get("/v1/admin/sentinel/settings", headers=ADMIN).json()
+    assert view["pending"] is None and view["pending_since"] is None
+    client.put("/v1/admin/sentinel/settings", json={"armed": False}, headers=ADMIN)
+    assert cosmos.docs["sentinel-pi-cmd-settings"]["values"] == {"features": ["camera"], "armed": False}, "both arrive"
+    assert client.get("/v1/admin/sentinel/settings", headers=ADMIN).json()["pending"] == {"armed": False}
+
+
 def test_lights_settings_stay_on_the_gateway(sentinel_app):
     client, cosmos, _ = sentinel_app
     cosmos.docs["sentinel-pi-cmd-settings"] = {"rev": 5, "values": {"lights_minutes": 9, "armed": True}}  # an old one

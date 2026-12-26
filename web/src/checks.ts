@@ -1,8 +1,9 @@
 // What the Overview checks, and what of it needs attention. One list for both, so the headline and
 // the list under it cannot disagree. Plain functions of the gateway's answers; null = no answer.
-import type { AlarmLights, Device, NetSummary, PiAgent, PmAlarm, SensorAlert, SentinelSettings } from "./api";
+import type { AlarmLights, Device, NetSummary, PmAlarm, Problem, SensorAlert, SentinelSettings } from "./api";
 import type { Tab } from "./App";
 import { duration, when } from "./hooks";
+import { FEATURES, FeatureName, partName } from "./sensors";
 
 export type Level = "critical" | "high" | "medium";
 export type Issue = { id: string; level: Level; text: string; tab: Tab; device?: string };
@@ -15,13 +16,12 @@ export type Option = { name: string; value: string; tab: Tab; device?: string };
 
 export const METRIC = { pm25: "PM2.5", pm10: "PM10" };
 const ORDER: Level[] = ["critical", "high", "medium"];
-/** The programs whose failure matters: "<device> has a problem with ..." The air sensor has its own checks. */
-const PROGRAMS: Record<string, { name: string; what: string; tab: Tab }> = {
-  camera: { name: "Camera", what: "its camera", tab: "Camera" },
-  net: { name: "Network monitor", what: "watching the network", tab: "Network" },
-  alerts: { name: "Sending alerts", what: "sending alerts", tab: "Devices" },
-  microphones: { name: "Microphones", what: "its microphones", tab: "Microphones" },
+/** Where a feature that works is shown. One that does not is explained on the Devices page. */
+const PAGE: Record<FeatureName, Tab> = {
+  camera: "Camera", air: "Air", temperature: "Temperature", network: "Network", microphones: "Microphones", ledstrip: "Camera",
 };
+/** Often switched off on purpose, or not urgent. */
+const MINOR = ["ledstrip", "alarm_lights", "music", "update"];
 const HOT = 80, DISK_LOW = 10, WIFI_WEAK = -75;
 const NO_ANSWER = "No answer from the gateway yet";
 
@@ -37,6 +37,19 @@ export function healthIssues({ name, health: h }: Device): string[] {
   return list;
 }
 
+/** How a device is doing, in a few words. */
+export function stateOf(d: Device): { cls: Level | "good" | "info"; text: string } {
+  const has = (kind: Problem["kind"]) => d.problems.some((p) => p.kind === kind);
+  if (d.online) {
+    if (has("fault") || d.refused || healthIssues(d).length) return { cls: "medium", text: "Online, with a problem" };
+    return has("setup") ? { cls: "info", text: "Online, not complete" } : { cls: "good", text: "Online" };
+  }
+  if (d.refused) return { cls: "high", text: "Key not accepted" };
+  if (d.retired) return { cls: "info", text: "Not in use" };
+  if (!d.ts && !d.strip) return { cls: "info", text: "Not set up yet" };
+  return { cls: d.watch ? "critical" : "info", text: "Offline" };
+}
+
 /** When the air agent last delivered a reading, and whether that is too long ago. Both times are the
  * Pi's own clock. It also notices an agent that hangs or was stopped: it then says nothing itself. */
 export function airReadings(d: Device): { last: number | null; late: boolean } {
@@ -45,7 +58,8 @@ export function airReadings(d: Device): { last: number | null; late: boolean } {
   const since = last ?? seconds(agent?.updated); // none since the agent started
   const { publish_seconds = 60, working_period_min = 0 } = d.collection ?? {};
   const allowed = 300 + 2 * (publish_seconds + working_period_min * 60);
-  return { last, late: since != null && d.ts != null && d.ts - since > allowed };
+  const now = d.clock ?? d.ts;
+  return { last, late: agent?.state !== "off" && since != null && now != null && now - since > allowed };
 }
 
 export type Source = {
@@ -65,7 +79,10 @@ export function runChecks(now: number, src: Source): Check[] {
     checks.push({ ...check, state: worst ?? state, issues: issues.map((i) => ({ ...i, tab, device })) });
   };
   const devices = (src.devices ?? []).filter((d) => !d.retired);
-  if (!src.devices) add({ id: "devices", group: "Raspberry Pis", name: "Raspberry Pis", detail: NO_ANSWER, tab: "Devices" }, [], "unknown");
+  if (!devices.length) {
+    add({ id: "devices", group: "Devices", name: "Devices", detail: src.devices ? "None yet" : NO_ANSWER, tab: "Devices" }, [],
+      src.devices ? "off" : "unknown");
+  }
   for (const d of devices) deviceChecks(d, now, src, add);
   if (!devices.some((d) => d.name === src.airDevice)) {
     // The list of devices is missing or incomplete; what the sensor's guard reported still counts.
@@ -74,7 +91,7 @@ export function runChecks(now: number, src: Source): Check[] {
   }
 
   const active = src.alarms?.filter((a) => a.active) ?? [];
-  if (active.length || !src.devices || devices.some((d) => d.agents.some((a) => a.agent === "air"))) {
+  if (active.length || !src.devices || devices.some((d) => d.features.includes("air"))) {
     add({ id: "pm", group: "Home", name: "Air quality", tab: "Air",
           detail: !src.alarms ? NO_ANSWER : active.length ? "Above your limit" : "No alarm going on" },
       active.map((a) => ({ id: a.id, level: "high", text: `${METRIC[a.metric]} is above your limit: ${a.value} µg/m³, limit ${a.threshold}` })),
@@ -93,7 +110,7 @@ export function runChecks(now: number, src: Source): Check[] {
         detail: !src.lights ? NO_ANSWER : src.lights.alarm ? "Flashing" : strips ? "Connected, not flashing" : "No LED strip connected" },
     src.lights?.alarm ? [{ id: "lights", level: "critical", text: "The alarm lights are flashing" }] : [],
     !src.lights ? "unknown" : strips ? "good" : "off");
-  add({ id: "telegram", group: "Home", name: "Message when a Pi goes offline", tab: "Camera",
+  add({ id: "telegram", group: "Home", name: "Message when a device goes offline", tab: "Devices",
         detail: src.gatewayTelegram == null ? NO_ANSWER : src.gatewayTelegram ? "Telegram is set up on the gateway" : "Not sent: Telegram is not set up on the gateway" },
     [], src.gatewayTelegram == null ? "unknown" : src.gatewayTelegram ? "good" : "off");
   return checks;
@@ -103,33 +120,48 @@ type Add = (check: Omit<Check, "issues" | "state">, issues: Omit<Issue, "tab" | 
 
 function deviceChecks(d: Device, now: number, src: Source, add: Add) {
   const at = { group: d.name, device: d.name };
-  // The sentinels have to be on all the time; the voice assistant may be switched off.
-  const sentinel = d.kind === "sentinel";
+  const reporting: Omit<Issue, "tab" | "device">[] = d.refused
+    ? [{ id: `key-${d.name}`, level: "high", text: `${d.name} cannot report: the gateway does not accept its key` }]
+    : !d.online && d.ts && d.watch
+      ? [{ id: `offline-${d.name}`, level: "critical", text: `${d.name} is offline: nothing from it for ${minutes(d.ts, now)}` }] : [];
+  add({ ...at, id: `online-${d.name}`, name: "Reporting", tab: "Devices",
+        detail: d.refused ? "It tries to, with a wrong key" : d.ts ? `Last report ${when(d.ts)}`
+          : d.online ? "Its LED strip is connected" : "Not set up yet: it has never reported" }, reporting, d.online ? "good" : "off");
   if (!d.online) {
-    const text = d.ts ? `${d.name} is offline: nothing from it for ${minutes(d.ts, now)}` : `No report from a Pi called "${d.name}"`;
-    const alone = !src.devices!.some((o) => o.kind === "sentinel" && !o.retired && o.ts);
-    add({ ...at, id: `online-${d.name}`, name: "Reporting", tab: "Devices", detail: d.ts ? `Last report ${when(d.ts)}` : "Never reported" },
-      sentinel && d.ts ? [{ id: `offline-${d.name}`, level: "critical", text }]
-        : sentinel && alone ? [{ id: "never", level: "medium", text }] : [], "off");
-    if (d.name === src.airDevice) airChecks(d, src, add);
+    if (d.ts && d.name === src.airDevice) airChecks(d, src, add);
     if (d.ts) add({ ...at, id: `rest-${d.name}`, name: "Its sensors and programs", tab: "Devices", detail: "Not known while it is offline" }, [], "unknown");
     return; // its last words about itself are old news
   }
-  add({ ...at, id: `online-${d.name}`, name: "Reporting", tab: "Devices", detail: d.ts ? `Last report ${when(d.ts)}` : "Its LED strip is connected" }, []);
   const facts = healthFacts(d);
   if (facts) {
     add({ ...at, id: `health-${d.name}`, name: "Power, heat and disk", tab: "Devices", detail: facts },
       healthIssues(d).map((text, i) => ({ id: `health-${d.name}-${i}`, level: "medium", text })));
   }
-  airChecks(d, src, add);
-  for (const a of d.agents) {
-    const known = PROGRAMS[a.agent];
-    if (known) add({ ...at, id: `agent-${d.name}-${a.agent}`, name: known.name, tab: known.tab, detail: programDetail(a) },
-      a.state === "error" ? [{ id: `agent-${d.name}-${a.agent}`, level: "high", text: `${d.name} has a problem with ${known.what}` }] : [],
-      a.state === "running" ? "good" : "off");
-    if (a.agent === "alerts" && typeof a.telegram === "string") messageCheck(d, a.telegram, add);
+  for (const f of d.features) {
+    const program = d.problems.find((p) => p.part === FEATURES[f]?.software); // it runs the feature
+    const problem = d.problems.find((p) => p.part === f);
+    if (program) {
+      add({ ...at, id: `part-${d.name}-${f}`, name: partName(f), tab: "Devices", detail: `Not known, because of the ${partName(program.part).toLowerCase()}` }, [], "unknown");
+    } else if (f === "air") airChecks(d, src, add);
+    else if (problem) problemCheck(d, problem, add);
+    else add({ ...at, id: `part-${d.name}-${f}`, name: partName(f), tab: PAGE[f] ?? "Devices", detail: "Running" }, []);
   }
+  for (const p of d.problems) if (!d.features.includes(p.part as FeatureName)) problemCheck(d, p, add);
+  const alerts = d.agents.find((a) => a.agent === "alerts");
+  if (typeof alerts?.telegram === "string") messageCheck(d, alerts.telegram, add);
 }
+
+/** Something that the device should do but does not. */
+function problemCheck(d: Device, p: Problem, add: Add) {
+  const level: Level = MINOR.includes(p.part) ? "medium" : "high";
+  const id = `part-${d.name}-${p.part}`;
+  const failed = p.kind === "fault";
+  add({ id, group: d.name, device: d.name, name: partName(p.part), tab: "Devices", detail: sentence(p.text) },
+    failed && d.watch ? [{ id, level, text: problemText(d, p) }] : [], failed ? level : p.kind === "setup" ? "off" : "unknown");
+}
+
+export const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+const problemText = (d: Device, p: Problem) => `${partName(p.part)} of ${d.name}: ${p.text}`;
 
 /** `telegram`: as the alert agent reports it, "ok", "on", "not set up" or "error: ...". Not being set up may be a choice. */
 function messageCheck(d: Device, telegram: string, add: Add) {
@@ -146,28 +178,24 @@ const sensorIssues = (src: Source): Omit<Issue, "tab" | "device">[] =>
 function airChecks(d: Device, src: Source, add: Add) {
   const at = { group: d.name, device: d.name };
   const agent = d.agents.find((a) => a.agent === "air");
+  const failed = d.problems.find((p) => p.part === "air");
   const problem = d.online && agent?.sensor_problem ? String(agent.sensor_problem) : null;
   let issues = d.name === src.airDevice ? sensorIssues(src) : [];
   if (!issues.length && problem) issues = [{ id: `sensor-${d.name}`, level: "high", text: `Air sensor of ${d.name}: ${problem}` }];
-  if (!issues.length && d.online && agent?.state === "error") {
-    issues = [{ id: `agent-${d.name}-air`, level: "high", text: `${d.name} has a problem with its air sensor` }];
+  if (!issues.length && failed) {
+    problemCheck(d, failed, add);
+  } else if (issues.length || d.online) {
+    // What the guard reports is listed on the Camera page.
+    add({ ...at, id: `air-${d.name}`, name: "Air sensor", tab: issues.length ? "Camera" : "Air",
+          detail: problem ? sentence(problem) : issues.length ? "It reported a problem" : "Connected, no problem reported" }, issues);
   }
-  if (issues.length || (agent && d.online)) {
-    // What the guard reports is listed on the Camera page, an agent's error on the Air page.
-    const tab: Tab = issues.length && !issues[0].id.startsWith("agent-") ? "Camera" : "Air";
-    add({ ...at, id: `air-${d.name}`, name: "Air sensor", tab, detail: problem ?? (agent?.state === "error" ? programDetail(agent) : issues.length ? "It reported a problem" : "Connected, no problem reported") }, issues);
-  }
-  if (!agent || !d.online) return;
+  if (!agent || agent.state === "off" || !d.online) return;
   const { last, late } = airReadings(d);
   add({ ...at, id: `readings-${d.name}`, name: "Air readings", tab: "Air",
-        detail: `${last ? `Last one stored ${when(last)}` : "None since its program started"}${late && issues.length ? ", because of the sensor problem" : ""}` },
-    late && !issues.length ? [{ id: `late-${d.name}`, level: "high",
-      text: last ? `No air readings from ${d.name} for ${minutes(last, d.ts!)}` : `No air readings from ${d.name} since its program started` }] : [],
+        detail: `${last ? `Last one stored ${when(last)}` : "None since its program started"}${late && (issues.length || failed) ? ", because of the sensor problem" : ""}` },
+    late && d.watch && !issues.length && !failed ? [{ id: `late-${d.name}`, level: "high",
+      text: last ? `No air readings from ${d.name} for ${minutes(last, d.clock ?? d.ts!)}` : `No air readings from ${d.name} since its program started` }] : [],
     late ? "high" : "good");
-}
-
-function programDetail(a: PiAgent): string {
-  return a.state === "error" ? `Failed: ${a.last_error || "no reason given"}` : a.state === "running" ? "Running" : `Not running (${a.state})`;
 }
 
 function healthFacts({ health: h }: Device): string {

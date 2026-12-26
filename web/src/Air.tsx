@@ -328,15 +328,23 @@ function every(seconds: number) {
   return seconds === 3600 ? "hour" : `${seconds / 3600} hours`;
 }
 
-export const STATE_CLS: Record<string, string> = { running: "good", error: "critical", stopped: "medium", starting: "medium" };
+export const STATE_CLS: Record<string, string> = { running: "good", error: "critical", stopped: "medium", starting: "medium", off: "info" };
 export const AGENT_NAMES: Record<string, string> = {
-  air: "Air quality (SDS011)", camera: "Camera", net: "Network sentinel", alerts: "Alerts (Telegram, gateway)",
+  air: "Air quality (SDS011)", camera: "Camera", temperature: "Temperature", net: "Network sentinel", alerts: "Alerts (Telegram, gateway)",
 };
 
 export function agentDetail(a: PiAgent): string {
+  if (a.state === "off") return "switched off in the options of this device";
   const bits: string[] = [];
   if (a.agent === "air") {
     if (a.sensor_problem) bits.push(`sensor problem: ${a.sensor_problem}`);
+    if (a.cosmos) bits.push(`Cosmos DB: ${a.cosmos}`);
+    if (a.outbox) bits.push(`${a.outbox} readings waiting to upload`);
+  }
+  if (a.agent === "temperature") {
+    const latest = a.latest as { temperature?: number } | undefined;
+    if (a.sensor) bits.push(String(a.sensor));
+    if (latest?.temperature != null) bits.push(`${latest.temperature.toFixed(1)} °C`);
     if (a.cosmos) bits.push(`Cosmos DB: ${a.cosmos}`);
     if (a.outbox) bits.push(`${a.outbox} readings waiting to upload`);
   }

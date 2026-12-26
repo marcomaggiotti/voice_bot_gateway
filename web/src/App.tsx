@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { DeviceList, Session, loadSession, saveSession } from "./api";
+import { DeviceList, Session, complete as completed, loadSession, saveSession } from "./api";
 import DevicePicker from "./DevicePicker";
 import Icon, { IconName } from "./Icon";
 import Login from "./Login";
@@ -10,13 +10,14 @@ import SettingsView from "./SettingsView";
 import Knowledge from "./Knowledge";
 import Ask from "./Ask";
 import Air from "./Air";
+import Temperature from "./Temperature";
 import Network from "./Network";
 import Camera from "./Camera";
 import Devices from "./Devices";
 import Microphones from "./Microphones";
 import Embeddings from "./Embeddings";
 import { Poll, usePoll } from "./hooks";
-import { SENSORS, Sensor, preferred, remember, withSensor } from "./sensors";
+import { FEATURES, NEW_DEVICE, Sensor, preferred, remember, withSensor } from "./sensors";
 
 /** What it takes to ask the gateway something. */
 export type Access = { session: Session; onAuthError: () => void };
@@ -33,6 +34,7 @@ const PAGES = {
   Devices: { icon: "pi", view: Devices },
   Camera: { icon: "camera", view: Camera, sensor: "camera" },
   Air: { icon: "air", view: Air, sensor: "air" },
+  Temperature: { icon: "temperature", view: Temperature, sensor: "temperature" },
   Network: { icon: "network", view: Network, sensor: "network" },
   Microphones: { icon: "microphone", view: Microphones, sensor: "microphones" },
   Activity: { icon: "activity", view: Activity },
@@ -49,7 +51,7 @@ export const sensorTab = (sensor: Sensor) => TABS.find((t) => pageOf(t).sensor =
 
 const GROUPS: { title: string | null; tabs: Tab[] }[] = [
   { title: null, tabs: ["Overview"] },
-  { title: "Home", tabs: ["Devices", "Camera", "Air", "Network", "Microphones"] },
+  { title: "Home", tabs: ["Devices", "Camera", "Air", "Temperature", "Network", "Microphones"] },
   { title: "Assistant", tabs: ["Activity", "Ask", "Transit", "Knowledge", "Embeddings"] },
   { title: null, tabs: ["Settings"] },
 ];
@@ -72,7 +74,7 @@ function useRoute() {
   useEffect(() => {
     const follow = () => {
       const next = routeOf(location.hash);
-      if (next.device) remember(next.device);
+      if (next.device && next.device !== NEW_DEVICE) remember(next.device);
       setRoute(next);
     };
     follow(); // opened from a bookmark: the other pages then show that device too
@@ -102,7 +104,9 @@ function Dashboard({ session, logout }: { session: Session; logout: () => void }
   const { tab, device } = route;
   const { view: View, sensor } = pageOf(tab);
   const listed = sensor || tab === "Overview" || tab === "Devices";
-  const devices = usePoll<DeviceList>(session, listed ? "/v1/admin/devices" : null, 30_000, logout);
+  const poll = usePoll<DeviceList>(session, listed ? "/v1/admin/devices" : null, 30_000, logout);
+  const list = useMemo(() => poll.data && completed(poll.data), [poll.data]);
+  const devices = { ...poll, data: list };
   const props: ViewProps = { session, onAuthError: logout, devices, device };
 
   return (
@@ -150,6 +154,7 @@ function SensorPage({ tab, sensor, view: View, complete, ...props }: ViewProps &
 
   const loading = !device && !devices.data && !devices.error;
   const none = !device && options?.length === 0;
+  const chosen = options?.find((d) => d.name === device);
   return (
     <>
       <div className="page-head">
@@ -158,17 +163,30 @@ function SensorPage({ tab, sensor, view: View, complete, ...props }: ViewProps &
       </div>
       {loading ? <p className="muted">Loading…</p>
         : none ? <NoDevice sensor={sensor} />
+        : chosen && !chosen.ts ? <NotSetUp device={chosen.name} />
         : <View key={device} {...props} session={scoped} device={device} />}
     </>
+  );
+}
+
+/** For a device that was added but never reported: its page would only show controls without effect. */
+function NotSetUp({ device }: { device: string }) {
+  return (
+    <section className="card">
+      <h2>{device} has not reported yet</h2>
+      <p className="muted">Its data appears here as soon as it does. <a href={href("Devices", device)}>Show how to set it up</a></p>
+    </section>
   );
 }
 
 function NoDevice({ sensor }: { sensor: Sensor }) {
   return (
     <section className="card">
-      <h2>No device with {SENSORS[sensor].one} yet</h2>
-      <p className="muted">A Raspberry Pi can be chosen here as soon as it reports one. <a href={href("Devices")}>Devices</a> shows
-        every Pi the gateway has heard from.</p>
+      <h2>No device with {FEATURES[sensor].one} yet</h2>
+      <p className="muted">
+        <a href={href("Devices", NEW_DEVICE)}>Add a device</a> that has {sensor === "microphones" ? "them" : "one"}, or switch it on in the options of one
+        that you already have, under <a href={href("Devices")}>Devices</a>.
+      </p>
     </section>
   );
 }

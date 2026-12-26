@@ -7,6 +7,7 @@ import type { IconName } from "./Icon";
 import type { Tab } from "./App";
 import { describe, isAlert } from "./Microphones";
 import { Level, METRIC, minutes } from "./checks";
+import { partsText } from "./sensors";
 
 export type Update = {
   id: string; ts: number; icon: IconName; title: string; detail?: string; level?: Level | "good"; tab: Tab; device?: string;
@@ -17,11 +18,10 @@ const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 const EVENT_LEVEL: Partial<Record<Severity, Level>> = { critical: "critical", high: "high", medium: "medium" };
 
-/** Everything that happened, newest first. Movements in a row are one line, or they hide the rest.
- * `sentinel`: the Pi that the outages are of. */
+/** Everything that happened, newest first. Movements in a row are one line, or they hide the rest. */
 export function latestUpdates(src: {
   motions: MotionAlert[]; alarms: PmAlarm[]; sensor: SensorAlert[]; outages: Outage[]; events: NetEvent[]; requests: RequestLog[];
-  sentinel?: string; mics?: { device: string; events: MicEvent[] };
+  mics?: { device: string; events: MicEvent[] };
 }, limit: number): Update[] {
   const items: (Update & { movement?: MotionAlert })[] = [];
   for (const m of src.motions) items.push({ id: m.id, ts: m.ts, icon: "camera", title: "Movement", tab: "Camera", thumb: m.thumb_url, movement: m });
@@ -34,10 +34,11 @@ export function latestUpdates(src: {
     items.push({ id: `${a.id}-start`, ts: a.start, icon: "air", title: "Air sensor problem", detail: upper(a.label), level: "high", tab: "Camera" });
     if (a.end) items.push({ id: `${a.id}-end`, ts: a.end, icon: "air", title: "Air sensor works again", detail: `After ${minutes(a.start, a.end)}`, level: "good", tab: "Camera" });
   }
-  const pi = { icon: "pi", tab: "Devices", device: src.sentinel } as const;
   for (const o of src.outages) {
-    items.push({ ...pi, id: `${o.id}-start`, ts: o.start, title: "Pi offline", detail: src.sentinel, level: "critical" });
-    if (o.end) items.push({ ...pi, id: `${o.id}-end`, ts: o.end, title: "Pi back online", detail: `After ${minutes(o.start, o.end)}`, level: "good" });
+    const pi = { icon: "pi", tab: "Devices", device: o.deviceId } as const;
+    const what = o.parts ? `${partsText(o.parts)} of ${o.deviceId}` : o.deviceId;
+    items.push({ ...pi, id: `${o.id}-start`, ts: o.start, title: o.parts ? "Not working" : "Device offline", detail: what, level: o.parts ? "high" : "critical" });
+    if (o.end) items.push({ ...pi, id: `${o.id}-end`, ts: o.end, title: o.parts ? "Works again" : "Back online", detail: `${what}, after ${minutes(o.start, o.end)}`, level: "good" });
   }
   src.events.forEach((e, i) => {
     if (e.severity !== "info") items.push({ id: `event-${e.ts}-${i}`, ts: e.ts, icon: "network", title: "Network", detail: e.message, level: EVENT_LEVEL[e.severity], tab: "Network" });

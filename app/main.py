@@ -23,10 +23,15 @@ Dashboard endpoints (X-API-Key: ADMIN_API_KEY)
   GET  /v1/admin/transit         live departures from the home stop + disruptions
   GET  /v1/admin/knowledge       qdrant-manager collections
   GET  /v1/admin/knowledge/...   what is stored: documents, entries (search), one entry's embedding
-  GET  /v1/admin/devices         the Raspberry Pis, the sensors of each and how it is doing
+  GET  /v1/admin/devices         the Raspberry Pis, the options of each and how it is doing
+  POST /v1/admin/devices         {"name", "features": ["camera", "air", ...]} add a device
+  PUT/DELETE /v1/admin/devices/{name}   change its options, or whether it is watched; remove it
+  GET  /v1/admin/devices/outages when devices were offline or a part of them did not work, and
+                                 whether Telegram is set up; POST .../outages/test sends a message
   PUT  /v1/devices/{name}/status a Pi reports how it is doing
   PUT  /v1/devices/{name}/microphones  and what its microphones do: loudness, commands, alerts
   GET  /v1/admin/microphones?device=&hours=&tz=  their state, activity and statistics
+  GET  /v1/admin/temperature?device=&hours=  the readings of a sentinel's temperature sensor
 Everything below about a sentinel, /v1/air included, takes ?device=<name>; without it, it is
 about AIR_DEVICE_ID.
   GET  /v1/admin/sentinel        the Raspberry Pi sentinel: agents, collection frequency,
@@ -36,8 +41,6 @@ about AIR_DEVICE_ID.
   GET  /v1/admin/sentinel/alerts/{id}/image?variant=full|thumb   a photo (key or signed URL)
   GET  /v1/admin/sentinel/alarms         PM2.5 / PM10 alarms, with the photo of each start
   GET  /v1/admin/sentinel/sensor-alerts  the air sensor unplugged, swapped, silent..., with photos
-  GET  /v1/admin/sentinel/outages        when the Pi was offline, and whether Telegram is set up
-  POST /v1/admin/sentinel/outages/test   send a Telegram test message
   GET/PUT /v1/admin/sentinel/settings    alert settings, PM alarm thresholds, camera mode,
                                          collection frequency (sent to the Pi via Cosmos DB)
   POST /v1/admin/sentinel/live           {"seconds": 90} start or extend the live view; 0 stops
@@ -92,7 +95,9 @@ from app.agents import Orchestrator
 from app.config import Settings, get_settings
 from app.memory import ConversationMemory
 from app.runtime import RuntimeSettings
-from app.tools import air, alarm_lights, devices, knowledge, live, microphones, music, pi_watch, sentinel, transit
+from app.tools import (
+    air, alarm_lights, devices, knowledge, live, microphones, music, pi_watch, registry, sentinel, temperature, transit,
+)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log = logging.getLogger("gateway")
@@ -119,11 +124,12 @@ async def lifespan(app: FastAPI):
     app.state.air_rows = OrderedDict()
     app.state.live = live.LiveFrames()
     app.state.microphones = microphones.Microphones()
+    app.state.temperatures = temperature.Temperatures()
     app.state.media = None
     app.state.music = music.NowPlaying()
     app.state.music_styles = music.Classifier()
-    app.state.alarm_lights = alarm_lights.AlarmLights()
-    app.state.devices = devices.Reports()
+    lights = app.state.alarm_lights = alarm_lights.AlarmLights()
+    home = app.state.devices = devices.Devices(lambda: lights.strips)
     app.state.lights_settings = dict(alarm_lights.DEFAULTS)  # the last ones read
     app.state.orchestrator = Orchestrator(
         settings, openai, http,
@@ -131,8 +137,7 @@ async def lifespan(app: FastAPI):
     )
     # Wake the knowledge base early in case it is a sleeping free instance.
     warm = asyncio.create_task(knowledge.warm(http, settings.qdrant_manager_url))
-    lights = app.state.alarm_lights
-    watch = asyncio.create_task(pi_watch.HomeWatch(settings, http, lambda: lights.view()["strips"]).run())
+    watch = asyncio.create_task(pi_watch.HomeWatch(settings, http, lambda: home.look(http, settings)).run())
     yield
     watch.cancel()
     warm.cancel()
@@ -144,7 +149,7 @@ app = FastAPI(title="Voice Bot Gateway", version="1.1.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[o.strip() for o in get_settings().cors_allow_origins.split(",") if o.strip()],
-    allow_methods=["GET", "POST", "PUT"],
+    allow_methods=["GET", "POST", "PUT", "DELETE"],
     allow_headers=["X-API-Key", "Content-Type"],
     expose_headers=["X-Agent", "X-Transcript", "X-Answer", "X-Session-Id", "X-Frame-Seq", "X-Frame-Time"],
 )
@@ -485,8 +490,8 @@ class DeviceHealth(BaseModel):
 class DevicePart(BaseModel):
     model_config = ConfigDict(extra="ignore")
     agent: str = Field(max_length=40, description="a sensor's program is named in app/tools/devices.py")
-    state: Literal["running", "error", "stopped"]
-    last_error: str | None = Field(default=None, max_length=300)
+    state: Literal["running", "starting", "error", "stopped"]
+    last_error: str | None = Field(default=None, max_length=300, description="why it does not work")
     detail: str | None = Field(default=None, max_length=200, description="shown next to the state")
 
 
@@ -497,11 +502,26 @@ class DeviceStatus(BaseModel):
     strip: str | None = Field(default=None, max_length=64, description="the name its LED strip checks in with")
 
 
-@app.put("/v1/devices/{name}/status", dependencies=[Auth])
-async def report_device(
-    request: Request, body: DeviceStatus, name: str = PathParam(max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
-) -> dict:
-    """A Pi at home says how it is doing (the voice assistant does, every minute)."""
+# Also part of Cosmos DB ids and of the addresses that a device reports to.
+DeviceName = Annotated[str, PathParam(max_length=64, pattern=r"^[A-Za-z0-9_-][A-Za-z0-9_.-]*$")]
+
+
+def require_reporter_key(request: Request, name: DeviceName, x_api_key: Annotated[str | None, Header()] = None) -> None:
+    """Like require_key. The Devices page shows that a device tries with a wrong one."""
+    try:
+        require_key(request, x_api_key)
+    except HTTPException:
+        request.app.state.devices.note_refused(name)
+        raise
+
+
+Reporter = Depends(require_reporter_key)
+
+
+@app.put("/v1/devices/{name}/status", dependencies=[Reporter])
+async def report_device(request: Request, body: DeviceStatus, name: DeviceName) -> dict:
+    """A Pi at home says how it is doing: that of the voice assistant does every minute, also when the
+    assistant itself does not run."""
     state = request.app.state
     await state.devices.report(state.http, state.settings, name, body.model_dump())
     return {"ok": True}
@@ -510,7 +530,81 @@ async def report_device(
 @app.get("/v1/admin/devices", dependencies=[Admin])
 async def list_devices(request: Request) -> dict:
     state = request.app.state
-    return await devices.listing(state.http, state.settings, state.devices, state.alarm_lights.view()["strips"])
+    return await state.devices.listing(state.http, state.settings)
+
+
+Option = Literal[tuple(registry.FEATURES)]
+
+
+class NewDevice(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(max_length=64, pattern=r"^[A-Za-z0-9_-][A-Za-z0-9_.-]*$")
+    features: list[Option] = Field(min_length=1, max_length=20)
+    watch: bool = Field(default=True, description="say so when it goes silent or a part of it stops working")
+
+
+class DeviceChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    features: list[Option] | None = Field(default=None, min_length=1, max_length=20)
+    watch: bool | None = None
+
+
+@app.post("/v1/admin/devices", dependencies=[Admin])
+async def add_device(request: Request, body: NewDevice) -> dict:
+    """The device is expected from now on. Its options are what the dashboard and the watch check;
+    a sentinel also switches its programs on and off by them."""
+    return await _change_devices(request, request.app.state.devices.add, body.name, body.features, body.watch)
+
+
+@app.put("/v1/admin/devices/{name}", dependencies=[Admin])
+async def change_device(request: Request, body: DeviceChange, name: str = PathParam(max_length=100)) -> dict:
+    return await _change_devices(request, request.app.state.devices.change, name, body.features, body.watch)
+
+
+@app.delete("/v1/admin/devices/{name}", dependencies=[Admin])
+async def remove_device(request: Request, name: str = PathParam(max_length=100)) -> dict:
+    """What it stored (readings, photos) stays."""
+    return await _change_devices(request, request.app.state.devices.remove, name)
+
+
+async def _change_devices(request: Request, change, name: str, *args) -> dict:
+    state = request.app.state
+    try:
+        await change(state.http, state.settings, name, *args)
+    except KeyError:
+        raise HTTPException(404, f"there is no device called {name}") from None
+    except devices.DeviceError as exc:
+        raise HTTPException(409, str(exc)) from None
+    except httpx.HTTPError as exc:
+        raise _cosmos_error(exc, writing=True) from exc
+    return await list_devices(request)
+
+
+@app.get("/v1/admin/devices/outages", dependencies=[Admin])
+async def device_outages(request: Request, days: float = Query(90, gt=0, le=365)) -> dict:
+    """Of all devices: `deviceId` says which."""
+    state, s = request.app.state, request.app.state.settings
+    rows = []
+    if registry.cosmos_ready(s):
+        try:
+            await state.devices.registry.load(state.http, s)
+            rows = await pi_watch.outages(state.http, s, int(time.time() - days * 86400), list(state.devices.registry.devices))
+        except httpx.HTTPError as exc:
+            raise _cosmos_error(exc) from exc
+    return {"days": days, "outages": rows, "telegram": pi_watch.telegram_ready(s), "offline_minutes": s.pi_offline_minutes}
+
+
+@app.post("/v1/admin/devices/outages/test", dependencies=[Admin])
+async def outage_message_test(request: Request) -> dict:
+    s: Settings = request.app.state.settings
+    if not pi_watch.telegram_ready(s):
+        raise HTTPException(503, "Telegram is not set up: add TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID")
+    try:
+        await pi_watch.send_telegram(request.app.state.http, s,
+                                     "Test: you will get a message here when a device goes offline or a part of it stops working.")
+    except pi_watch.TelegramError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    return {"sent": True}
 
 
 def chosen_device(
@@ -585,14 +679,12 @@ class MicReport(BaseModel):
     current: MicWindow
 
 
-@app.put("/v1/devices/{name}/microphones", dependencies=[Auth])
-async def report_microphones(
-    request: Request, body: MicReport, name: str = PathParam(max_length=64, pattern=r"^[A-Za-z0-9_-][A-Za-z0-9_.-]*$")
-) -> dict:
+@app.put("/v1/devices/{name}/microphones", dependencies=[Reporter])
+async def report_microphones(request: Request, body: MicReport, name: DeviceName) -> dict:
     """What a device's microphones do. An error means that the device should send the windows again."""
     state = request.app.state
     report = body.model_dump(exclude_none=True)
-    if report["windows"] and not devices.cosmos_ready(state.settings):
+    if report["windows"] and not registry.cosmos_ready(state.settings):
         raise HTTPException(503, "nothing can be stored: COSMOS_ENDPOINT / COSMOS_KEY are not set")
     try:
         await state.microphones.report(state.http, state.settings.for_device(name), **report)
@@ -613,6 +705,18 @@ async def microphones_view(
         raise HTTPException(422, "not a time zone") from None
     try:
         return await request.app.state.microphones.view(request.app.state.http, s, hours, zone)
+    except httpx.HTTPError as exc:
+        raise _cosmos_error(exc) from exc
+
+
+# ---------------------------------------------------------------- temperature
+
+
+@app.get("/v1/admin/temperature", dependencies=[Admin])
+async def temperature_view(request: Request, s: OfDevice, hours: int = Query(24, ge=1, le=24 * 31)) -> dict:
+    _cosmos_ready(s)
+    try:
+        return await request.app.state.temperatures.view(request.app.state.http, s, hours)
     except httpx.HTTPError as exc:
         raise _cosmos_error(exc) from exc
 
@@ -730,6 +834,7 @@ def require_device(request: Request, x_device_key: Annotated[str | None, Header(
     if not expected:
         raise HTTPException(503, "uploads from the Pi are off: set SENTINEL_DEVICE_KEY on the gateway")
     if not _matches(x_device_key, expected):
+        request.app.state.devices.note_refused(request.query_params.get("device", ""))
         raise HTTPException(401, "invalid or missing X-Device-Key")
 
 
@@ -940,30 +1045,6 @@ async def sentinel_sensor_alerts(
         raise _cosmos_error(exc) from exc
     _link_photos(s, rows, now)
     return {"device_id": s.air_device_id, "days": days, "alerts": rows}
-
-
-@app.get("/v1/admin/sentinel/outages", dependencies=[Admin])
-async def sentinel_outages(request: Request, s: OfDevice, days: float = Query(90, gt=0, le=365)) -> dict:
-    _cosmos_ready(s)
-    try:
-        rows = await pi_watch.outages(request.app.state.http, s, int(time.time() - days * 86400))
-    except httpx.HTTPError as exc:
-        raise _cosmos_error(exc) from exc
-    return {"device_id": s.air_device_id, "days": days, "outages": rows, "telegram": pi_watch.telegram_ready(s),
-            "offline_minutes": s.pi_offline_minutes}
-
-
-@app.post("/v1/admin/sentinel/outages/test", dependencies=[Admin])
-async def sentinel_outage_test(request: Request) -> dict:
-    s: Settings = request.app.state.settings
-    if not pi_watch.telegram_ready(s):
-        raise HTTPException(503, "Telegram is not set up: add TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID")
-    try:
-        await pi_watch.send_telegram(request.app.state.http, s,
-                                     "Test: you will get a message here when the sentinel Pi goes offline.")
-    except pi_watch.TelegramError as exc:
-        raise HTTPException(502, str(exc)) from exc
-    return {"sent": True}
 
 
 def _link_photos(s: Settings, rows: list[dict], now: float) -> None:

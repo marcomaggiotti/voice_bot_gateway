@@ -4,17 +4,20 @@ export type SparkPoint = { ts: number; value: number };
 const W = 300, H = 56, PAD = 5;
 
 /** One small line without axes. Pointing at it (or the arrow keys) reads the exact values; the line
- * breaks where readings are missing. */
-export default function Sparkline({ points, since, until, unit, label }: {
-  points: SparkPoint[]; since: number; until: number; unit: string; label: string;
+ * breaks where readings are missing. It starts at zero, or with `span` it shows at least that much
+ * around the values. */
+export default function Sparkline({ points, since, until, unit, label, span }: {
+  points: SparkPoint[]; since: number; until: number; unit: string; label: string; span?: number;
 }) {
   const [at, setAt] = useState<number | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   if (points.length < 2) return null;
 
-  const max = Math.max(...points.map((p) => p.value), 1);
+  const highest = Math.max(...points.map((p) => p.value)), lowest = Math.min(...points.map((p) => p.value));
+  const spare = span ? Math.max(0, span - (highest - lowest)) / 2 : 0;
+  const max = span ? highest + spare : Math.max(highest, 1), min = span ? lowest - spare : 0;
   const x = (ts: number) => ((ts - since) / Math.max(1, until - since)) * W;
-  const y = (v: number) => H - PAD - (v / max) * (H - 2 * PAD);
+  const y = (v: number) => H - PAD - ((v - min) / (max - min)) * (H - 2 * PAD);
   const steps = points.slice(1).map((p, i) => p.ts - points[i].ts).sort((a, b) => a - b);
   const gap = Math.max(900, steps[Math.floor(steps.length / 2)] * 3);
   const path = points.map((p, i) => `${i === 0 || p.ts - points[i - 1].ts > gap ? "M" : "L"}${x(p.ts).toFixed(1)} ${y(p.value).toFixed(1)}`).join("");
@@ -33,7 +36,7 @@ export default function Sparkline({ points, since, until, unit, label }: {
 
   return (
     <div className="spark" ref={ref} tabIndex={0} role="img"
-         aria-label={`${label}: highest ${max.toFixed(1)}, latest ${points[points.length - 1].value.toFixed(1)} ${unit}`}
+         aria-label={`${label}: highest ${highest.toFixed(1)}, latest ${points[points.length - 1].value.toFixed(1)} ${unit}`}
          onPointerMove={(e) => pick(e.clientX)} onPointerDown={(e) => pick(e.clientX)} onPointerLeave={() => setAt(null)}
          onBlur={() => setAt(null)}
          onKeyDown={(e) => { if (e.key === "ArrowLeft") move(-1); else if (e.key === "ArrowRight") move(1); }}>

@@ -1,7 +1,7 @@
 import { ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import type { ViewProps } from "./App";
 import { AlarmLightsCard, DayNight, MovementAlerts, useLights, usePiSettings } from "./CameraControls";
-import { AuthError, MotionAlert, Outage, PmAlarm, SentinelSettings, SensorAlert, Session, call, callRaw, gatewayUrl } from "./api";
+import { AuthError, MotionAlert, PmAlarm, SentinelSettings, SensorAlert, Session, call, callRaw, gatewayUrl } from "./api";
 import { ago, duration, usePoll } from "./hooks";
 
 const RANGES = [{ hours: 24, label: "24 h" }, { hours: 168, label: "7 days" }, { hours: 720, label: "30 days" }];
@@ -42,7 +42,6 @@ export default function Camera({ session, onAuthError }: ViewProps) {
       <Gallery session={session} onAuthError={onAuthError} />
       <AirAlarmList session={session} onAuthError={onAuthError} />
       <SensorAlertList session={session} onAuthError={onAuthError} />
-      <OutageList session={session} onAuthError={onAuthError} />
     </div>
   );
 }
@@ -292,59 +291,6 @@ function SensorAlertList({ session, onAuthError }: { session: Session; onAuthErr
               <div className="small">{stamp(a.start)}{a.end && !a.active ? ` → ${shortStamp(a.end)}` : ""}
                 {" · "}{duration(((a.active ? now : a.end ?? now) - a.start) / 60)}</div>
               {a.detail && <div className="muted small">{a.detail}</div>}
-            </div>
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
-const CAUSES = {
-  restarted: "The Pi had restarted: it was off, without power or frozen.",
-  connection: "The Pi had kept running: only its connection was gone.",
-};
-
-function OutageList({ session, onAuthError }: { session: Session; onAuthError: () => void }) {
-  const list = usePoll<{ outages: Outage[]; telegram: boolean; offline_minutes: number }>(
-    session, "/v1/admin/sentinel/outages?days=90", 60000, onAuthError);
-  const [test, setTest] = useState<{ text: string; failed?: boolean } | null>(null);
-  const outages = list.data?.outages ?? [];
-  const now = Date.now() / 1000;
-
-  async function sendTest() {
-    setTest({ text: "Sending…" });
-    try {
-      await call(session, "/v1/admin/sentinel/outages/test", { method: "POST" });
-      setTest({ text: "Sent: check Telegram." });
-    } catch (e) {
-      if (e instanceof AuthError) onAuthError();
-      else setTest({ text: (e as Error).message, failed: true });
-    }
-  }
-
-  return (
-    <section className="card">
-      <h2>Pi offline <span className="muted small">{list.data ? `${outages.length} in the last 90 days` : "loading…"}</span></h2>
-      {list.error && <p className="error">{list.error}</p>}
-      {list.data && (list.data.telegram
-        ? <div className="row pager-start">
-            <span className="small">You get a Telegram message after {list.data.offline_minutes} minutes without the Pi.</span>
-            <button className="ghost" onClick={sendTest}>Send a test</button>
-          </div>
-        : <p className="small"><span className="badge sev high">No message</span> Telegram is not set up on the gateway:
-            add TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in Render.</p>)}
-      {test && <p className={test.failed ? "error small" : "muted small"} role="status">{test.text}</p>}
-      {list.data && outages.length === 0 && <p className="muted">No outage recorded.</p>}
-      <ul className="alarm-list no-photo">
-        {outages.map((o) => (
-          <li key={o.id}>
-            <div>
-              <strong>{duration(((o.active ? now : o.end ?? now) - o.start) / 60)}</strong>{" "}
-              {o.active ? <span className="badge sev critical">offline now</span> : <span className="badge sev good">back</span>}
-              <div className="small">{stamp(o.start)}{o.end ? ` → ${shortStamp(o.end)}` : ""}</div>
-              {o.cause && <div className="muted small">{CAUSES[o.cause]}</div>}
-              {o.home === "silent" && <div className="muted small">Drago was silent too: probably the home's power or internet.</div>}
             </div>
           </li>
         ))}

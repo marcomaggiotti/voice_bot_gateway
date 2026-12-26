@@ -11,7 +11,7 @@ The Pi (repo sentinel_sensor_gear) writes, in the same container as the air read
 
 The gateway cannot reach the Pi, so the dashboard's requests go the other way: the gateway
 writes them as documents, which the Pi reads every few seconds:
-  <device>-cmd-settings  {"rev": n, "values": {...}}  settings changed in the dashboard
+  <device>-cmd-settings  {"rev": n, "values": {...}}  settings and options changed in the dashboard
   <device>-cmd-live      {"live_until": t}            live view until t
 
 The lights settings are the gateway's own (app/tools/alarm_lights.py). They are kept in
@@ -36,6 +36,12 @@ LIVE_MAX_SECONDS = 300
 ALERT_FIELDS = ("armed", "motion_sensitivity", "motion_min_percent", "motion_every_minutes", "pm25_alarm", "pm10_alarm")
 OTHER_FIELDS = ("camera_mode", "publish_seconds", "working_period_min")
 LIGHTS_FIELDS = (*alarm_lights.DEFAULTS, "lights_minutes")  # minutes: in old commands only
+OPTIONS = "features"  # sent like a setting (app/tools/devices.py), but it is not one of the camera's
+
+
+def heard(status: dict) -> float:
+    """When a status arrived, by the clock of Cosmos DB: the Pi's own may be wrong after a power cut."""
+    return float(status.get("_ts") or status.get("ts") or 0)
 
 
 def _clean(doc: dict) -> dict:
@@ -135,12 +141,12 @@ async def settings_view(http: httpx.AsyncClient, settings, lights: dict, now: fl
     pending = None
     if command and _rev(command) > _applied_rev(status):
         # The lights are no longer the Pi's: an old command may still name them.
-        pending = {k: v for k, v in (command.get("values") or {}).items() if k not in LIGHTS_FIELDS} or None
+        pending = {k: v for k, v in (command.get("values") or {}).items() if k not in (*LIGHTS_FIELDS, OPTIONS)} or None
     camera = next((a for a in (status or {}).get("agents", []) if a.get("agent") == "camera"), None)
     return {
         "device_id": device,
-        "online": bool(status) and now - float(status.get("ts") or 0) < ONLINE_SECONDS,
-        "status_ts": (status or {}).get("ts"),
+        "online": bool(status) and now - heard(status) < ONLINE_SECONDS,
+        "status_ts": int(heard(status)) if status else None,
         "settings": current,
         "pending": pending,
         "pending_since": command.get("ts") if pending else None,

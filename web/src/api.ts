@@ -1,6 +1,6 @@
 // Thin client for the gateway's admin API. The key lives in sessionStorage,
 // so it is asked for again whenever the browser tab is closed.
-import type { Sensor } from "./sensors";
+import type { FeatureName, Sensor, Software } from "./sensors";
 
 export type ToolCall = { name: string; arguments: Record<string, unknown>; result: string; error: string | null; ms: number };
 export type RequestLog = {
@@ -66,10 +66,12 @@ export type PiHealth = {
   boot: number | null; temperature: number | null; undervoltage: boolean | null; disk_free_percent: number | null;
   wifi_dbm: number | null; memory_percent?: number | null; model?: string | null; hostname?: string | null; ip?: string | null;
 };
+/** A device was silent or, with `parts`, on but those did not work (and why). */
 export type Outage = {
-  id: string; start: number; end: number | null; active: boolean; cause: "restarted" | "connection" | null;
-  home: "online" | "silent" | null;
+  id: string; deviceId: string; start: number; end: number | null; active: boolean; parts?: Record<string, string> | null;
+  cause: "restarted" | "connection" | null; home: "online" | "silent" | null; air?: boolean;
 };
+export type OutageList = { outages: Outage[]; telegram: boolean; offline_minutes: number };
 export type Sentinel = {
   device_id: string;
   status: { ts: number; collection: { publish_seconds: number; working_period_min: number }; agents: PiAgent[]; health?: PiHealth } | null;
@@ -111,15 +113,47 @@ export const noReport = (deviceId: string) => `No report from a Pi called "${dev
   + "Devices, with the name set as SENTINEL_DEVICE_ID on it.";
 
 // ---- the Raspberry Pis at home ----
+/** What an online device should do but does not. `part`: a feature, a program or its software. */
+export type Problem = { part: string; text: string; kind: "fault" | "setup" | "starting" };
 export type Device = {
-  name: string; kind: "sentinel" | "assistant"; sensors: Sensor[]; ts: number | null; online: boolean;
+  name: string; kind: Software; software: Software[]; sensors: Sensor[];
+  features: FeatureName[]; // what it should have...
+  chosen: boolean; // ... as the user chose, or as it reported itself
+  applied: FeatureName[] | null; // what its sentinel program has switched on; null: none reported, or it is too old to say
+  watch: boolean; // say so when it goes silent or a part stops working
+  added: number | null; added_by: "user" | "device" | null;
+  ts: number | null; // when the gateway last heard from it
+  clock: number | null; // when its sentinel last reported, by the Pi's own clock
+  online: boolean; problems: Problem[];
+  refused: number | null; // when it last tried with a wrong key
   selected: boolean; // it is the gateway's AIR_DEVICE_ID
-  retired: boolean; // silent for more than a week: renamed or put away
+  retired: boolean; // not on the list, and silent for long: renamed or put away
   health: PiHealth | null; agents: PiAgent[]; settings?: Partial<PiSettings> | null;
   collection?: { publish_seconds: number; working_period_min: number } | null;
   strip?: { name: string; seen: string; away: boolean };
 };
-export type DeviceList = { air_device_id: string; error: string | null; devices: Device[] };
+export type DeviceList = {
+  air_device_id: string; cosmos_endpoint?: string; error: string | null;
+  list_error?: string | null; // why the list of devices itself cannot be kept
+  devices: Device[];
+};
+/** The dashboard and the gateway are deployed separately: for some minutes one is newer than the other. */
+export const complete = (list: DeviceList): DeviceList =>
+  ({ ...list, devices: list.devices.map((d) => ({ ...fromOlderGateway(d), ...d })) });
+const fromOlderGateway = (d: Device): Partial<Device> => ({
+  software: [d.kind], sensors: [], features: d.sensors ?? [], chosen: false, applied: null, watch: d.kind === "sentinel", added: null,
+  added_by: null, clock: d.ts, refused: null,
+  problems: d.agents.filter((a) => a.state === "error").map((a) => ({ part: a.agent, text: a.last_error || "it failed", kind: "fault" })),
+});
+
+// ---- temperature sensors ----
+export type Quantity = "temperature" | "humidity" | "pressure";
+export type TemperatureData = {
+  device_id: string; hours: number; since: number; until: number;
+  latest: ({ ts: number; sensor?: string } & Partial<Record<Quantity, number>>) | null;
+  summary: Record<Quantity, { avg: number; min: number; max: number } | null>;
+  points: ({ ts: number } & Record<Quantity, number | null>)[];
+};
 
 // ---- what the knowledge base stores ----
 export type Entry = {

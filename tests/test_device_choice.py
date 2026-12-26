@@ -1,6 +1,7 @@
 """Several Pis with the same sensors: each request is about the one named by ?device=."""
 
 import json
+import re
 import time
 
 import httpx
@@ -16,23 +17,31 @@ PHOTO = f"/v1/sentinel/alerts/{MOVEMENT}/image"
 
 
 class Partitions:
-    """Cosmos DB with a partition for each Pi."""
+    """Cosmos DB with a partition for each device, and the gateway's own."""
 
     def __init__(self, *names):
         self.pis = {name: FakeCosmos(name) for name in names}
+        self.whole_home = True  # False: it refuses a query over all partitions
 
     def __getitem__(self, name):
-        return self.pis[name].docs
+        return self.partition(name).docs
+
+    def partition(self, name):
+        return self.pis.setdefault(name, FakeCosmos(name))
 
     def handler(self, request):
         partition = request.headers.get("x-ms-documentdb-partitionkey")
         if partition:
-            return self.pis[json.loads(partition)[0]].handler(request)
+            return self.partition(json.loads(partition)[0]).handler(request)
         assert request.headers["x-ms-documentdb-query-enablecrosspartition"] == "True"
-        since = next((p["value"] for p in json.loads(request.content)["parameters"]), 0)
+        if not self.whole_home:
+            return httpx.Response(400)
+        body = json.loads(request.content)
+        types = re.findall(r"'(\w+)'", body["query"])
+        since = next((p["value"] for p in body["parameters"] if p["name"] == "@since"), 0)
         return httpx.Response(200, json={"Documents": [
             {**d, "deviceId": name} for name, pi in self.pis.items() for d in pi.docs.values()
-            if d["type"] == "pi_status" and d.get("_ts", d["ts"]) >= since]})
+            if d["type"] in types and (d["ts"] >= since or d.get("active") is True)]})
 
 
 @pytest.fixture
@@ -59,11 +68,10 @@ def test_every_sensor_page_shows_the_chosen_pi(two_pis):
     now = int(time.time())
     for name, n in ((HOME, 1), (ATTIC, 2)):
         cosmos[name].update({f"{kind}{i}": {"id": f"{kind}{i}", "type": kind, "ts": now - i, "alert_id": f"{kind}-{i}"}
-                             for kind in ("motion_alert", "pm_alarm", "sensor_alert", "pi_outage", "net_summary")
+                             for kind in ("motion_alert", "pm_alarm", "sensor_alert", "net_summary")
                              for i in range(n)})
         cosmos[name][f"{name}-status"] = {"type": "pi_status", "ts": now, "alerts": {"pm25_alarm": 60 * n}}
-    for path, field in (("alerts", "alerts"), ("alarms", "alarms"), ("sensor-alerts", "alerts"), ("outages", "outages"),
-                        ("", "networks")):
+    for path, field in (("alerts", "alerts"), ("alarms", "alarms"), ("sensor-alerts", "alerts"), ("", "networks")):
         path = f"/v1/admin/sentinel/{path}".rstrip("/")
         for device, name, n in ((None, HOME, 1), (HOME, HOME, 1), (ATTIC, ATTIC, 2)) * 2:  # twice: from the cache too
             answer = get(c, path, device)
