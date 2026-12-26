@@ -235,7 +235,7 @@ function CameraCard({ from, settings, motions, today }: {
   return (
     <Feature icon="camera" title="Camera" tab="Camera" from={from} poll={motions}
              badge={offline ? <Badge cls="critical">Offline</Badge>
-               : armed != null && <Badge cls={armed ? "good" : "info"}>{armed ? "Armed" : "Alerts off"}</Badge>}
+               : armed != null && <Badge cls={armed ? "good" : "info"}>{armed ? "Alerts on" : "Alerts off"}</Badge>}
              updated={last ? `Last movement ${when(last.ts)}` : null}>
       <div className="with-photo">
         <div>

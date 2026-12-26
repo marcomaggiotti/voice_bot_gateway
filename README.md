@@ -46,9 +46,10 @@ pages open with it too if that device has their sensor.
   within a range (e.g. PM2.5 above 25), how many and for how long. Below: the PM2.5 / PM10 alarm
   thresholds and the list of alarms, the Pi's status (each agent: air sensor, camera, network
   sentinel) and the data collection frequency.
-- **Camera:** the Pi's camera. Arm or disarm movement alerts, sensitivity and how much of the picture must move, the pause between pictures, alarm lights settings,
-  day / night mode; the alarm lights (whether they flash, a 10-second test, Stop, and which LED
-  strips check in); the live view on request (a frame a second while the tab is open); the
+- **Camera:** the Pi's camera. Movement alerts on or off, how much of the picture must move (with how
+  many of the last pictures reach that), the pause between alerts and the sensitivity; the alarm
+  lights (whether, how long and when they flash, a 10-second test, and a warning when no LED strip
+  is connected); day / night mode. Changes are saved as they are made. Also the live view on request (a frame a second while the tab is open); the
   gallery of movement alerts, with the photo of each; and the list of air (PM2.5 / PM10) alarms,
   each with the photo the camera took when it started.
 - **Network:** the Pi's network sentinel. Devices on the network, their open ports and risk, the
