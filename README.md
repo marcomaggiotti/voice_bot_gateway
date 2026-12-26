@@ -28,7 +28,9 @@ pages open with it too if that device has their sensor.
 
 - **Overview:** the first page. What needs attention now (the Pi offline, an air alarm, a sensor or
   power problem, a device at high risk), a card with the latest state of each feature, and the last
-  updates of all of them in one list. Each links to its page. Knowledge has no card: asking for it
+  updates of all of them in one list. Each links to its page. **All checks** opens the list of
+  everything that was checked, also what is fine, not set up or could not be checked, and the main options.
+  It includes whether air readings still arrive, which an air agent that hangs cannot report itself. Knowledge has no card: asking for it
   would wake qdrant-manager on every visit.
 - **Devices:** the Raspberry Pis at home and the sensors of each. Choose one to see its status: last
   report, temperature, power, disk, memory, Wi-Fi, address, readings waiting to upload, and each

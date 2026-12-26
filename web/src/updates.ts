@@ -1,78 +1,19 @@
-// What the Overview says about the whole system: what needs attention, and the latest updates.
+// The Overview's latest updates: what happened last, from all features.
 // Plain functions of the gateway's answers, so the page itself only draws.
 import type {
-  AlarmLights, Device, MicEvent, MotionAlert, NetEvent, NetSummary, Outage, PmAlarm, RequestLog, SensorAlert, Severity,
+  MicEvent, MotionAlert, NetEvent, Outage, PmAlarm, RequestLog, SensorAlert, Severity,
 } from "./api";
 import type { IconName } from "./Icon";
 import type { Tab } from "./App";
 import { describe, isAlert } from "./Microphones";
-import { duration } from "./hooks";
+import { Level, METRIC, minutes } from "./checks";
 
-export type Level = "critical" | "high" | "medium";
-export type Issue = { id: string; level: Level; text: string; tab: Tab; device?: string };
 export type Update = {
   id: string; ts: number; icon: IconName; title: string; detail?: string; level?: Level | "good"; tab: Tab; device?: string;
   thumb?: string;
 };
 
-const METRIC = { pm25: "PM2.5", pm10: "PM10" };
-/** The programs whose failure matters: "<device> has a problem with ..." */
-const AGENTS: Record<string, { what: string; tab: Tab }> = {
-  air: { what: "its air sensor", tab: "Air" }, camera: { what: "its camera", tab: "Camera" },
-  net: { what: "watching the network", tab: "Network" }, alerts: { what: "sending alerts", tab: "Devices" },
-  microphones: { what: "its microphones", tab: "Microphones" },
-};
-const HOT = 80, DISK_LOW = 10;
-
-const minutes = (from: number, to: number) => duration(Math.max(1, (to - from) / 60));
 const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-
-export function healthIssues({ name, health: h }: Device): string[] {
-  if (!h) return [];
-  const list: string[] = [];
-  if (h.temperature != null && h.temperature >= HOT) list.push(`${name} is too hot: ${h.temperature} °C`);
-  if (h.undervoltage) list.push(`The power supply of ${name} is too weak`);
-  if (h.disk_free_percent != null && h.disk_free_percent < DISK_LOW) list.push(`The disk of ${name} is almost full: ${h.disk_free_percent}% free`);
-  return list;
-}
-
-export function findIssues(now: number, src: {
-  devices: Device[]; networks: NetSummary[]; alarms: PmAlarm[]; sensor: SensorAlert[]; lights: AlarmLights | null;
-}): Issue[] {
-  const issues: Issue[] = [];
-  const add = (id: string, level: Level, text: string, tab: Tab, device?: string) => issues.push({ id, level, text, tab, device });
-
-  // The sentinels have to be on all the time; the voice assistant may be switched off.
-  const sentinels = src.devices.filter((d) => d.kind === "sentinel" && !d.retired);
-  for (const d of sentinels) {
-    if (d.ts && !d.online) add(`offline-${d.name}`, "critical", `${d.name} is offline: nothing from it for ${minutes(d.ts, now)}`, "Devices", d.name);
-  }
-  if (sentinels.length && !sentinels.some((d) => d.ts)) {
-    add("never", "medium", `No report from a Pi called "${sentinels[0].name}"`, "Devices", sentinels[0].name);
-  }
-  for (const d of src.devices) {
-    if (!d.online) continue; // its last words about itself are old news
-    for (const a of d.agents) {
-      const known = AGENTS[a.agent];
-      if (a.state === "error" && known) add(`agent-${d.name}-${a.agent}`, "high", `${d.name} has a problem with ${known.what}`, known.tab, d.name);
-    }
-    healthIssues(d).forEach((text, i) => add(`health-${d.name}-${i}`, "medium", text, "Devices", d.name));
-  }
-  if (src.lights?.alarm) add("lights", "critical", "The alarm lights are flashing", "Camera");
-  for (const a of src.alarms) {
-    if (a.active) add(a.id, "high", `${METRIC[a.metric]} is above your limit: ${a.value} µg/m³, limit ${a.threshold}`, "Air");
-  }
-  for (const a of src.sensor) if (a.active) add(a.id, "high", `Air sensor: ${a.label}`, "Camera");
-  for (const n of src.networks) {
-    const risky = n.devices.filter((d) => d.worst === "critical" || d.worst === "high");
-    if (risky.length) {
-      add(`net-${n.network.id}`, risky.some((d) => d.worst === "critical") ? "critical" : "high",
-        `${risky.length} device${risky.length === 1 ? "" : "s"} at high risk on ${n.network.name || n.network.cidr}`, "Network");
-    }
-  }
-  const order: Level[] = ["critical", "high", "medium"];
-  return issues.sort((a, b) => order.indexOf(a.level) - order.indexOf(b.level));
-}
 
 const EVENT_LEVEL: Partial<Record<Severity, Level>> = { critical: "critical", high: "high", medium: "medium" };
 

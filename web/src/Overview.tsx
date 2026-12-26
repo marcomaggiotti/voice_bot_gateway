@@ -1,4 +1,4 @@
-import { ReactNode, useMemo } from "react";
+import { ReactNode, useMemo, useState } from "react";
 import { Tab, ViewProps, href } from "./App";
 import {
   Air, AlarmLights, Device, DeviceList, MicData, MotionAlert, NowPlaying, Outage, Overview as Assistant, PmAlarm, RequestLog, SensorAlert,
@@ -12,7 +12,8 @@ import { Dots } from "./NowPlaying";
 import Sparkline from "./Sparkline";
 import { duration, usePoll, when } from "./hooks";
 import { SENSORS, Sensor, preferred, withSensor } from "./sensors";
-import { findIssues, healthIssues, latestUpdates } from "./updates";
+import { Check, Issue, Option, healthIssues, issuesOf, optionsOf, runChecks } from "./checks";
+import { latestUpdates } from "./updates";
 
 const MINUTE = 60_000;
 const FEED_LENGTH = 12;
@@ -58,10 +59,12 @@ export default function Overview(props: ViewProps) {
   const now = Date.now() / 1000;
   const alarmList = alarms.data?.alarms ?? [];
   const sensorList = sensor.data?.alerts ?? [];
-  const issues = findIssues(now, {
-    devices: devices.data?.devices ?? [], networks: sentinel.data?.networks ?? [], alarms: alarmList, sensor: sensorList,
-    lights: lights.data,
+  const checks = runChecks(now, {
+    devices: devices.data?.devices ?? null, networks: sentinel.data?.networks ?? null, lights: lights.data,
+    airDevice: airSensor.device?.name, alarms: alarms.data?.alarms ?? null, sensor: sensor.data?.alerts ?? null,
+    gatewayTelegram: outages.data?.telegram ?? null,
   });
+  const options = optionsOf(settings.data, airSensor.device, camera.device?.name);
   const updates = latestUpdates({
     motions: motions.data?.alerts ?? [], alarms: alarmList, sensor: sensorList, outages: outages.data?.outages ?? [],
     events: sentinel.data?.events ?? [], requests: requests.data ?? [], sentinel: camera.device?.name,
@@ -77,7 +80,7 @@ export default function Overview(props: ViewProps) {
 
   return (
     <div className="stack">
-      <Status issues={issues} loading={loading} failed={failed} />
+      <Status checks={checks} options={options} loading={loading} failed={failed} />
       {others.length > 0 && (
         <p className="muted small">
           The alarms, movements and networks here are those of the devices named on the cards. To see the ones
@@ -125,15 +128,28 @@ export default function Overview(props: ViewProps) {
 
 const hide = (e: { currentTarget: HTMLImageElement }) => { e.currentTarget.style.visibility = "hidden"; };
 
-function Status({ issues, loading, failed }: { issues: ReturnType<typeof findIssues>; loading: boolean; failed: boolean }) {
+const STATES: Record<Check["state"], { cls: string; text: string }> = {
+  good: { cls: "good", text: "OK" }, off: { cls: "info", text: "Off" }, unknown: { cls: "info", text: "Unknown" },
+  medium: { cls: "medium", text: "Attention" }, high: { cls: "high", text: "Problem" }, critical: { cls: "critical", text: "Problem" },
+};
+
+/** The headline, what needs attention, and on request everything that was checked. */
+function Status({ checks, options, loading, failed }: { checks: Check[]; options: Option[]; loading: boolean; failed: boolean }) {
+  const [open, setOpen] = useState(false);
+  const issues: Issue[] = issuesOf(checks);
   const cls = issues.length ? issues[0].level : loading || failed ? "unknown" : "good";
   const title = issues.length ? `${plural(issues.length, "thing needs", "things need")} your attention`
     : loading ? "Checking your home…" : failed ? "Not everything could be checked" : "Everything is working";
   return (
-    <section className={`status-line ${cls}`} role="status">
-      <h2>{title}</h2>
+    <section className={`status-line ${cls}`}>
+      <div className="status-head">
+        <h2 role="status">{title}</h2>
+        <button className="ghost" aria-expanded={open} aria-controls="all-checks" onClick={() => setOpen(!open)}>
+          All checks <span className="chevron" aria-hidden="true" />
+        </button>
+      </div>
       {issues.length > 0 ? (
-        <ul>{issues.map((i) => <li key={i.id}><a href={href(i.tab, i.device)}><span className={`badge sev ${i.level}`}>{i.text}</span></a></li>)}</ul>
+        <ul className="issues">{issues.map((i) => <li key={i.id}><a href={href(i.tab, i.device)}><span className={`badge sev ${i.level}`}>{i.text}</span></a></li>)}</ul>
       ) : (
         <p className="muted small">
           {loading ? "The gateway can take up to a minute to wake up." : failed ? "The cards below show what is missing."
@@ -141,7 +157,42 @@ function Status({ issues, loading, failed }: { issues: ReturnType<typeof findIss
         </p>
       )}
       {issues.length > 0 && failed && <p className="muted small">Not everything could be checked: see the cards below.</p>}
+      <div id="all-checks" className="all-checks" hidden={!open}>
+        {open && <AllChecks checks={checks} options={options} />}
+      </div>
     </section>
+  );
+}
+
+function AllChecks({ checks, options }: { checks: Check[]; options: Option[] }) {
+  const groups = [...new Set(checks.map((c) => c.group))];
+  return (
+    <>
+      {groups.map((group) => (
+        <div key={group}>
+          <h3>{group}</h3>
+          <ul>
+            {checks.filter((c) => c.group === group).map((c) => (
+              <li key={c.id}>
+                <a href={href(c.tab, c.device)}>{c.name}</a>
+                <span className={`badge sev ${STATES[c.state].cls}`}>{STATES[c.state].text}</span>
+                <span className="muted small">{c.detail}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+      {options.length > 0 && (
+        <div>
+          <h3>Options</h3>
+          <ul>
+            {options.map((o) => (
+              <li key={o.name} className="option"><a href={href(o.tab, o.device)}>{o.name}</a><span className="small">{o.value}</span></li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </>
   );
 }
 
