@@ -1,10 +1,11 @@
 // What the Overview says about the whole system: what needs attention, and the latest updates.
 // Plain functions of the gateway's answers, so the page itself only draws.
 import type {
-  AlarmLights, Device, MotionAlert, NetEvent, NetSummary, Outage, PmAlarm, RequestLog, SensorAlert, Severity,
+  AlarmLights, Device, MicEvent, MotionAlert, NetEvent, NetSummary, Outage, PmAlarm, RequestLog, SensorAlert, Severity,
 } from "./api";
 import type { IconName } from "./Icon";
 import type { Tab } from "./App";
+import { describe, isAlert } from "./Microphones";
 import { duration } from "./hooks";
 
 export type Level = "critical" | "high" | "medium";
@@ -19,7 +20,7 @@ const METRIC = { pm25: "PM2.5", pm10: "PM10" };
 const AGENTS: Record<string, { what: string; tab: Tab }> = {
   air: { what: "its air sensor", tab: "Air" }, camera: { what: "its camera", tab: "Camera" },
   net: { what: "watching the network", tab: "Network" }, alerts: { what: "sending alerts", tab: "Devices" },
-  microphones: { what: "its microphones", tab: "Devices" },
+  microphones: { what: "its microphones", tab: "Microphones" },
 };
 const HOT = 80, DISK_LOW = 10;
 
@@ -79,7 +80,7 @@ const EVENT_LEVEL: Partial<Record<Severity, Level>> = { critical: "critical", hi
  * `sentinel`: the Pi that the outages are of. */
 export function latestUpdates(src: {
   motions: MotionAlert[]; alarms: PmAlarm[]; sensor: SensorAlert[]; outages: Outage[]; events: NetEvent[]; requests: RequestLog[];
-  sentinel?: string;
+  sentinel?: string; mics?: { device: string; events: MicEvent[] };
 }, limit: number): Update[] {
   const items: (Update & { movement?: MotionAlert })[] = [];
   for (const m of src.motions) items.push({ id: m.id, ts: m.ts, icon: "camera", title: "Movement", tab: "Camera", thumb: m.thumb_url, movement: m });
@@ -104,6 +105,10 @@ export function latestUpdates(src: {
     items.push({ id: `request-${r.id}`, ts: new Date(r.at).getTime() / 1000, icon: "ask", title: r.error ? "Question failed" : "Question",
       detail: r.question || "(nothing heard)", level: r.error ? "high" : undefined, tab: "Activity" });
   }
+  src.mics?.events.filter(isAlert).forEach((e, i) => {
+    const { title, detail } = describe(e);
+    items.push({ id: `mic-${e.t}-${i}`, ts: e.t, icon: "microphone", title, detail: detail ?? undefined, level: "high", tab: "Microphones", device: src.mics?.device });
+  });
   items.sort((a, b) => b.ts - a.ts);
 
   const shown: Update[] = [];
