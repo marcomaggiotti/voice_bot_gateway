@@ -116,6 +116,7 @@ export type Device = {
   selected: boolean; // it is the gateway's AIR_DEVICE_ID
   retired: boolean; // silent for more than a week: renamed or put away
   health: PiHealth | null; agents: PiAgent[]; settings?: Partial<PiSettings> | null;
+  collection?: { publish_seconds: number; working_period_min: number } | null;
   strip?: { name: string; seen: string; away: boolean };
 };
 export type DeviceList = { air_device_id: string; error: string | null; devices: Device[] };
