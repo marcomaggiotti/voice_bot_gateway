@@ -63,7 +63,8 @@ pages open with it too if that device has their sensor. **All cameras** shows th
   and average value, and the humidity and air pressure if the sensor measures them.
 - **Alerts:** everything that raised an alert at home, from all devices in one list: movements with their
   photo, air alarms, trouble with an air sensor, devices that were offline or partly not working, and
-  what the network monitor found (medium and above). An [agent](#the-alerts-agent) reports on the period
+  what the network monitor found (medium and above). A click on one opens its photo with
+  [everything known about that moment](#one-alert-in-detail). An [agent](#the-alerts-agent) reports on the period
   and answers questions; for an air alarm it asks the air agent, and that the weather agent. Below, for each camera: movement alerts on or off, how much of the picture must
   move (with how many of the last pictures reach that), the pause between alerts and the sensitivity;
   the alarm lights (whether, how long and when they flash, a 10-second test, and a warning when no LED
@@ -123,6 +124,20 @@ seconds.
 
 `AIR_DEVICE_ID` is the Pi (its `SENTINEL_DEVICE_ID`) that these two show unless `?device=<name>` asks
 for another one, and the only one that `AIR_PUBLIC` opens. The dashboard finds the Pis by itself.
+
+## One alert in detail
+
+A click on an alert shows its photo and, for the time when it began:
+
+- **In the photo:** the description, the answer to your prompt, the objects with their outlines, and the action with
+  its reason. They come from `detect-local web`, the gallery of the program that looks at the photos on your own PC (repo
+  `detect_image_engine_local`). For each photo that you process there, it stores `<device>/alerts/<alert id>.result.json`
+  next to the photo. The gateway only reads that file, from the same storage as the photos, so both must use the same container
+  (`sentinel-alerts` by default). The photo is turned as that program turned it: the outlines only fit then.
+- **Inside:** PM2.5 and PM10 of the same device, with a chart from an hour before to an hour after, and the room's temperature
+  if it has that sensor.
+- **Weather outside:** temperature, humidity, rain, wind, air pressure and fine dust in that hour, for the home location of the
+  Settings page. From the models of Open-Meteo, up to 91 days back.
 
 ## Sentinel alerts: photos, clips and live view
 
@@ -429,6 +444,7 @@ The `/v1/admin/*` endpoints used by the dashboard accept only `ADMIN_API_KEY`.
 | GET | `/v1/admin/temperature?hours=24` | none | temperature, humidity and air pressure: `latest`, `summary`, `points` (admin key) |
 | GET | `/v1/admin/sentinel` | none | the Pi's status, network summaries and events (admin key). This and the ones below about a sentinel, the temperature and `/v1/air` are about `AIR_DEVICE_ID` unless `?device=<name>` names another Pi |
 | GET | `/v1/admin/alerts?days=7` | none | all alerts of all devices, newest first (`&kind=movement`, `air`, `sensor`, `device` or `network`; pages with `&limit=&offset=`), the `counts` of each kind, and the agent's last `report` with `stale` (admin key) |
+| GET | `/v1/admin/alerts/details?device=&alert_id=` | none | one alert, with its photo's description, the fine dust around it, the temperature in the room and the weather outside. Each part is `{"data", "error"}`, so one can be missing without the others (admin key) |
 | POST | `/v1/admin/alerts/report` | `{"days": 7, "tz": "Europe/Zurich"}` | the agent reports, if something happened since the last report or with `"again": true` (admin key) |
 | POST | `/v1/admin/alerts/ask` | `{"text": "..."}` | a question to the alerts agent (admin key) |
 | POST | `/v1/admin/air/ask?device=<name>` | `{"text": "..."}` | the air agent's `answer`, and in `talk` what the agents asked each other (admin key) |

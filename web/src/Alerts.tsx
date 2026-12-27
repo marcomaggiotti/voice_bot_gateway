@@ -1,12 +1,13 @@
 // All alerts of the home: what the agent makes of them, the list, and what raises an alert.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Access, ViewProps, href } from "./App";
+import AlertDialog, { AlertBadge, PAGE_OF, lasted } from "./AlertDialog";
 import AgentChat, { TalkOf, zone } from "./AgentChat";
 import { AlarmLightsCard, MovementAlerts, useLights, usePiSettings } from "./CameraControls";
 import { AlertKind, AlertPage, AlertReport, AuthError, Device, HomeAlert, SentinelSettings, Session, call, gatewayUrl } from "./api";
 import { PERIODS, Period } from "./controls";
 import { Photo } from "./Gallery";
-import { ago, duration, usePoll } from "./hooks";
+import { ago, usePoll } from "./hooks";
 import { shortStamp } from "./pictures";
 import { inUse, preferred, withSensor } from "./sensors";
 
@@ -24,6 +25,7 @@ export default function Alerts(props: ViewProps) {
   const query = new URLSearchParams({ days: String(hours / 24), limit: String(limit), tz: zone, ...(kind ? { kind } : {}) });
   const list = usePoll<AlertPage>(session, `/v1/admin/alerts?${query}`, EVERY_MS, onAuthError);
   const { data } = list;
+  const [open, setOpen] = useState<string | null>(null); // by its id, so that a new alert does not swap it for another
   const access = { session, onAuthError };
   return (
     <div className="stack">
@@ -50,31 +52,28 @@ export default function Alerts(props: ViewProps) {
           </div>
         )}
         {data && !data.alerts.length && <p className="muted">None in this period.</p>}
-        {data && data.alerts.length > 0 && <ul className="home-alerts">{data.alerts.map((a) => <Item key={a.id} alert={a} session={session} />)}</ul>}
+        {data && data.alerts.length > 0 && <ul className="home-alerts">{data.alerts.map((a) => <Item key={a.id} alert={a} session={session} onOpen={() => setOpen(a.id)} />)}</ul>}
         {data && data.total > data.alerts.length && limit < 200 && (
           <button className="ghost" onClick={() => setLimit((n) => Math.min(n + PAGE * 2, 200))} disabled={list.loading}>Show more</button>
         )}
       </section>
       <WhatRaisesOne {...props} />
+      {open && data && <AlertDialog {...access} alerts={data.alerts} id={open} onOpen={setOpen} onClose={() => setOpen(null)} />}
     </div>
   );
 }
 
-const PAGE_OF = { movement: "Camera", air: "Air", sensor: "Air", device: "Devices", network: "Network" } as const;
-
-function Item({ alert: a, session }: { alert: HomeAlert; session: Session }) {
-  const now = Date.now() / 1000, end = a.active ? now : a.end;
+/** Clicking anywhere on it opens the alert, except on the link to the device. */
+function Item({ alert: a, session, onOpen }: { alert: HomeAlert; session: Session; onOpen: () => void }) {
   return (
     <li>
       {a.image_url
-        ? <a className="alarm-photo" href={gatewayUrl(session, a.image_url)} target="_blank" rel="noopener" aria-label={`Photo: ${a.title}, ${shortStamp(a.ts)}`}>
-            <Photo src={a.thumb_url ? gatewayUrl(session, a.thumb_url) : null} />
-          </a>
+        ? <span className="alarm-photo"><Photo src={a.thumb_url ? gatewayUrl(session, a.thumb_url) : null} /></span>
         : <span />}
       <div>
-        <strong>{a.title}</strong>{" "}
-        {a.active ? <span className={`badge sev ${a.level}`}>going on</span> : a.level !== "info" && a.kind === "network" && <span className={`badge sev ${a.level}`}>{a.level}</span>}
-        <div className="small">{shortStamp(a.ts)}{end && end > a.ts ? ` · ${duration((end - a.ts) / 60)}` : ""} · <a href={href(PAGE_OF[a.kind], a.device)}>{a.device}</a></div>
+        <button className="open-alert" aria-haspopup="dialog" aria-label={`Open: ${a.title}, ${shortStamp(a.ts)}, ${a.device}`} onClick={onOpen}>{a.title}</button>{" "}
+        <AlertBadge alert={a} />
+        <div className="small">{shortStamp(a.ts)}{lasted(a) && ` · ${lasted(a)}`} · <a href={href(PAGE_OF[a.kind], a.device)}>{a.device}</a></div>
         {a.detail && <div className="muted small">{a.detail}</div>}
       </div>
     </li>
@@ -113,7 +112,7 @@ function Agent({ session, onAuthError, days, page }: Access & { days: number; pa
   return (
     <section className="card panel" aria-busy={busy}>
       <h2>{report ? <>{question} <span className={`badge sev ${report.level}`}>{LEVELS[report.level]}</span></> : "Report of the alerts agent"}</h2>
-      {report && <Findings report={report} session={session} />}
+      {report && <Findings report={report} session={session} onAuthError={onAuthError} />}
       {page?.agent === false ? <p className="notice">The agent needs OPENAI_API_KEY on the gateway.</p>
         : nothing && !report ? <p className="muted">Nothing happened: no alerts in the last {period}.</p>
         : (
@@ -130,9 +129,12 @@ function Agent({ session, onAuthError, days, page }: Access & { days: number; pa
   );
 }
 
-function Findings({ report: r, session }: { report: AlertReport; session: Session }) {
+function Findings({ report: r, ...access }: Access & { report: AlertReport }) {
+  const { session } = access;
+  const [open, setOpen] = useState<{ alerts: HomeAlert[]; id: string } | null>(null);
   return (
     <>
+      {open && <AlertDialog {...access} {...open} onOpen={(id) => setOpen({ ...open, id })} onClose={() => setOpen(null)} />}
       <p className="headline">{r.headline}</p>
       <p>{r.summary}</p>
       {r.findings.length > 0 && (
@@ -144,9 +146,9 @@ function Findings({ report: r, session }: { report: AlertReport; session: Sessio
               {f.alerts.some((a) => a.image_url) && (
                 <div className="finding-photos">
                   {f.alerts.filter((a) => a.image_url).map((a) => (
-                    <a key={a.id} href={gatewayUrl(session, a.image_url!)} target="_blank" rel="noopener" aria-label={`Photo: ${a.title}, ${shortStamp(a.ts)}`}>
+                    <button key={a.id} aria-haspopup="dialog" aria-label={`Open: ${a.title}, ${shortStamp(a.ts)}`} onClick={() => setOpen({ alerts: f.alerts, id: a.id })}>
                       <Photo src={gatewayUrl(session, a.thumb_url!)} /><span className="muted small">{shortStamp(a.ts)}</span>
-                    </a>
+                    </button>
                   ))}
                 </div>
               )}

@@ -21,6 +21,7 @@ Dashboard endpoints (X-API-Key: ADMIN_API_KEY)
   GET/PUT /v1/admin/settings     home stop and home location
   GET  /v1/admin/stations?q=     stop search, for picking the home stop
   GET  /v1/admin/alerts          all alerts of the home, and the agent's last report on them
+  GET  /v1/admin/alerts/details  one alert with its photo's description, the air and the weather (app/tools/alert_details.py)
   POST /v1/admin/alerts/report   {"days": 7} the agent looks again and reports (app/alert_agent.py)
   POST /v1/admin/alerts/ask      {"text"} a question about the alerts; `talk`: what the agents asked each other
   POST /v1/admin/air/ask         {"text"} a question to the air agent, which asks the weather agent (app/air_agents.py)
@@ -118,7 +119,7 @@ from app.config import Settings, get_settings
 from app.memory import ConversationMemory
 from app.runtime import RuntimeSettings
 from app.tools import (
-    air, alarm_lights, alerts, device_setup, devices, knowledge, live, microphones, music, outdoors, pi_watch, registry, sentinel, temperature, transit,
+    air, alarm_lights, alert_details, alerts, device_setup, devices, knowledge, live, microphones, music, outdoors, pi_watch, registry, sentinel, temperature, transit,
 )
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -880,6 +881,36 @@ async def all_alerts(
             "report": _shown_report(s, state.alert_reports.report(days, zone, found)), "agent": bool(s.openai_api_key)}
 
 
+@app.get("/v1/admin/alerts/details", dependencies=[Admin])
+async def alert_with_details(request: Request, s: OfDevice, alert_id: Annotated[str, Query(max_length=200, pattern=r"^[\w.:-]+$")]) -> dict:
+    """What there is to know about one alert. A part that cannot be read says why, and the others are still there."""
+    _cosmos_ready(s)
+    state, http = request.app.state, request.app.state.http
+    try:
+        doc = await alert_details.find(http, s, alert_id)
+    except httpx.HTTPError as exc:
+        raise _cosmos_error(exc) from exc
+    if doc is None:
+        raise HTTPException(404, "no such alert")
+    [alert] = _with_photos(s, [alerts.alert_of(doc, s.air_device_id)])
+    _link_clips(request, s, [doc])
+
+    async def in_the_photo() -> dict | None:
+        if "image_url" not in alert:
+            return None
+        try:
+            return alert_details.photo_result(await _photo(request, s, alert["alert_id"], "result"))
+        except HTTPException as exc:  # no media storage
+            raise media.MediaError(exc.detail) from exc
+    start, now = alert["ts"], int(time.time())
+    end = max(start, now if alert["active"] else int(alert["end"] or start))
+    parts = {"photo": in_the_photo(), "air": alert_details.dust(http, s, start, end, now), "room": alert_details.room(http, s, start),
+             "weather": alert_details.weather(state.outdoors, start)}
+    found = await asyncio.gather(*(alert_details.part(work) for work in parts.values()))
+    more = {k: doc.get(k) for k in ("metric", "threshold", "peak", "peak_ts", "score", "mode", "duration", "clip_url", "clip_download_url")}
+    return {"alert": alert, **more, **dict(zip(parts, found))}
+
+
 class ReportRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     days: Days = 7
@@ -1167,12 +1198,15 @@ def media_store(request: Request):
     return state.media
 
 
+PHOTO_FILES = {"full": ".jpg", "thumb": ".thumb.jpg", "result": ".result.json"}  # the last: app/tools/alert_details.py
+
+
 def media_key(device: str, alert_id: str, variant: str) -> str:
-    return f"{device}/alerts/{alert_id}{'.thumb' if variant == 'thumb' else ''}.jpg"
+    return f"{device}/alerts/{alert_id}{PHOTO_FILES[variant]}"
 
 
 async def _photo(request: Request, s: Settings, alert_id: str, variant: str) -> bytes | None:
-    """An alert's photo. A Pi that does not say its name yet has its photos stored under
+    """An alert's photo, or what is stored next to it. A Pi that does not say its name yet has its photos stored under
     AIR_DEVICE_ID, which may have been another name (its default) when they were uploaded."""
     state, store, device = request.app.state, media_store(request), s.air_device_id
     data = await store.get(media_key(device, alert_id, variant))
