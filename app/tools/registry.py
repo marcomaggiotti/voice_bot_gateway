@@ -7,9 +7,11 @@ device that goes silent is missing, not forgotten, also after the gateway restar
 One document holds the list, in a partition that no device can have (names never start with a dot):
   {"id": "device-registry", "type": "device_registry", "ttl": -1, "removed": {"old_pi": 1766000000},
    "devices": {"hall": {"added": 1766000000, "by": "user", "features": ["camera", "air"],
-                        "chosen": true, "watch": true, "strip": null}}}
+                        "chosen": true, "chosen_at": 1766000000.5, "watch": true, "strip": null}}}
   by        "user", or "device": the gateway heard from it first
   features  what it should have; once the user chose them (`chosen`), reports no longer add any
+  chosen_at when the options of its sentinel were chosen last, here or on the Pi's own page: the last
+            choice counts (devices.py). Null when nobody chose, or that is not known
   watch     say so when the device or one of its features stops working (pi_watch.py)
   strip     the name its LED strip asks for the alarm lights with
 """
@@ -109,6 +111,18 @@ class Registry:
             self._changed = True
             self._forget_strip(strip, name)
 
+    def take_over(self, name: str, options: list[str], at: float) -> None:
+        """The options of its sentinel, chosen on the Pi at `at`. Those of the voice assistant stay."""
+        entry = self.devices.get(name)
+        if entry is None or at <= self.chosen_at(name):
+            return
+        others = [f for f in entry["features"] if FEATURES[f].software != "sentinel"]
+        entry.update(features=in_order([*others, *options]), chosen_at=at)
+        self._changed = True
+
+    def chosen_at(self, name: str) -> float:
+        return self.devices.get(name, {}).get("chosen_at") or 0.0
+
     def _forget_strip(self, strip: str | None, owner: str) -> None:
         """Until a device says that a strip is its own, the strip looks like another device."""
         entry = self.devices.get(strip)
@@ -121,13 +135,14 @@ class Registry:
 
     # ---- what the user says
 
-    def add(self, name: str, features: list[str], watch: bool) -> None:
-        self._add(name, "user", in_order(features)).update(chosen=True, watch=watch)
+    def add(self, name: str, features: list[str], watch: bool, at: float) -> None:
+        self._add(name, "user", in_order(features)).update(chosen=True, chosen_at=at, watch=watch)
 
-    def change(self, name: str, features: list[str] | None, watch: bool | None) -> None:
+    def change(self, name: str, features: list[str] | None, watch: bool | None, at: float | None = None) -> None:
+        """`at`: when, if the options of its sentinel are other ones now."""
         entry = self.devices[name]
         if features is not None:
-            entry.update(features=in_order(features), chosen=True)
+            entry.update(features=in_order(features), chosen=True, chosen_at=at or entry.get("chosen_at"))
         if watch is not None:
             entry["watch"] = watch
         self._changed = True
@@ -140,7 +155,7 @@ class Registry:
     def _add(self, name: str, by: str, features: list[str]) -> dict:
         self.removed.pop(name, None)
         self._changed = True
-        self.devices[name] = {"added": int(self.clock()), "by": by, "features": features, "chosen": False,
+        self.devices[name] = {"added": int(self.clock()), "by": by, "features": features, "chosen": False, "chosen_at": None,
                               "watch": True, "strip": None}
         return self.devices[name]
 

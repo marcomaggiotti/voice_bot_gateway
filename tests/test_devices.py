@@ -265,7 +265,7 @@ def test_adding_a_device(home):
     attic = add(c, "attic", "temperature", "camera")["attic"]
     assert attic["features"] == attic["sensors"] == ["camera", "temperature"] and attic["added_by"] == "user"
     assert attic["ts"] is None and not attic["online"] and not attic["retired"] and attic["problems"] == []
-    assert backend.docs["attic-cmd-settings"]["values"] == {"features": ["camera", "temperature"]}
+    assert backend.docs["attic-cmd-settings"]["values"] == {"features": ["camera", "temperature"], "features_at": NOW}
     assert backend.docs["attic-cmd-settings"]["deviceId"] == "attic"
     assert backend.docs["device-registry"]["deviceId"] == ".gateway" and backend.docs["device-registry"]["ttl"] == -1
     assert "already" in add(c, "attic", "air", status=409)
@@ -301,7 +301,7 @@ def test_changing_and_removing_a_device(home):
     assert change("hall_pi", watch=False)["watch"] is False and "hall_pi-cmd-settings" not in backend.docs
     changed = change("hall_pi", features=["camera", "microphones"])
     assert changed["features"] == ["camera", "microphones"] and changed["chosen"] and not changed["watch"]
-    assert backend.docs["hall_pi-cmd-settings"]["values"] == {"features": ["camera"]}
+    assert backend.docs["hall_pi-cmd-settings"]["values"]["features"] == ["camera"]
     assert changed["sensors"] == ["camera", "network", "microphones"], "the network until the Pi has stopped it"
     assert changed["problems"] == [{"part": "assistant", "text": "it has not reported yet", "kind": "setup"}]
 
@@ -385,6 +385,64 @@ def test_an_updated_sentinel_gets_the_options_it_could_not_switch(home):
     now[0] += 900
     backend.docs["a"] = pi("attic", now[0], {"agent": "camera", "state": "running"}, features=["camera"])
     assert len(options_sent()) == 2, "it has them"
+
+
+def test_the_last_choice_of_options_counts_wherever_it_was_made(home):
+    """They can be changed here and on the Pi's own page (sentinel/features.py in sentinel_sensor_gear)."""
+    c, backend, now = home
+
+    def seen(options, at, *working):
+        """The Pi reports, and the watch looks at the list."""
+        backend.docs["a"] = pi("attic", now[0], *({"agent": a, "state": "running"} for a in working or options),
+                               features=options, features_at=at)
+        found = {d["name"]: d for d in c.portal.call(c.app.state.devices.look, c.app.state.http, c.app.state.settings)["devices"]}
+        return found["attic"]["features"]
+
+    def sent():
+        return [(d["values"]["features"], d["values"]["features_at"]) for d in backend.written("attic-cmd-settings")]
+
+    def choose(*options):
+        assert c.put("/v1/admin/devices/attic", json={"features": options}, headers=ADMIN).status_code == 200
+
+    add(c, "attic", "camera", "microphones")
+    now[0] += 7200
+    assert seen(["camera", "temperature"], NOW + 7100) == ["camera", "temperature", "microphones"], "added on the Pi"
+    assert len(sent()) == 1, "nothing that would undo it"
+    now[0] += 60
+    assert seen(["temperature"], now[0] - 1, "camera", "temperature") == ["temperature", "microphones"], "the camera is just stopping"
+    restart(c, now)
+    assert listing(c)[1]["attic"]["features"] == ["temperature", "microphones"], "it is stored"
+
+    now[0] += 60
+    choose("air", "microphones")
+    assert sent()[-1] == (["air"], now[0])
+    assert seen(["temperature"], now[0] - 61) == ["air", "microphones"], "the Pi does not have it yet"
+    now[0] += 900
+    assert seen(["temperature"], now[0] - 961) == ["air", "microphones"] and sent()[1:] == [(["air"], now[0] - 900)] * 2, \
+        "the same choice again, not a newer one"
+    assert seen([], now[0] - 1) == ["microphones"], "all of them removed on the Pi"
+
+    added = now[0] = now[0] + 60
+    choose("microphones", "ledstrip")
+    now[0] += 60
+    assert seen(["air"], added - 1) == ["air", "microphones", "ledstrip"], "the LED strip is no choice about the sentinel"
+    choose("air", "microphones")
+
+    assert seen(["camera"], now[0] + 5000) == ["camera", "microphones"], "the clock of that Pi is ahead"
+    choose("air")
+    assert sent()[-1] == (["air"], now[0] + 5000.001), "still the newer choice"
+
+
+def test_a_device_that_was_never_changed_here_follows_its_own_page(home):
+    c, backend, now = home
+    working = [{"agent": a, "state": "running"} for a in ("camera", "air", "net")]
+    backend.docs["a"] = pi("hall_pi", NOW, *working, features=["camera", "air", "network"], features_at=None)
+    assert listing(c)[1]["hall_pi"]["features"] == ["camera", "air", "network"]
+    backend.docs["a"] = pi("hall_pi", NOW, *working, features=["camera", "network"], features_at=NOW - 2)
+    hall = listing(c)[1]["hall_pi"]
+    assert hall["features"] == ["camera", "network"] and hall["problems"] == []
+    backend.docs["a"] = pi("hall_pi", NOW, *working[:1], features=["camera", "temperature"], features_at=NOW - 1)
+    assert listing(c)[1]["hall_pi"]["features"] == ["camera", "temperature"]
 
 
 def test_one_pi_can_be_a_sentinel_and_a_voice_assistant(home):

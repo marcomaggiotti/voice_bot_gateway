@@ -22,7 +22,8 @@ silent it is shown as offline, and pi_watch.py says so. `problems` names what an
 should do but does not, such as a camera that failed or a voice assistant that does not start.
 
 An option that the user removed is gone, whatever the device says: nothing is shown or missed of it.
-A sentinel then stops that part itself. The voice assistant goes on reporting an LED strip that it
+A sentinel then stops that part itself. Its options can also be changed on the Pi's own page, with the same
+effect: both sides say when their list was chosen, and take over one that is newer. The voice assistant goes on reporting an LED strip that it
 does not find until the strip is switched off on the Pi.
 """
 
@@ -139,16 +140,22 @@ class Devices:
             raise DeviceError(f"There is already a device called {name}.")
         if len(self.registry.devices) >= MAX_DEVICES:
             raise DeviceError(f"There can be {MAX_DEVICES} devices at most: remove one that is no longer used.")
-        await self._switch(http, settings, name, [], features)  # first: if it fails, the user can just try again
-        await self._edit(http, settings, lambda: self.registry.add(name, features, watch))
+        at = self._now_chosen(name)
+        await self._switch(http, settings, name, [], features, at)  # first: if it fails, the user can just try again
+        await self._edit(http, settings, lambda: self.registry.add(name, features, watch, at))
 
     async def change(self, http: httpx.AsyncClient, settings, name: str, features: list[str] | None,
                      watch: bool | None) -> None:
         await self.registry.load(http, settings)
-        before = self.registry.devices[name]["features"]
-        if features is not None:
-            await self._switch(http, settings, name, before, features)
-        await self._edit(http, settings, lambda: self.registry.change(name, features, watch))
+        before, at = self.registry.devices[name]["features"], None
+        if features is not None and _of_sentinel(before) != _of_sentinel(features):
+            at = self._now_chosen(name)
+            await self._switch(http, settings, name, before, features, at)
+        await self._edit(http, settings, lambda: self.registry.change(name, features, watch, at))
+
+    def _now_chosen(self, name: str) -> float:
+        """Later than the choice that this one replaces, even if the Pi's clock was ahead."""
+        return round(max(self.clock(), self.registry.chosen_at(name) + 0.001), 3)
 
     async def remove(self, http: httpx.AsyncClient, settings, name: str) -> None:
         listing = await self.listing(http, settings)
@@ -170,21 +177,24 @@ class Devices:
             self.registry.restore(before)
             raise
 
-    async def _switch(self, http: httpx.AsyncClient, settings, name: str, before: list[str], features: list[str]) -> None:
+    async def _switch(self, http: httpx.AsyncClient, settings, name: str, before: list[str], features: list[str],
+                      at: float) -> None:
         """The sentinel switches its programs on and off itself: it gets the list like any other setting."""
         if cosmos_ready(settings) and _of_sentinel(before) != _of_sentinel(features):
-            await request_settings(http, settings.for_device(name), {"features": _of_sentinel(features)})
+            await request_settings(http, settings.for_device(name), {"features": _of_sentinel(features), "features_at": at})
             self._sent[name] = self.clock()
 
     async def look(self, http: httpx.AsyncClient, settings) -> dict:
-        """The list, for the watch. A sentinel that was too old to switch its options gets them again
-        once it is updated."""
+        """The list, for the watch. A sentinel that does not have the options that were chosen here
+        gets them again, for example once its software is new enough. (What was chosen on the Pi since, the list
+        has taken over by then.)"""
         listing = await self.listing(http, settings)
         for d in listing["devices"]:
             due = self.clock() - self._sent.get(d["name"], 0.0) > RESEND_SECONDS
             if d["online"] and d["chosen"] and d["applied"] is not None and due:
                 try:
-                    await self._switch(http, settings, d["name"], d["applied"], d["features"])
+                    await self._switch(http, settings, d["name"], d["applied"], d["features"],
+                                       self.registry.chosen_at(d["name"]) or self.clock())
                 except httpx.HTTPError as exc:
                     log.warning("the options of %s were not sent: %s", d["name"], type(exc).__name__)
         return listing
@@ -258,7 +268,13 @@ class Devices:
         seen = max(r["seen"] for r in reports.values())
         if not valid_name(name) or (now - seen > RETIRED_SECONDS and name not in self.registry.devices):
             return
-        self.registry.learn(name, _reported(reports), reports.get("assistant", {}).get("strip"), seen)
+        options, at = _chosen_there(reports.get("sentinel", {}))
+        reported = _reported(reports)
+        if at:  # what it says about its options counts, not what its programs still do
+            reported = [f for f in reported if f not in _of_sentinel(reported)] + options
+        self.registry.learn(name, reported, reports.get("assistant", {}).get("strip"), seen)
+        if at:
+            self.registry.take_over(name, options, at)
 
     async def _remember(self, http: httpx.AsyncClient, settings, found: dict[str, dict[str, dict]], now: float) -> str | None:
         """Stores what is new. A device known by its strip alone does not report, so this does it for it.
@@ -321,6 +337,14 @@ def _place(d: dict) -> tuple:
 
 
 # ---------------------------------------------------------------- what a report says
+
+
+def _chosen_there(sentinel: dict) -> tuple[list[str], float]:
+    """The options that a sentinel has, and when they were chosen; 0 when it does not say."""
+    options, at = sentinel.get("features"), sentinel.get("features_at")
+    if not isinstance(options, list) or not isinstance(at, (int, float)):
+        return [], 0.0
+    return _of_sentinel(options), at
 
 
 def _of_sentinel(features: list[str]) -> list[str]:

@@ -170,6 +170,7 @@ export function DeviceOptions({ device: d, reload, ...access }: Access & Reload 
           </div>
         </div>
       )}
+      {d.applied && <p className="muted small">Cameras and sensors can also be added or removed on the Pi's own page, under Sensors. The last change counts.</p>}
       {error && <p className="error small" role="alert">{error}</p>}
       {tooOld && (
         <div className="notice">

@@ -176,7 +176,7 @@ Click a device to see its options. The ✕ removes one, and **Add an option** ad
 
 | Option | Program | Change it later |
 |---|---|---|
-| Camera, air sensor, temperature sensor, network monitor | the sentinel ([sentinel_sensor_gear](https://github.com/marcomaggiotti/sentinel_sensor_gear)) | on the Devices page: the Pi starts or stops that part within seconds |
+| Camera, air sensor, temperature sensor, network monitor | the sentinel ([sentinel_sensor_gear](https://github.com/marcomaggiotti/sentinel_sensor_gear)) | on the Devices page, or on the **Sensors** tab of the Pi's own page: the Pi starts or stops that part within seconds. Both show the same list, and the last change counts |
 | Microphones, LED strip | the voice assistant ([drago_bot](https://github.com/marcomaggiotti/drago_bot)) | on the Pi. Here the options only say what it should have |
 
 A removed option is no longer shown, checked or announced, whatever the device still reports about it. The voice assistant
