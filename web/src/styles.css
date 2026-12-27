@@ -467,7 +467,15 @@ details.card > summary + *, .faq > details[open] > summary + * { margin-top: 1re
 .sensor-bar a[aria-current] { color: var(--text-primary); background: var(--selected); font-weight: 600; }
 .sensor-bar a[aria-current] .icon { color: var(--accent); }
 .sensor-bar a:focus-visible { outline-offset: -2px; }
-a.sensor-card { text-decoration: none; }
+.sensors-title h2 { margin: 0; }
+.sensor-card h3 { margin: 0; font-size: 1.1rem; overflow-wrap: anywhere; }
+.sensor-card .facts { margin-bottom: 0; }
+.latest { display: block; font-weight: 400; }
+.facts dd .small { font-weight: 400; }
+.ask-id, .identity { display: grid; gap: .6rem; margin: .9rem 0 0; padding: .9rem; border-radius: 8px; background: var(--surface-0); }
+.ask-id p, .identity p { margin: 0; }
+.ask-id input { flex: 1; min-width: 0; max-width: 20rem; }
+.identity-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: .75rem; align-items: start; }
 .sensor-head { display: flex; flex-wrap: wrap; align-items: center; gap: .8rem; }
 .sensor-head > div { flex: 1; min-width: 12rem; }
 .sensor-head :is(h2, p) { margin: 0; }

@@ -153,6 +153,17 @@ class Devices:
             await self._switch(http, settings, name, before, features, at)
         await self._edit(http, settings, lambda: self.registry.change(name, features, watch, at))
 
+    async def identify(self, http: httpx.AsyncClient, settings, name: str, feature: str, identity: dict[str, str]) -> None:
+        await self.registry.load(http, settings)
+        if feature not in self.registry.devices[name]["features"]:
+            raise DeviceError(f"{name} does not have this sensor.")
+        for other, entry in self.registry.devices.items():
+            for f, known in entry.get("identities", {}).items():
+                same = known.get("id", "").lower() == identity.get("id", "").lower() != ""
+                if same and (other, f) != (name, feature) and f in entry["features"]:
+                    raise DeviceError(f"Another sensor has the ID {known['id']}: the {f} of {other}.")
+        await self._edit(http, settings, lambda: self.registry.identify(name, feature, identity))
+
     def _now_chosen(self, name: str) -> float:
         """Later than the choice that this one replaces, even if the Pi's clock was ahead."""
         return round(max(self.clock(), self.registry.chosen_at(name) + 0.001), 3)
@@ -318,6 +329,7 @@ class Devices:
             # What a sentinel still does, although it was removed, it stops within seconds.
             "sensors": [f for f in in_order({*features, *_reported({"sentinel": sentinel})}) if f != "ledstrip"],
             "features": features, "chosen": bool(entry and entry["chosen"]), "watch": bool(entry and entry["watch"]),
+            "identities": (entry or {}).get("identities", {}),
             "added": entry and entry["added"], "added_by": entry and entry["by"],
             "problems": problems(features, reports, now, self.uploads_now(name)) if online else [],
             "applied": sentinel.get("features"),  # None: a sentinel too old to switch its options

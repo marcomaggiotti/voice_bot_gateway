@@ -29,6 +29,7 @@ Dashboard endpoints (X-API-Key: ADMIN_API_KEY)
   GET  /v1/admin/devices         the Raspberry Pis, the options of each and how it is doing
   POST /v1/admin/devices         {"name", "features": ["camera", "air", ...]} add a device
   PUT/DELETE /v1/admin/devices/{name}   change its options, or whether it is watched; remove it
+  PUT  /v1/admin/devices/{name}/sensors/{option}   {"id", "brand", "model"} what the user calls a sensor of it
   POST /v1/admin/devices/{name}/check    asks it to report now
   GET  /v1/admin/devices/{name}/view     the pages that it describes itself (app/devicekit)
   GET  /v1/admin/devices/{name}/setup    the steps that set it up, for each of its programs
@@ -578,6 +579,20 @@ async def add_device(request: Request, body: NewDevice) -> dict:
 @app.put("/v1/admin/devices/{name}", dependencies=[Admin])
 async def change_device(request: Request, body: DeviceChange, name: str = PathParam(max_length=100)) -> dict:
     return await _change_devices(request, request.app.state.devices.change, name, body.features, body.watch)
+
+
+class SensorIdentity(BaseModel):
+    """What is left empty is again what the sensor reports itself, if it does."""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    id: str = Field(default="", max_length=64, pattern=r"^[^\x00-\x1f\x7f]*$")
+    brand: str = Field(default="", max_length=64, pattern=r"^[^\x00-\x1f\x7f]*$")
+    model: str = Field(default="", max_length=64, pattern=r"^[^\x00-\x1f\x7f]*$")
+
+
+@app.put("/v1/admin/devices/{name}/sensors/{option}", dependencies=[Admin])
+async def identify_sensor(request: Request, body: SensorIdentity, option: Option, name: str = PathParam(max_length=100)) -> dict:
+    identity = {key: value for key, value in body.model_dump().items() if value}
+    return await _change_devices(request, request.app.state.devices.identify, name, option, identity)
 
 
 @app.delete("/v1/admin/devices/{name}", dependencies=[Admin])

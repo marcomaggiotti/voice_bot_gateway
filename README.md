@@ -41,9 +41,12 @@ pages open with it too if that device has their sensor. **All cameras** shows th
   whatever `AIR_DEVICE_ID` is, and stays on the list when it goes silent. Its tabs lead to the pages about its sensors and to
   the pages that the device describes itself, such as Alerts and Agents. Below: when the devices were
   offline or a part did not work. See [Devices and their options](#devices-and-their-options).
-- **Sensors:** every sensor of every device in one view. Each opens its own page: ID, model, how it is connected, how it
-  is set up and doing, and its specification (`web/src/specs.ts`, by the model that the device reports). The options of a
-  device lead there too. The pages about one kind of sensor are in the bar at the top.
+- **Sensors:** every sensor of every device in one column. The title is its ID; then come its brand, specification, the
+  device it is linked to and the data it delivers. A sensor that reports no ID asks for one. **Edit** changes ID, brand and
+  model; what is left empty is again what the sensor reports. This is kept in the list of devices and only for the
+  dashboard: the Pi still recognises its air sensor by the ID that this has itself. Each sensor opens its own page: how it is
+  connected, set up and doing, and its specification (`web/src/specs.ts`, by the model). The options of a device lead
+  there too. The pages about one kind of sensor are in the bar at the top.
 - **Activity:** what Drago's radio is playing, its music style and the colours the LED strip fades
   through (with a preview). Request counts, errors, answer times and OpenAI token use. Every question
   the bot received, with the agent that answered, the answer, timings, web searches, and each tool
@@ -410,6 +413,7 @@ The `/v1/admin/*` endpoints used by the dashboard accept only `ADMIN_API_KEY`.
 | GET | `/v1/air?hours=24` | none | PM2.5 / PM10 from Cosmos DB: `latest`, `summary`, `points`. `start`/`end` (unix time) instead of `hours`; `metric=pm25\|pm10&min=&max=` adds `filter`: the readings in that µg/m³ range, their count and duration |
 | GET | `/air` | none | the air quality chart page |
 | PUT | `/v1/devices/<name>/status` | `{"health": {...}, "agents": [{"agent": "microphones", "state": "running"}], "strip": "drago"}` | a device's own report, every minute, and every five with a `view`: a copy of its [own pages](#one-template-for-all-devices). Sentinels write both to Cosmos DB instead |
+| PUT | `/v1/admin/devices/<name>/sensors/<option>` | `{"id": "CAM-01", "brand": "...", "model": "..."}` | what you call a sensor of it; what is empty is what the sensor reports (admin key) |
 | POST | `/v1/admin/devices/<name>/check` | none | asks a sentinel to report now, which gives a newer `reported` in the list below; `asked` is false for a device that cannot be asked (admin key) |
 | GET | `/v1/admin/devices` | none | every device: whether it is online, its health and programs, `features` (its options) and `problems` (admin key) |
 | POST | `/v1/admin/devices` | `{"name": "attic_pi", "features": ["camera", "temperature"], "watch": true}` | adds a device. Like the next one, it returns the new list (admin key) |
