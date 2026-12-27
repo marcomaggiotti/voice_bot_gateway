@@ -256,8 +256,11 @@ input[type="checkbox"] { flex: none; width: 1.15rem; height: 1.15rem; margin: 0;
 .checks label { display: inline-flex; align-items: center; gap: .4rem; min-height: 2.5rem; cursor: pointer; overflow-wrap: anywhere; }
 .wall { --gap: .9rem; list-style: none; margin: 0; padding: 0; display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fit,
   minmax(max(min(100%, 260px), (100% - (var(--columns) - 1) * var(--gap)) / var(--columns)), 1fr)); }
-.wall li { min-width: 0; max-width: calc((100vh - 13rem) * 4 / 3); } /* a single one stays on the screen */
+.wall li { min-width: 0; }
 .wall .live { text-decoration: none; }
+.wall .free { border-style: dashed; background: none; padding: 1rem; text-align: center; }
+.wall .free:hover { border-color: var(--accent); }
+.wall .free > span { display: grid; gap: .3rem; }
 .wall-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: .1rem .45rem; margin-top: .35rem; overflow-wrap: anywhere; }
 
 /* Now playing: Drago's radio and the LED strip's colours */

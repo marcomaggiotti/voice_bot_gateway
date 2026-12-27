@@ -75,7 +75,8 @@ pages open with it too if that device has their sensor. **All cameras** shows th
   - **Select pictures** (with Shift: all up to there), also on several pages and with several
     filters, to download them, together in a ZIP file, or to make a PDF with 2, 6 or 12 on a page
     and the date, tag and values of each. The browser makes these files, of up to 1000 pictures.
-  - **All cameras:** the live views together, of all cameras or of those you choose there.
+  - **All cameras:** the live views together in a grid, of all cameras or of those you choose there. A click on one opens
+    it. The grid has two columns or more, also with a single camera; a free place in it adds the next one.
 - **Network:** the Pi's network sentinel. Devices on the network, their open ports and risk, the
   findings for each (risky services, known advisories such as the 2026 Tapo camera flaws), and the
   last 7 days of events: new devices, ports that opened, devices scanning the network, ARP spoofing.
@@ -489,8 +490,8 @@ other** shows their questions and answers. All three run in the gateway (`app/la
   IP address, and those of Render are shared: if it refuses, the agents say so and answer from the sensor alone.
 - **Their model** is that of the other agents (`OPENAI_API_KEY`, `AGENT_MODEL`, `REASONING_EFFORT`). A question that goes through all three
   takes about seven calls of it, so it takes longer and costs more than one about the alerts alone.
-- **The report** is written when the page is opened and something happened since the last one, or with
-  **Look again**; never by itself in the background. It is kept in memory until the gateway restarts. With an air alarm in the period, it asks the air agent.
+- **The report** is written only when you ask for it, with **What happened today at home?** (or in the 7 or 30 days chosen above it).
+  If nothing happened since the last one, you get that one at once, without asking OpenAI; **Look again** writes a new one. It is kept in memory until the gateway restarts. With an air alarm in the period, it asks the air agent.
 - **What goes to OpenAI:** the alerts as text, the readings and the weather. No photos, no links, no IP or MAC addresses, not the home town, and
   none of the network monitor's messages, which can have names of devices.
 - Each run is on the Activity page, with the tools that all of them used and their tokens. Without `OPENAI_API_KEY`, or when
