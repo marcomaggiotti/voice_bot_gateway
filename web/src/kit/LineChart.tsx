@@ -70,9 +70,9 @@ export default function LineChart({ lines, since, until, unit, digits, span, zer
   const bottom = ticks[0], top = ticks[ticks.length - 1];
   const X = (ts: number) => M.left + ((ts - since) / Math.max(1, until - since)) * (W - M.left - right);
   const Y = (v: number) => H - M.bottom - ((v - bottom) / (top - bottom)) * (H - M.top - M.bottom);
-  const guides = markLines(marks, bottom, top, Y);
   const text = (v: number) => `${fixed(v, digits)} ${unit}`.trim();
   const gap = 3 * Math.min(...times.slice(1).map((ts, i) => ts - times[i]));
+  const guides = markLines(marks, bottom, top, Y), way = guides.length ? wayOf(lines, gap, X, Y) : [];
   const time = at == null ? null : times[Math.min(at, times.length - 1)];
   const read = time == null ? [] : lines.flatMap((l, i) => l.points.filter((p) => p.ts === time).map((p) => ({ name: l.name, value: p.value, also: p.also, color: colorOf(l, i) })));
 
@@ -99,7 +99,7 @@ export default function LineChart({ lines, since, until, unit, digits, span, zer
         ))}
         {guides.map((m) => <line key={m.label} x1={M.left} x2={W - right} y1={m.y} y2={m.y} className="k-guide" />)}
         {lines.map((l, i) => <Drawn key={l.name} points={l.points} color={colorOf(l, i)} gap={gap} X={X} Y={Y} />)}
-        {guides.map((m) => m.named && <text key={m.label} x={M.left + 6} y={m.y - 5} className="k-ref">{m.label}</text>)}
+        {guides.map((m) => m.named && <text key={m.label} x={roomiest(m.label, m.y, way, W - right)} y={m.y - 5} className="k-ref">{m.label}</text>)}
         {several && endLabels(lines, Y).map((l) => <text key={l.text} x={W - right + 6} y={l.y + 4} className="k-end">{l.text}</text>)}
         {time != null && (
           <g>
@@ -152,4 +152,23 @@ function endLabels(lines: Line[], Y: (v: number) => number): { text: string; y: 
 function markLines(marks: Mark[], bottom: number, top: number, Y: (v: number) => number) {
   const seen = marks.filter((m) => m.value > bottom && m.value <= top).map((m) => ({ ...m, y: Y(m.value) }));
   return seen.map((m, i) => ({ ...m, named: m.y > M.top + 12 && seen.slice(0, i).every((b) => Math.abs(b.y - m.y) >= 14) }));
+}
+
+/** Where the lines run: a spot at least every 6 pixels. */
+function wayOf(lines: Line[], gap: number, X: (ts: number) => number, Y: (v: number) => number): [number, number][] {
+  return lines.flatMap(({ points }) => points.flatMap((p, i) => {
+    const from = i && p.ts - points[i - 1].ts <= gap ? points[i - 1] : p;
+    const steps = Math.max(1, Math.ceil((X(p.ts) - X(from.ts)) / 6));
+    return Array.from({ length: steps }, (_, k): [number, number] => {
+      const share = (k + 1) / steps;
+      return [X(from.ts + share * (p.ts - from.ts)), Y(from.value + share * (p.value - from.value))];
+    });
+  }));
+}
+
+/** Of five places along a reference line at `y`, the first one where its name covers the least of the lines. */
+function roomiest(name: string, y: number, way: [number, number][], end: number): number {
+  const width = 6.2 * name.length, first = M.left + 6, room = Math.max(0, end - 6 - width - first);
+  const covered = (x: number) => way.filter(([px, py]) => px > x - 4 && px < x + width + 4 && py > y - 19 && py < y - 1).length;
+  return [0, .25, .5, .75, 1].map((share) => first + share * room).reduce((best, x) => (covered(x) < covered(best) ? x : best));
 }
