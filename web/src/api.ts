@@ -103,6 +103,26 @@ export type HomeAlert = {
   id: string; alert_id: string; device: string; kind: AlertKind; level: "info" | "medium" | "high" | "critical"; title: string; detail: string;
   ts: number; end: number | null; active: boolean; thumb_url?: string; image_url?: string;
 };
+/** A part of the details that can be missing without the others; `error` says why. Both null: there is nothing. */
+export type Part<T> = { data: T | null; error: string | null };
+export type Detection = {
+  label: string; category: "person" | "pet" | "other"; confidence: number; box: [number, number, number, number]; outline: [number, number][];
+};
+/** What the detection program on the user's PC stored next to a photo. Boxes are parts of the photo turned clockwise by `rotate`. */
+export type PhotoResult = {
+  description: string; finding: string; reason: string; action: string; detections: Detection[]; processed: string | null;
+  wish: { objects: string[]; instructions: string; closely: boolean }; detector: string; vision: string; rotate: 0 | 90 | 180 | 270;
+};
+type Dust = { ts: number; pm25: number | null; pm10: number | null };
+export type AlertDetails = {
+  alert: HomeAlert; metric: "pm25" | "pm10" | null; threshold: number | null; peak: number | null; peak_ts: number | null; score: number | null;
+  mode: string | null; duration: number | null; clip_url: string | null; clip_download_url: string | null;
+  photo: Part<PhotoResult>;
+  air: Part<{ since: number; until: number; at: Dust | null; highest: Omit<Dust, "ts">; points: { ts: number; pm25: number; pm10: number }[] }>;
+  room: Part<{ ts: number; temperature: number | null; humidity?: number | null; pressure?: number | null }>;
+  weather: Part<{ ts: number; town: string; temperature: number | null; humidity: number | null; rain: number | null; wind: number | null;
+                  pressure: number | null; pm25?: number | null; pm10?: number | null }>;
+};
 type ReportLevel = "good" | "medium" | "high" | "critical";
 /** What the agent wrote. `stale`: something happened since. */
 export type AlertReport = {
