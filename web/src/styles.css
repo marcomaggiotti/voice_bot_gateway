@@ -450,7 +450,8 @@ code { font-size: .9em; overflow-wrap: anywhere; }
 .command button { flex: none; min-width: 5.2rem; }
 .remove { display: grid; gap: .6rem; justify-items: start; padding-top: 1rem; border-top: 1px solid var(--border); }
 button.danger { background: var(--critical); }
-details.card > summary + * { margin-top: 1rem; }
+details.card > summary + *, .faq > details[open] > summary + * { margin-top: 1rem; }
+.faq > details + details { margin-top: .8rem; }
 
 /* ---- Embeddings ---- */
 .entry-search { margin: .9rem 0; align-items: end; }

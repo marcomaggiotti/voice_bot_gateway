@@ -159,7 +159,8 @@ without anybody at the page.
 ## Devices and their options
 
 **Add a device** on the Devices page asks for a name and what the new Raspberry Pi should have. **How to set
-up…** then opens every command that sets it up. As soon as the Pi reports, its pages fill.
+up…** then opens every command that sets it up. As soon as the Pi reports, its pages fill. Later, the same steps are
+under **FAQ** at the end of the device's page, for example for a new SD card.
 
 The Pi can also print these steps itself. That needs no key and nothing installed:
 
