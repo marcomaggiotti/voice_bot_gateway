@@ -1,4 +1,4 @@
-// All cameras together, live. The user chooses which ones; a camera that is added later is shown too.
+// All cameras together, live, in a grid. The user chooses which ones; a camera that is added later is shown too.
 import { useMemo, useState } from "react";
 import { Access, ViewProps, href } from "./App";
 import type { Device } from "./api";
@@ -24,6 +24,7 @@ export default function AllCameras({ session, onAuthError, devices }: ViewProps)
   const cameras = inUse(withSensor(devices.data, "camera") ?? []);
   const shown = cameras.filter((c) => !hidden.includes(c.name));
   const seconds = Math.max(1, shown.length / PICTURES_PER_SECOND);
+  const columns = Math.max(2, Math.ceil(Math.sqrt(shown.length))); // a grid also with a single camera
 
   function show(name: string, yes: boolean) {
     const next = yes ? hidden.filter((n) => n !== name) : [...hidden, name];
@@ -52,16 +53,18 @@ export default function AllCameras({ session, onAuthError, devices }: ViewProps)
           : seconds > 1 && <span className="muted small">A new picture of each every {seconds.toFixed(1).replace(".0", "")} seconds.</span>}
       </div>
       {!shown.length && <p className="muted">No camera is chosen.</p>}
-      <ul className="wall" style={{ "--columns": Math.ceil(Math.sqrt(shown.length)) } as React.CSSProperties}>
+      <ul className="wall" style={{ "--columns": columns } as React.CSSProperties}>
         {shown.map((c) => (
           <Tile key={c.name} session={session} onAuthError={onAuthError} camera={c} on={on} everyMs={seconds * 1000} />
         ))}
+        {shown.length === cameras.length && cameras.length % columns > 0 && ( // the next place in the grid is free
+          <li>
+            <a className="live free" href={href("Devices", NEW_DEVICE)}>
+              <span><strong>+ Add a camera</strong><span className="muted small">A new device with the option Camera appears here.</span></span>
+            </a>
+          </li>
+        )}
       </ul>
-      {cameras.length === 1 && (
-        <p className="muted small">
-          This is your only camera so far. <a href={href("Devices", NEW_DEVICE)}>Add a device</a> with the option Camera, and it appears here too.
-        </p>
-      )}
     </section>
   );
 }

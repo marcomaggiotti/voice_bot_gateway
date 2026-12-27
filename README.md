@@ -75,7 +75,8 @@ pages open with it too if that device has their sensor. **All cameras** shows th
   - **Select pictures** (with Shift: all up to there), also on several pages and with several
     filters, to download them, together in a ZIP file, or to make a PDF with 2, 6 or 12 on a page
     and the date, tag and values of each. The browser makes these files, of up to 1000 pictures.
-  - **All cameras:** the live views together, of all cameras or of those you choose there.
+  - **All cameras:** the live views together in a grid, of all cameras or of those you choose there. A click on one opens
+    it. The grid has two columns or more, also with a single camera; a free place in it adds the next one.
 - **Network:** the Pi's network sentinel. Devices on the network, their open ports and risk, the
   findings for each (risky services, known advisories such as the 2026 Tapo camera flaws), and the
   last 7 days of events: new devices, ports that opened, devices scanning the network, ARP spoofing.
