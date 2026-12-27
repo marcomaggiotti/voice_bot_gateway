@@ -11,6 +11,7 @@ import SettingsView from "./SettingsView";
 import Knowledge from "./Knowledge";
 import Ask from "./Ask";
 import Air from "./Air";
+import Alerts from "./Alerts";
 import AllCameras from "./AllCameras";
 import Temperature from "./Temperature";
 import Network from "./Network";
@@ -36,6 +37,7 @@ type Page = { icon: IconName; view: View; sensor?: Sensor; all?: { name: string;
 
 const PAGES = {
   Overview: { icon: "overview", view: Overview },
+  Alerts: { icon: "alert", view: Alerts },
   Devices: { icon: "pi", view: Devices },
   Camera: { icon: "camera", view: Camera, sensor: "camera", all: { name: "All cameras", view: AllCameras } },
   Air: { icon: "air", view: Air, sensor: "air" },
@@ -57,13 +59,13 @@ export const sensorPages = (sensors: Sensor[]) =>
   TABS.flatMap((tab) => { const { sensor, icon } = pageOf(tab); return sensor && sensors.includes(sensor) ? [{ tab, icon }] : []; });
 
 const GROUPS: { title: string | null; tabs: Tab[] }[] = [
-  { title: null, tabs: ["Overview"] },
+  { title: null, tabs: ["Overview", "Alerts"] },
   { title: "Home", tabs: ["Devices", "Camera", "Air", "Temperature", "Network", "Microphones"] },
   { title: "Assistant", tabs: ["Activity", "Ask", "Transit", "Knowledge", "Embeddings"] },
   { title: null, tabs: ["Settings"] },
 ];
 /** In the bar at the bottom of a phone; the others are behind "More". */
-const QUICK: Tab[] = ["Overview", "Camera", "Air", "Ask"];
+const QUICK: Tab[] = ["Overview", "Alerts", "Camera", "Air"];
 
 /** Each page has its own address (#camera/<device>, #devices/<device>/<page>), so refresh, bookmarks and the
  * back button work. */
@@ -116,7 +118,7 @@ function Dashboard({ session, logout }: { session: Session; logout: () => void }
   const { route, complete } = useRoute();
   const { tab, device, page = null } = route;
   const { view: View, sensor, all } = pageOf(tab);
-  const listed = sensor || tab === "Overview" || tab === "Devices";
+  const listed = sensor || tab === "Overview" || tab === "Alerts" || tab === "Devices";
   const poll = usePoll<DeviceList>(session, listed ? "/v1/admin/devices" : null, useCheckSeconds() * 1000, logout);
   const list = useMemo(() => poll.data && completed(poll.data), [poll.data]);
   const devices = { ...poll, data: list };

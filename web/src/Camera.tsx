@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Access, ViewProps, href } from "./App";
-import { AlarmLightsCard, DayNight, MovementAlerts, useLights, usePiSettings } from "./CameraControls";
+import { DayNight, SaveState, usePiSettings } from "./CameraControls";
 import Gallery from "./Gallery";
 import type { SentinelSettings } from "./api";
 import { ago, usePoll } from "./hooks";
@@ -9,23 +9,26 @@ import { useLive, useLiveSwitch } from "./useLive";
 export default function Camera({ session, onAuthError }: ViewProps) {
   const view = usePoll<SentinelSettings>(session, "/v1/admin/sentinel/settings", 10000, onAuthError);
   const pi = usePiSettings({ session, onAuthError }, view.data, view.reload);
-  const lights = useLights({ session, onAuthError });
 
   return (
     <div className="stack">
       <div className="camera-top">
-        <Live session={session} onAuthError={onAuthError} online={view.data?.status_ts != null ? view.data.online : null}>
+        <Live session={session} onAuthError={onAuthError} online={view.data?.status_ts != null ? view.data.online : null} />
+        <section className="card panel">
+          <h2>Camera settings</h2>
+          {view.error && <p className="error">{view.error}</p>}
           <DayNight pi={pi} />
-        </Live>
-        <MovementAlerts session={session} onAuthError={onAuthError} pi={pi} lights={lights} error={view.error} />
-        <AlarmLightsCard pi={pi} lights={lights} />
+          {view.data && <SaveState pi={pi} />}
+          <p className="small">Movement alerts are <strong>{pi.value("armed") == null ? "…" : pi.value("armed") ? "on" : "off"}</strong>.{" "}
+            <a href={href("Alerts", session.device)}>Change them on the Alerts page</a></p>
+        </section>
       </div>
       <Gallery session={session} onAuthError={onAuthError} />
     </div>
   );
 }
 
-function Live({ session, onAuthError, online, children }: Access & { online: boolean | null; children: ReactNode }) {
+function Live({ session, onAuthError, online }: Access & { online: boolean | null }) {
   const { on, toggle, note: stopped } = useLiveSwitch();
   const { frame, live, late, error } = useLive({ session, onAuthError }, on);
   let note: ReactNode;
@@ -49,7 +52,6 @@ function Live({ session, onAuthError, online, children }: Access & { online: boo
         <span className="muted small" role="status">{note}</span>
       </div>
       {error && <p className="error small">{error}</p>}
-      {children}
     </section>
   );
 }

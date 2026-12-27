@@ -20,6 +20,9 @@ Dashboard endpoints (X-API-Key: ADMIN_API_KEY)
   GET  /v1/admin/requests/{id}
   GET/PUT /v1/admin/settings     home stop and home location
   GET  /v1/admin/stations?q=     stop search, for picking the home stop
+  GET  /v1/admin/alerts          all alerts of the home, and the agent's last report on them
+  POST /v1/admin/alerts/report   {"days": 7} the agent looks again and reports (app/alert_agent.py)
+  POST /v1/admin/alerts/ask      {"text"} a question about the alerts
   GET  /v1/admin/transit         live departures from the home stop + disruptions
   GET  /v1/admin/knowledge       qdrant-manager collections
   GET  /v1/admin/knowledge/...   what is stored: documents, entries (search), one entry's embedding
@@ -102,11 +105,12 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app import activity, media, speech
 from app.agents import Orchestrator
+from app.alert_agent import AlertAgent, NotAvailable, Sources
 from app.config import Settings, get_settings
 from app.memory import ConversationMemory
 from app.runtime import RuntimeSettings
 from app.tools import (
-    air, alarm_lights, device_setup, devices, knowledge, live, microphones, music, pi_watch, registry, sentinel, temperature, transit,
+    air, alarm_lights, alerts, device_setup, devices, knowledge, live, microphones, music, pi_watch, registry, sentinel, temperature, transit,
 )
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -140,6 +144,8 @@ async def lifespan(app: FastAPI):
     app.state.music_styles = music.Classifier()
     lights = app.state.alarm_lights = alarm_lights.AlarmLights()
     home = app.state.devices = devices.Devices(lambda: lights.strips)
+    app.state.alerts = alerts.Alerts()
+    app.state.alert_agent = AlertAgent(settings, _alert_sources(app))
     app.state.lights_settings = dict(alarm_lights.DEFAULTS)  # the last ones read
     app.state.orchestrator = Orchestrator(
         settings, openai, http,
@@ -774,14 +780,119 @@ async def microphones_view(
     tz: str = Query("UTC", max_length=60, description="time zone of the hours and days"),
 ) -> dict:
     _cosmos_ready(s)
-    try:
-        zone = ZoneInfo(tz)
-    except (KeyError, ValueError, OSError):  # an unknown name is a KeyError
-        raise HTTPException(422, "not a time zone") from None
+    zone = _zone(tz)
     try:
         return await request.app.state.microphones.view(request.app.state.http, s, hours, zone)
     except httpx.HTTPError as exc:
         raise _cosmos_error(exc) from exc
+
+
+# ---------------------------------------------------------------- alerts of the whole home, and the agent for them
+
+
+async def _all_alerts(app: FastAPI, days: float) -> list[dict]:
+    state = app.state
+
+    async def names() -> list[str]:
+        await state.devices.listing(state.http, state.settings)  # also learns of one that reported just now
+        return list({state.settings.air_device_id: None, **state.devices.registry.devices})
+    return await state.alerts.since(state.http, state.settings, names, days)
+
+
+def _alert_sources(app: FastAPI) -> Sources:
+    state = app.state
+
+    async def the_devices() -> list[dict]:
+        return (await state.devices.listing(state.http, state.settings))["devices"]
+
+    async def air_readings(device: str, since: int, until: int) -> list[dict]:
+        return await air.air_between(state.http, state.settings.for_device(device), since, until)
+    return Sources(lambda days: _all_alerts(app, days), the_devices, air_readings)
+
+
+def _zone(name: str) -> ZoneInfo:
+    try:
+        return ZoneInfo(name)
+    except (KeyError, ValueError, OSError):  # an unknown name is a KeyError
+        raise HTTPException(422, "not a time zone") from None
+
+
+def _with_photos(s: Settings, rows: list[dict]) -> list[dict]:
+    now = time.time()
+    return [{**a, **({f"{link}_url": signed_image_url(s.for_device(a["device"]), a["alert_id"], variant, now)
+                      for link, variant in (("thumb", "thumb"), ("image", "full"))}
+                     if a["photo"] and ALERT_ID.match(a["alert_id"]) else {})} for a in rows]
+
+
+def _shown_report(s: Settings, report: dict | None) -> dict | None:
+    return report and {**report, "findings": [{**f, "alerts": _with_photos(s, f["alerts"])} for f in report["findings"]]}
+
+
+Days = Annotated[float, Field(gt=0, le=90)]
+
+
+@app.get("/v1/admin/alerts", dependencies=[Admin])
+async def all_alerts(
+    request: Request, days: Annotated[float, Query(gt=0, le=90)] = 7, kind: Literal[alerts.KINDS] | None = None,
+    limit: int = Query(30, ge=1, le=200), offset: int = Query(0, ge=0, le=100_000), tz: str = Query("UTC", max_length=60),
+) -> dict:
+    state, s, zone = request.app.state, request.app.state.settings, _zone(tz)
+    _cosmos_ready(s)
+    try:
+        found = await _all_alerts(request.app, days)
+    except httpx.HTTPError as exc:
+        raise _cosmos_error(exc) from exc
+    rows = alerts.chosen(found, kind)
+    return {"days": days, "counts": {k: len(alerts.chosen(found, k)) for k in alerts.KINDS}, "total": len(rows), "offset": offset,
+            "active": len(alerts.chosen(found, active=True)), "alerts": _with_photos(s, rows[offset:offset + limit]),
+            "report": _shown_report(s, state.alert_agent.report(days, zone, found)), "agent": bool(s.openai_api_key)}
+
+
+class ReportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    days: Days = 7
+    tz: str = Field(default="UTC", max_length=60)
+    again: bool = Field(default=False, description="also when nothing happened since the last one")
+
+
+class AlertQuestion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(min_length=1, max_length=2000)
+    tz: str = Field(default="UTC", max_length=60)
+
+
+@app.post("/v1/admin/alerts/report", dependencies=[Admin])
+async def alerts_report(request: Request, body: ReportRequest) -> dict:
+    state, zone = request.app.state, _zone(body.tz)
+    await _with_agent(request, f"Report on the last {body.days:g} days",
+                      lambda: state.alert_agent.write_report(body.days, zone, body.again))
+    return {"report": _shown_report(state.settings, state.alert_agent.report(body.days, zone, await _all_alerts(request.app, body.days)))}
+
+
+@app.post("/v1/admin/alerts/ask", dependencies=[Admin])
+async def ask_about_alerts(request: Request, body: AlertQuestion) -> dict:
+    zone = _zone(body.tz)
+    return {"answer": await _with_agent(request, body.text, lambda: request.app.state.alert_agent.answer("dashboard", body.text, zone))}
+
+
+async def _with_agent(request: Request, question: str, work):
+    """Shown on the Activity page like every other question."""
+    _cosmos_ready(request.app.state.settings)
+    trace, token = activity.begin("alerts", "dashboard")
+    trace.question, trace.agent = question, "alerts"
+    try:
+        return await work()
+    except NotAvailable as exc:
+        trace.error, trace.status = str(exc), 503
+        raise HTTPException(503, str(exc)) from exc
+    except httpx.HTTPError as exc:
+        trace.error, trace.status = type(exc).__name__, 502
+        raise _cosmos_error(exc) from exc
+    except Exception as exc:
+        trace.error, trace.status = type(exc).__name__, 500
+        raise
+    finally:
+        request.app.state.activity.finish(trace, token)
 
 
 # ---------------------------------------------------------------- temperature sensor
