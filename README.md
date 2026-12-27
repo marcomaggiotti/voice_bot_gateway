@@ -490,8 +490,8 @@ other** shows their questions and answers. All three run in the gateway (`app/la
   IP address, and those of Render are shared: if it refuses, the agents say so and answer from the sensor alone.
 - **Their model** is that of the other agents (`OPENAI_API_KEY`, `AGENT_MODEL`, `REASONING_EFFORT`). A question that goes through all three
   takes about seven calls of it, so it takes longer and costs more than one about the alerts alone.
-- **The report** is written when the page is opened and something happened since the last one, or with
-  **Look again**; never by itself in the background. It is kept in memory until the gateway restarts. With an air alarm in the period, it asks the air agent.
+- **The report** is written only when you ask for it, with **What happened today at home?** (or in the 7 or 30 days chosen above it).
+  If nothing happened since the last one, you get that one at once, without asking OpenAI; **Look again** writes a new one. It is kept in memory until the gateway restarts. With an air alarm in the period, it asks the air agent.
 - **What goes to OpenAI:** the alerts as text, the readings and the weather. No photos, no links, no IP or MAC addresses, not the home town, and
   none of the network monitor's messages, which can have names of devices.
 - Each run is on the Activity page, with the tools that all of them used and their tokens. Without `OPENAI_API_KEY`, or when

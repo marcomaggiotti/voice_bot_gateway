@@ -18,7 +18,7 @@ const EXAMPLES = ["What caused the last air alarm, and did the weather play a pa
 
 export default function Alerts(props: ViewProps) {
   const { session, onAuthError } = props;
-  const [hours, setHours] = useState(PERIODS[1].hours);
+  const [hours, setHours] = useState(PERIODS[0].hours);
   const [kind, setKind] = useState<AlertKind | null>(null);
   const [limit, setLimit] = useState(PAGE);
   const query = new URLSearchParams({ days: String(hours / 24), limit: String(limit), tz: zone, ...(kind ? { kind } : {}) });
@@ -83,22 +83,25 @@ function Item({ alert: a, session }: { alert: HomeAlert; session: Session }) {
 
 // ------------------------------------------------------------------------------- the agent
 
-/** Its report. It looks again when the page is opened and something happened since the last one. */
+/** Its report, only when the user asks for it: each look costs a little at OpenAI. If nothing happened since the last one,
+ *  the gateway returns that one at once. */
 function Agent({ session, onAuthError, days, page }: Access & { days: number; page: AlertPage | null }) {
-  const [written, setWritten] = useState<AlertReport | null>(null);
+  const [report, setReport] = useState<AlertReport | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const looked = useRef(false), here = useRef(true);
+  const here = useRef(true);
   useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
-  const known = page?.report ?? null;
-  const report = written && (!known || written.at >= known.at) ? { ...written, stale: known?.at === written.at ? known.stale : written.stale } : known;
+  const question = days === 1 ? "What happened today at home?" : `What happened at home in the last ${days} days?`;
+  const period = days === 1 ? "24 hours" : `${days} days`;
+  const nothing = page != null && !Object.values(page.counts).some((n) => n);
+  const stale = report && (page?.report?.at === report.at ? page.report.stale : report.stale);
 
   async function look(again: boolean) {
     setBusy(true);
     setError(null);
     try {
       const r = await call<{ report: AlertReport }>(session, "/v1/admin/alerts/report", { method: "POST", body: JSON.stringify({ days, tz: zone, again }) });
-      if (here.current) setWritten(r.report);
+      if (here.current) setReport(r.report);
     } catch (e) {
       if (e instanceof AuthError) onAuthError();
       else if (here.current) setError((e as Error).message);
@@ -106,28 +109,23 @@ function Agent({ session, onAuthError, days, page }: Access & { days: number; pa
       if (here.current) setBusy(false);
     }
   }
-  const nothing = page != null && !Object.values(page.counts).some((n) => n);
-  useEffect(() => {
-    if (!page || looked.current) return;
-    looked.current = true; // once: each look costs a little at OpenAI
-    if (page.agent && !nothing && (!page.report || page.report.stale)) void look(false);
-  }, [page]);
 
   return (
     <section className="card panel" aria-busy={busy}>
-      <p className="muted small">Report of the alerts agent</p>
-      <h2>What happened {report && !nothing && <span className={`badge sev ${report.level}`}>{LEVELS[report.level]}</span>}</h2>
+      <h2>{report ? <>{question} <span className={`badge sev ${report.level}`}>{LEVELS[report.level]}</span></> : "Report of the alerts agent"}</h2>
+      {report && <Findings report={report} session={session} />}
       {page?.agent === false ? <p className="notice">The agent needs OPENAI_API_KEY on the gateway.</p>
-        : nothing ? <p className="muted">No alerts in this period.</p>
-        : report ? <Findings report={report} session={session} />
-        : !error && <p className="muted">{busy ? "The agent looks at the alerts… With an air alarm it also asks the air agent, which can take half a minute." : "Loading…"}</p>}
-      {error && <p className="error" role="alert">{error}</p>}
-      {page?.agent && !nothing && (
-        <div className="row pager-start">
-          <button className="ghost" onClick={() => look(true)} disabled={busy}>{busy ? "Looking…" : "Look again"}</button>
-          {report && <span className="muted small" role="status">{busy ? "" : `Written by AI ${ago(new Date(report.at * 1000).toISOString())}${report.stale ? "; something happened since" : ""}.`}</span>}
-        </div>
-      )}
+        : nothing && !report ? <p className="muted">Nothing happened: no alerts in the last {period}.</p>
+        : (
+          <div className="row pager-start">
+            {report ? <button className="ghost" onClick={() => look(true)} disabled={busy}>{busy ? "Looking…" : "Look again"}</button>
+              : <button onClick={() => look(false)} disabled={busy || !page}>{question}</button>}
+            {report && !busy && <span className="muted small" role="status">{`Written by AI ${ago(new Date(report.at * 1000).toISOString())}${stale ? "; something happened since" : ""}.`}</span>}
+          </div>
+        )}
+      {error ? <p className="error" role="alert">{error}</p>
+        : busy ? <p className="muted small" role="status">The agent looks at the alerts… With an air alarm it also asks the air agent, which can take half a minute.</p>
+        : !report && page?.agent && !nothing && <p className="muted small">The agent reads the alerts of the last {period} and says what matters.</p>}
     </section>
   );
 }
