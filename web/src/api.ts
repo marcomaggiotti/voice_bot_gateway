@@ -106,9 +106,11 @@ export type HomeAlert = {
 type ReportLevel = "good" | "medium" | "high" | "critical";
 /** What the agent wrote. `stale`: something happened since. */
 export type AlertReport = {
-  headline: string; level: ReportLevel; summary: string; advice: string[]; at: number; stale: boolean;
+  headline: string; level: ReportLevel; summary: string; advice: string[]; at: number; stale: boolean; talk?: AgentMessage[];
   findings: { title: string; text: string; level: ReportLevel; alerts: HomeAlert[] }[];
 };
+/** What one agent asked another, in the order in which they talked. */
+export type AgentMessage = { from: string; to: string; question: string; answer: string | null; error: string | null };
 export type AlertPage = {
   alerts: HomeAlert[]; total: number; active: number; counts: Record<AlertKind, number>; report: AlertReport | null; agent: boolean;
 };

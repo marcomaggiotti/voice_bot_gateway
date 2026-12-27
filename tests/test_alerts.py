@@ -107,7 +107,7 @@ def home(client, monkeypatch):  # noqa: F811
 
 def ai(c, *args, **kwargs):
     fake = OpenAI(*args, **kwargs)
-    c.app.state.alert_agent.http = httpx.AsyncClient(transport=httpx.MockTransport(fake.handler))
+    c.app.state.home_model.http = httpx.AsyncClient(transport=httpx.MockTransport(fake.handler))
     return fake
 
 
@@ -148,8 +148,7 @@ REPORT = {"headline": "Fine dust is high in the attic", "level": "high", "summar
 
 def test_the_agent_reports(home):
     c, backend = home
-    fake = ai(c, [("find_alerts", {}), ("count_alerts", {"by": "kind"}), ("air_around", {"alert_id": "attic/pm-pm10-2", "hours": 1}),
-                  ("devices_now", {}), ("find_alerts", {"kind": "network"})], REPORT)
+    fake = ai(c, [("find_alerts", {}), ("count_alerts", {"by": "kind"}), ("devices_now", {}), ("find_alerts", {"kind": "network"})], REPORT)
 
     def write(**more):
         return c.post(f"{URL}/report", json={"days": 7, "tz": "Europe/Zurich", **more}, headers=ADMIN)
@@ -160,11 +159,10 @@ def test_the_agent_reports(home):
 
     first = fake.asked[0]
     assert first["model"] == c.app.state.settings.agent_model and first["reasoning"]["effort"] == "low"
-    assert {t["name"] for t in first["tools"]} == {"find_alerts", "count_alerts", "air_around", "devices_now"}, "none that changes anything"
+    assert {t["name"] for t in first["tools"]} == {"find_alerts", "count_alerts", "ask_air_agent", "devices_now"}, "none that changes anything"
     assert first["text"]["format"]["type"] == "json_schema" and "Europe/Zurich" in json.dumps(first["input"])
-    listed, counts, around, _, network = fake.results()
+    listed, counts, _, network = fake.results()
     assert listed["total"] == 8 and counts["counts"]["movement"] == 2
-    assert around["average_by_period"][0]["pm25"] == 80, "readings without a value are skipped"
     assert network["alerts"][0]["title"] == "Port scan" and "detail" not in network["alerts"][0]
     sent = json.dumps(fake.asked)
     for private in ("192.168", "aa:bb:cc", "Anna", "image?", COSMOS_KEY):
@@ -182,7 +180,7 @@ def test_the_agent_reports(home):
     assert alerts(c, tz="Europe/Zurich")["report"]["stale"]
 
     trace = c.app.state.activity.list()[-1]
-    assert trace["agent"] == "alerts" and trace["tokens"] == {"input": 600, "output": 60}
+    assert trace["agent"] == "alerts" and trace["tokens"] == {"input": 500, "output": 50}
     assert [t["name"] for t in trace["tools"]][:2] == ["find_alerts", "count_alerts"] and "Fine dust" in trace["answer"]
 
 
@@ -190,7 +188,7 @@ def test_questions_about_the_alerts(home):
     c, backend = home
     fake = ai(c, [("count_alerts", {"by": "hour", "kind": "movement"})], "Two movements.")
     ask = lambda text: c.post(f"{URL}/ask", json={"text": text}, headers=ADMIN)  # noqa: E731
-    assert ask("How many movements?").json() == {"answer": "Two movements."}
+    assert ask("How many movements?").json() == {"answer": "Two movements.", "talk": []}
     assert sum(fake.results()[0]["counts"].values()) == 2
     fake = ai(c, answer="Yes.")
     ask("And yesterday?")

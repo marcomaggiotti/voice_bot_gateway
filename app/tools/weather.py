@@ -36,18 +36,21 @@ WMO_CODES = {
 }
 
 
-async def get_weather(
-    client: httpx.AsyncClient, location: str, days: int = 1, language: str = "en"
-) -> dict[str, Any]:
-    days = max(1, min(int(days or 1), 7))
+async def find_place(client: httpx.AsyncClient, location: str, language: str = "en") -> dict[str, Any] | None:
     geo = await client.get(
         GEOCODE_URL, params={"name": location, "count": 1, "language": language or "en"}
     )
     geo.raise_for_status()
-    results = geo.json().get("results") or []
-    if not results:
+    return next(iter(geo.json().get("results") or []), None)
+
+
+async def get_weather(
+    client: httpx.AsyncClient, location: str, days: int = 1, language: str = "en"
+) -> dict[str, Any]:
+    days = max(1, min(int(days or 1), 7))
+    place = await find_place(client, location, language)
+    if place is None:
         return {"error": f"Location not found: {location!r}"}
-    place = results[0]
     name = ", ".join(p for p in (place.get("name"), place.get("admin1"), place.get("country")) if p)
 
     resp = await client.get(

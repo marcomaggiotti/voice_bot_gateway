@@ -1,6 +1,7 @@
 // All alerts of the home: what the agent makes of them, the list, and what raises an alert.
-import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Access, ViewProps, href } from "./App";
+import AgentChat, { TalkOf, zone } from "./AgentChat";
 import { AlarmLightsCard, MovementAlerts, useLights, usePiSettings } from "./CameraControls";
 import { AlertKind, AlertPage, AlertReport, AuthError, Device, HomeAlert, SentinelSettings, Session, call, gatewayUrl } from "./api";
 import { PERIODS, Period } from "./controls";
@@ -13,7 +14,7 @@ const KINDS: Record<AlertKind, string> = { movement: "Movement", air: "Air alarm
 const LEVELS: Record<AlertReport["level"], string> = { good: "All calm", medium: "Worth a look", high: "Needs attention", critical: "Urgent" };
 const PAGE = 30;
 const EVERY_MS = 5 * 60_000; // each look has the links of 30 pictures, and what the gateway sends is limited
-const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const EXAMPLES = ["What caused the last air alarm, and did the weather play a part?", "When are there the most movements?", "Was a device offline this week?"];
 
 export default function Alerts(props: ViewProps) {
   const { session, onAuthError } = props;
@@ -34,7 +35,7 @@ export default function Alerts(props: ViewProps) {
       {list.error && <p className="error">{list.error}</p>}
       <div className="alerts-top">
         <Agent key={hours} {...access} days={hours / 24} page={list.stale ? null : data} />
-        <Questions {...access} ready={data?.agent !== false} />
+        <AgentChat {...access} title="Ask the alerts agent" path="/v1/admin/alerts/ask" examples={EXAMPLES} ready={data?.agent !== false} />
       </div>
       <section className="card" aria-busy={list.stale}>
         <h2>Alerts <span className="muted small">{data ? data.total : list.error ? "" : "loading…"}</span></h2>
@@ -114,11 +115,12 @@ function Agent({ session, onAuthError, days, page }: Access & { days: number; pa
 
   return (
     <section className="card panel" aria-busy={busy}>
+      <p className="muted small">Report of the alerts agent</p>
       <h2>What happened {report && !nothing && <span className={`badge sev ${report.level}`}>{LEVELS[report.level]}</span>}</h2>
       {page?.agent === false ? <p className="notice">The agent needs OPENAI_API_KEY on the gateway.</p>
         : nothing ? <p className="muted">No alerts in this period.</p>
         : report ? <Findings report={report} session={session} />
-        : !error && <p className="muted">{busy ? "The agent looks at the alerts…" : "Loading…"}</p>}
+        : !error && <p className="muted">{busy ? "The agent looks at the alerts… With an air alarm it also asks the air agent, which can take half a minute." : "Loading…"}</p>}
       {error && <p className="error" role="alert">{error}</p>}
       {page?.agent && !nothing && (
         <div className="row pager-start">
@@ -155,52 +157,8 @@ function Findings({ report: r, session }: { report: AlertReport; session: Sessio
         </ul>
       )}
       {r.advice.length > 0 && <div className="setting"><span className="label">What you could do</span><ul className="advice">{r.advice.map((a, i) => <li key={i}>{a}</li>)}</ul></div>}
+      <TalkOf messages={r.talk} />
     </>
-  );
-}
-
-const EXAMPLES = ["When are there the most movements?", "What caused the last air alarm?", "Was a device offline this week?"];
-
-function Questions({ session, onAuthError, ready }: Access & { ready: boolean }) {
-  const [text, setText] = useState("");
-  const [turns, setTurns] = useState<{ q: string; a?: string; error?: string }[]>([]);
-  const [busy, setBusy] = useState(false);
-  async function ask(q: string) {
-    if (!q || busy) return;
-    setBusy(true);
-    setText("");
-    setTurns((t) => [...t, { q }]);
-    const done = (result: { a?: string; error?: string }) => setTurns((t) => [...t.slice(0, -1), { q, ...result }]);
-    try {
-      done({ a: (await call<{ answer: string }>(session, "/v1/admin/alerts/ask", { method: "POST", body: JSON.stringify({ text: q, tz: zone }) })).answer });
-    } catch (e) {
-      if (e instanceof AuthError) return onAuthError();
-      done({ error: (e as Error).message });
-    } finally {
-      setBusy(false);
-    }
-  }
-  const submit = (e: FormEvent) => { e.preventDefault(); void ask(text.trim()); };
-  return (
-    <section className="card panel">
-      <h2>Ask about the alerts</h2>
-      {turns.length === 0 && (
-        <div className="options">{EXAMPLES.map((q) => <button key={q} type="button" className="option" disabled={!ready} onClick={() => ask(q)}>{q}</button>)}</div>
-      )}
-      <ol className="chat" aria-live="polite">
-        {turns.map((t, i) => (
-          <li key={i}>
-            <p className="q">{t.q}</p>
-            {t.a ? <p className="a">{t.a}</p> : t.error ? <p className="error">{t.error}</p> : <p className="muted small">Looking it up…</p>}
-          </li>
-        ))}
-      </ol>
-      <form className="row" onSubmit={submit}>
-        <input value={text} onChange={(e) => setText(e.target.value)} aria-label="Your question" placeholder="Your question" maxLength={2000} disabled={!ready} />
-        <button type="submit" disabled={busy || !ready || !text.trim()}>{busy ? "…" : "Ask"}</button>
-      </form>
-      <p className="muted small">The agent only reads: it cannot change a setting. The alerts it reads go to OpenAI, without photos and network addresses.</p>
-    </section>
   );
 }
 

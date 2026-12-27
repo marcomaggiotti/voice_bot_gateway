@@ -22,7 +22,8 @@ Dashboard endpoints (X-API-Key: ADMIN_API_KEY)
   GET  /v1/admin/stations?q=     stop search, for picking the home stop
   GET  /v1/admin/alerts          all alerts of the home, and the agent's last report on them
   POST /v1/admin/alerts/report   {"days": 7} the agent looks again and reports (app/alert_agent.py)
-  POST /v1/admin/alerts/ask      {"text"} a question about the alerts
+  POST /v1/admin/alerts/ask      {"text"} a question about the alerts; `talk`: what the agents asked each other
+  POST /v1/admin/air/ask         {"text"} a question to the air agent, which asks the weather agent (app/air_agents.py)
   GET  /v1/admin/transit         live departures from the home stop + disruptions
   GET  /v1/admin/knowledge       qdrant-manager collections
   GET  /v1/admin/knowledge/...   what is stored: documents, entries (search), one entry's embedding
@@ -106,12 +107,14 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app import activity, media, speech
 from app.agents import Orchestrator
-from app.alert_agent import AlertAgent, NotAvailable, Sources
+from app.air_agents import AirAgent, WeatherAgent
+from app.alert_agent import AlertAgent
+from app.langchain_agents import Model, NotAvailable
 from app.config import Settings, get_settings
 from app.memory import ConversationMemory
 from app.runtime import RuntimeSettings
 from app.tools import (
-    air, alarm_lights, alerts, device_setup, devices, knowledge, live, microphones, music, pi_watch, registry, sentinel, temperature, transit,
+    air, alarm_lights, alerts, device_setup, devices, knowledge, live, microphones, music, outdoors, pi_watch, registry, sentinel, temperature, transit,
 )
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -146,7 +149,7 @@ async def lifespan(app: FastAPI):
     lights = app.state.alarm_lights = alarm_lights.AlarmLights()
     home = app.state.devices = devices.Devices(lambda: lights.strips)
     app.state.alerts = alerts.Alerts()
-    app.state.alert_agent = AlertAgent(settings, _alert_sources(app))
+    _make_home_agents(app)
     app.state.lights_settings = dict(alarm_lights.DEFAULTS)  # the last ones read
     app.state.orchestrator = Orchestrator(
         settings, openai, http,
@@ -814,7 +817,8 @@ async def _all_alerts(app: FastAPI, days: float) -> list[dict]:
     return await state.alerts.since(state.http, state.settings, names, days)
 
 
-def _alert_sources(app: FastAPI) -> Sources:
+def _make_home_agents(app: FastAPI) -> None:
+    """The alerts agent asks the air agent, and that the weather agent."""
     state = app.state
 
     async def the_devices() -> list[dict]:
@@ -822,7 +826,14 @@ def _alert_sources(app: FastAPI) -> Sources:
 
     async def air_readings(device: str, since: int, until: int) -> list[dict]:
         return await air.air_between(state.http, state.settings.for_device(device), since, until)
-    return Sources(lambda days: _all_alerts(app, days), the_devices, air_readings)
+
+    async def the_alerts(days: float) -> list[dict]:
+        return await _all_alerts(app, days)
+
+    state.home_model = Model(state.settings)
+    state.outdoors = outdoors.Outdoors(lambda: state.runtime.home_location, lambda: state.http)
+    state.air_agent = AirAgent(state.home_model, WeatherAgent(state.home_model, state.outdoors), the_alerts, the_devices, air_readings)
+    state.alert_agent = AlertAgent(state.home_model, state.air_agent, the_alerts, the_devices)
 
 
 def _zone(name: str) -> ZoneInfo:
@@ -879,7 +890,7 @@ class AlertQuestion(BaseModel):
 @app.post("/v1/admin/alerts/report", dependencies=[Admin])
 async def alerts_report(request: Request, body: ReportRequest) -> dict:
     state, zone = request.app.state, _zone(body.tz)
-    await _with_agent(request, f"Report on the last {body.days:g} days",
+    await _with_agent(request, "alerts", f"Report on the last {body.days:g} days",
                       lambda: state.alert_agent.write_report(body.days, zone, body.again))
     return {"report": _shown_report(state.settings, state.alert_agent.report(body.days, zone, await _all_alerts(request.app, body.days)))}
 
@@ -887,14 +898,22 @@ async def alerts_report(request: Request, body: ReportRequest) -> dict:
 @app.post("/v1/admin/alerts/ask", dependencies=[Admin])
 async def ask_about_alerts(request: Request, body: AlertQuestion) -> dict:
     zone = _zone(body.tz)
-    return {"answer": await _with_agent(request, body.text, lambda: request.app.state.alert_agent.answer("dashboard", body.text, zone))}
+    return await _with_agent(request, "alerts", body.text, lambda: request.app.state.alert_agent.answer("dashboard", body.text, zone))
 
 
-async def _with_agent(request: Request, question: str, work):
+@app.post("/v1/admin/air/ask", dependencies=[Admin])
+async def ask_about_air(request: Request, body: AlertQuestion, s: OfDevice) -> dict:
+    """The air agent directly, about the sensor of the chosen device."""
+    zone, device = _zone(body.tz), s.air_device_id
+    return await _with_agent(request, "air", body.text, lambda: request.app.state.air_agent.answer(
+        f"dashboard/{device}", body.text, zone, about=f"(The sensor of the device {device}.) "))
+
+
+async def _with_agent(request: Request, agent: str, question: str, work):
     """Shown on the Activity page like every other question."""
     _cosmos_ready(request.app.state.settings)
-    trace, token = activity.begin("alerts", "dashboard")
-    trace.question, trace.agent = question, "alerts"
+    trace, token = activity.begin(agent, "dashboard")
+    trace.question, trace.agent = question, agent
     try:
         return await work()
     except NotAvailable as exc:

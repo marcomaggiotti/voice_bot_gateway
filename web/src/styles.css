@@ -493,6 +493,11 @@ details.card > summary + *, .faq > details[open] > summary + * { margin-top: 1re
 .home-alerts li > span:empty + div { grid-column: 1 / -1; padding-left: .7rem; border-left: 3px solid var(--border); }
 .agent-findings { list-style: none; margin: 0; padding: 0; display: grid; gap: .8rem; }
 .agent-findings li { padding-left: .8rem; border-left: 3px solid var(--border); }
+.talk ol { list-style: none; margin: .6rem 0 0; padding: 0; display: grid; gap: .7rem; }
+.talk li { display: grid; gap: .3rem; }
+.talk p { margin: 0; overflow-wrap: anywhere; }
+.talk .told { padding-left: .8rem; border-left: 3px solid var(--border); }
+.chat .talk { margin-top: .5rem; }
 .advice { margin: 0; padding-left: 1.2rem; font-size: .9rem; }
 .finding-photos { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: .5rem; }
 .finding-photos a { display: grid; width: 7rem; text-decoration: none; }
