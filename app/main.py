@@ -37,6 +37,9 @@ Everything below about a sentinel, /v1/air included, takes ?device=<name>; witho
 about AIR_DEVICE_ID.
   GET  /v1/admin/sentinel        the Raspberry Pi sentinel: agents, collection frequency,
                                  network devices, findings and events (from Cosmos DB)
+  GET  /v1/admin/sentinel/pictures       the camera's pictures, each with its tag (movement, air
+                                 alarm, air sensor): ?tag=, and the same as the next one. A
+                                 movement also has signed links to its clip in the media storage
   GET  /v1/admin/sentinel/alerts         movement alerts, with signed photo URLs: ?hours=, or
                                          ?start=&end= (unix time); pages with &limit=&offset=
   GET  /v1/admin/sentinel/alerts/{id}/image?variant=full|thumb   a photo (key or signed URL)
@@ -56,6 +59,8 @@ Raspberry Pi uploads (X-Device-Key: SENTINEL_DEVICE_KEY; ?device= says which Pi 
                              X-Event-Time (unix time) and X-Camera-Mode (day | night), a
                              movement's photo is also its report: the gateway then decides
                              whether the LED strips flash (GET /v1/lights)
+  POST /v1/sentinel/alerts/{id}/clip    where the Pi uploads a movement's clip: signed links to
+                             the media storage. DELETE: the Pi does not have this clip any more
   PUT  /v1/sentinel/live                                    live view frame (kept in memory)
 
 Air quality (X-API-Key: either key, or none when AIR_PUBLIC=true)
@@ -78,6 +83,7 @@ import re
 import time
 from collections import OrderedDict
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import quote
@@ -964,6 +970,57 @@ async def _movement_reported(request: Request, alert_id: str, seen_at: float, mo
     log.info("movement %s: alarm lights %s", alert_id, decision)
 
 
+# ---- clips: they never pass through here (app/media.py), only links to them
+
+CLIP_UPLOAD_SECONDS = 30 * 60  # to begin the upload
+CLIP_LINK_SECONDS = 2 * 3600
+
+
+def clip_key(device: str, alert_id: str) -> str:
+    return f"{device}/alerts/{alert_id}.mp4"
+
+
+def _clip_of_the_pi(s: OfDevice, alert_id: str) -> str:
+    if not (ALERT_ID.match(alert_id) and alert_id.startswith("motion-")):
+        raise HTTPException(400, "bad alert id: only a movement has a clip")
+    return clip_key(s.air_device_id, alert_id)
+
+
+ClipKey = Annotated[str, Depends(_clip_of_the_pi)]
+
+
+@app.post("/v1/sentinel/alerts/{alert_id}/clip", dependencies=[Device])
+async def where_to_upload_a_clip(request: Request, key: ClipKey) -> dict:
+    links = media_store(request).upload_links(key, "video/mp4", datetime.now(timezone.utc), CLIP_UPLOAD_SECONDS)
+    if not links:
+        raise HTTPException(501, "this media storage takes no clips: MEDIA_STORAGE must be azure, s3 or r2")
+    return {"uploads": [link._asdict() for link in links]}
+
+
+@app.delete("/v1/sentinel/alerts/{alert_id}/clip", dependencies=[Device])
+async def delete_a_clip(request: Request, key: ClipKey) -> dict:
+    try:
+        await media_store(request).delete(key)
+    except media.MediaError as exc:
+        raise HTTPException(502, f"media storage: {exc}") from exc
+    return {"deleted": key}
+
+
+def _link_clips(request: Request, s: Settings, rows: list[dict]) -> None:
+    """The same links for a whole hour, so the browser does not load a clip again when the list is read again."""
+    try:
+        store = media_store(request)
+    except HTTPException:
+        return  # no storage, no photos either: loading one of those says why
+    hour = datetime.fromtimestamp(time.time() // 3600 * 3600, timezone.utc)
+    for row in rows:
+        alert_id = str(row.get("alert_id", ""))
+        if row.get("clip_uploaded") and ALERT_ID.match(alert_id):
+            key, name = clip_key(s.air_device_id, alert_id), f"{s.air_device_id}_{alert_id}.mp4"
+            row["clip_url"] = store.link(key, hour, CLIP_LINK_SECONDS)
+            row["clip_download_url"] = store.link(key, hour, CLIP_LINK_SECONDS, download_as=name)
+
+
 @app.put("/v1/sentinel/live", dependencies=[Device])
 async def upload_live_frame(
     request: Request, s: OfDevice, device: str | None = Query(None),
@@ -975,34 +1032,55 @@ async def upload_live_frame(
     except ValueError:
         taken = time.time()
     frames: live.LiveFrames = request.app.state.live
-    # A Pi that does not say its name yet is the one whose live view was started.
-    camera = s.air_device_id if device else frames.asked or s.air_device_id
+    camera = frames.sender(device, s.air_device_id)
+    if camera is None:
+        raise HTTPException(409, "several cameras are live and this one does not say its name: update its sentinel")
     return {"seq": frames.put(camera, data, taken)}
+
+
+def _period(
+    hours: float = Query(24 * 7, gt=0, le=24 * 90),
+    start: int | None = Query(None, ge=0, description="unix time; with end, replaces hours"),
+    end: int | None = Query(None, ge=0, le=4_000_000_000, description="unix time, not included"),
+) -> tuple[int, int]:
+    if (start is None) != (end is None) or (start is not None and start >= end):
+        raise HTTPException(422, "start and end go together, start first")
+    now = time.time()
+    # A minute of margin at the end: the Pi's clock may be slightly ahead.
+    return (start, end) if start is not None else (int(now - hours * 3600), int(now) + 60)
+
+
+During = Annotated[tuple[int, int], Depends(_period)]
+Offset = Annotated[int, Query(ge=0, le=100_000)]
 
 
 @app.get("/v1/admin/sentinel/alerts", dependencies=[Admin])
 async def sentinel_alerts(
-    request: Request, s: OfDevice, hours: float = Query(24 * 7, gt=0, le=24 * 90),
-    start: int | None = Query(None, ge=0, description="unix time; with end, replaces hours"),
-    end: int | None = Query(None, ge=0, le=4_000_000_000, description="unix time, not included"),
-    limit: int = Query(200, ge=1, le=500), offset: int = Query(0, ge=0, le=100_000),
+    request: Request, s: OfDevice, during: During, limit: int = Query(200, ge=1, le=500), offset: Offset = 0
 ) -> dict:
-    if (start is None) != (end is None) or (start is not None and start >= end):
-        raise HTTPException(422, "start and end go together, start first")
     _cosmos_ready(s)
-    now = time.time()
     try:
-        # A minute of margin at the end: the Pi's clock may be slightly ahead.
-        since, until = (start, end) if start is not None else (int(now - hours * 3600), int(now) + 60)
-        rows, total = await sentinel.motion_alerts(request.app.state.http, s, since, until, limit, offset)
+        rows, total = await sentinel.motion_alerts(request.app.state.http, s, *during, limit, offset)
     except httpx.HTTPError as exc:
         raise _cosmos_error(exc) from exc
-    for row in rows:
-        if ALERT_ID.match(str(row.get("alert_id", ""))):
-            row["thumb_url"] = signed_image_url(s, row["alert_id"], "thumb", now)
-            row["image_url"] = signed_image_url(s, row["alert_id"], "full", now)
-    return {"device_id": s.air_device_id, "hours": hours, "storage": s.media_storage, "total": total,
-            "offset": offset, "limit": limit, "alerts": rows}
+    _link_photos(s, rows)
+    return {"device_id": s.air_device_id, "storage": s.media_storage, "total": total, "offset": offset, "limit": limit,
+            "alerts": rows}
+
+
+@app.get("/v1/admin/sentinel/pictures", dependencies=[Admin])
+async def sentinel_pictures(
+    request: Request, s: OfDevice, during: During, tag: Literal["movement", "air", "sensor"] | None = None,
+    limit: int = Query(24, ge=1, le=500), offset: Offset = 0,
+) -> dict:
+    _cosmos_ready(s)
+    try:
+        rows, counts = await sentinel.pictures(request.app.state.http, s, *during, tag, limit, offset)
+    except httpx.HTTPError as exc:
+        raise _cosmos_error(exc) from exc
+    _link_photos(s, rows)
+    _link_clips(request, s, rows)
+    return {"device_id": s.air_device_id, "counts": counts, "offset": offset, "limit": limit, "pictures": rows}
 
 
 @app.get("/v1/admin/sentinel/alerts/{alert_id}/image")
@@ -1038,11 +1116,10 @@ async def sentinel_alarms(
 ) -> dict:
     _cosmos_ready(s)
     try:
-        now = time.time()
-        rows = await sentinel.pm_alarms(request.app.state.http, s, int(now - days * 86400), limit)
+        rows = await sentinel.pm_alarms(request.app.state.http, s, int(time.time() - days * 86400), limit)
     except httpx.HTTPError as exc:
         raise _cosmos_error(exc) from exc
-    _link_photos(s, rows, now)
+    _link_photos(s, rows)
     return {"device_id": s.air_device_id, "days": days, "alarms": rows}
 
 
@@ -1051,18 +1128,19 @@ async def sentinel_sensor_alerts(
     request: Request, s: OfDevice, days: float = Query(30, gt=0, le=365), limit: int = Query(200, ge=1, le=500)
 ) -> dict:
     _cosmos_ready(s)
-    now = time.time()
     try:
-        rows = await sentinel.sensor_alerts(request.app.state.http, s, int(now - days * 86400), limit)
+        rows = await sentinel.sensor_alerts(request.app.state.http, s, int(time.time() - days * 86400), limit)
     except httpx.HTTPError as exc:
         raise _cosmos_error(exc) from exc
-    _link_photos(s, rows, now)
+    _link_photos(s, rows)
     return {"device_id": s.air_device_id, "days": days, "alerts": rows}
 
 
-def _link_photos(s: Settings, rows: list[dict], now: float) -> None:
+def _link_photos(s: Settings, rows: list[dict]) -> None:
+    now = time.time()
     for row in rows:
-        if row.get("image") and ALERT_ID.match(str(row.get("alert_id", ""))):
+        has_one = row.get("image") or row.get("type") == "motion_alert"  # a movement does not say so
+        if has_one and ALERT_ID.match(str(row.get("alert_id", ""))):
             row["thumb_url"] = signed_image_url(s, row["alert_id"], "thumb", now)
             row["image_url"] = signed_image_url(s, row["alert_id"], "full", now)
 
@@ -1135,12 +1213,11 @@ class LiveRequest(BaseModel):
 async def sentinel_live(request: Request, s: OfDevice, body: LiveRequest) -> dict:
     _cosmos_ready(s)
     frames: live.LiveFrames = request.app.state.live
-    if body.seconds > 0:
-        frames.asked = s.air_device_id
     try:
         until = await sentinel.request_live(request.app.state.http, s, body.seconds)
     except httpx.HTTPError as exc:
         raise _cosmos_error(exc, writing=True) from exc
+    frames.ask(s.air_device_id, until)
     return {"live_until": until, **frames.meta(s.air_device_id)}
 
 

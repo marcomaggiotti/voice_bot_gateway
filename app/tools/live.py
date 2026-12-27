@@ -5,15 +5,29 @@ from __future__ import annotations
 import time
 from typing import Callable
 
-MAX_CAMERAS = 8
+MAX_CAMERAS = 16
 NO_FRAME = {"seq": 0, "ts": 0.0, "received": 0.0, "data": b""}
 
 
 class LiveFrames:
     def __init__(self, clock: Callable[[], float] = time.time):
         self.clock = clock
-        self.asked: str | None = None  # the device whose live view was started last
         self._frames: dict[str, dict] = {}
+        self._asked: dict[str, float] = {}  # until when the live view of each camera is on
+        self._named: set[str] = set()  # the cameras that say their name with a frame
+
+    def ask(self, device: str, until: float) -> None:
+        self._asked[device] = until
+
+    def sender(self, name: str | None, configured: str) -> str | None:
+        """Whose frame it is. A Pi with an older sentinel does not say its name: it is then the one camera
+        that can be meant. None when that is not clear: a picture must never show under another name."""
+        if name:
+            self._named.add(name)
+            return name
+        on = [d for d, until in self._asked.items() if until > self.clock()] or [configured]
+        unnamed = [d for d in on if d not in self._named]
+        return unnamed[0] if len(unnamed) == 1 else None
 
     def put(self, device: str, data: bytes, taken: float) -> int:
         seq = self.get(device)["seq"] + 1

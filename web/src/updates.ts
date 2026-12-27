@@ -31,8 +31,8 @@ export function latestUpdates(src: {
     if (a.end) items.push({ id: `${a.id}-end`, ts: a.end, icon: "air", title: "Air alarm over", detail: `${limitText} for ${minutes(a.start, a.end)}`, level: "good", tab: "Air" });
   }
   for (const a of src.sensor) {
-    items.push({ id: `${a.id}-start`, ts: a.start, icon: "air", title: "Air sensor problem", detail: upper(a.label), level: "high", tab: "Camera" });
-    if (a.end) items.push({ id: `${a.id}-end`, ts: a.end, icon: "air", title: "Air sensor works again", detail: `After ${minutes(a.start, a.end)}`, level: "good", tab: "Camera" });
+    items.push({ id: `${a.id}-start`, ts: a.start, icon: "air", title: "Air sensor problem", detail: upper(a.label), level: "high", tab: "Air" });
+    if (a.end) items.push({ id: `${a.id}-end`, ts: a.end, icon: "air", title: "Air sensor works again", detail: `After ${minutes(a.start, a.end)}`, level: "good", tab: "Air" });
   }
   for (const o of src.outages) {
     const pi = { icon: "pi", tab: "Devices", device: o.deviceId } as const;

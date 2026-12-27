@@ -53,12 +53,13 @@ a { color: var(--accent); }
 .error { color: var(--critical); }
 .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
-button {
+button, a.button {
   font: inherit; border: 0; border-radius: 6px; padding: .5rem .9rem; cursor: pointer;
   background: var(--accent); color: #fff;
 }
+a.button { text-decoration: none; }
 button:disabled { opacity: .6; cursor: default; }
-button.ghost { background: transparent; color: var(--accent); border: 1px solid var(--border); }
+button.ghost, a.button.ghost { background: transparent; color: var(--accent); border: 1px solid var(--border); }
 button.small { padding: .15rem .5rem; font-size: .8rem; margin-left: auto; }
 input {
   font: inherit; width: 100%; padding: .5rem .6rem; border-radius: 6px;
@@ -238,7 +239,9 @@ select {
 .live .stamp { position: absolute; left: .5rem; bottom: .5rem; background: rgba(0, 0, 0, .65); color: #fff;
   font-size: .75rem; padding: .15rem .45rem; border-radius: 4px; font-variant-numeric: tabular-nums; }
 .live-actions { align-items: center; margin-top: .6rem; flex-wrap: wrap; }
-.gallery-search { align-items: center; gap: .5rem 1rem; }
+input[type="checkbox"] { flex: none; width: 1.15rem; height: 1.15rem; margin: 0; padding: 0; accent-color: var(--accent); cursor: pointer; }
+.gallery-search { display: grid; gap: .6rem; }
+.gallery-search .row { flex-wrap: wrap; align-items: center; gap: .5rem 1rem; }
 .gallery-search label { display: inline-flex; align-items: center; gap: .4rem; font-size: .9rem; }
 .gallery-search input { width: auto; }
 .alarm-list.no-photo li { display: block; }
@@ -246,8 +249,21 @@ select {
 .pager { justify-content: center; align-items: center; flex-wrap: wrap; margin-top: 1rem; }
 .gallery { list-style: none; padding: 0; margin: .75rem 0 0; display: grid; gap: .9rem;
   grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
+.gallery li { position: relative; min-width: 0; }
 .shot { display: grid; gap: .3rem; width: 100%; padding: 0; background: transparent; color: inherit;
   text-align: left; border-radius: 8px; }
+.shot-photo { position: relative; }
+.badge.sev.photo-tag { background: var(--surface-1); }
+.shot-photo .photo-tag { position: absolute; left: .4rem; bottom: .4rem; }
+.selected .shot-photo > :first-child { outline: 3px solid var(--accent); outline-offset: -3px; }
+.shot-over { position: absolute; inset: 0 0 auto; aspect-ratio: 4 / 3; pointer-events: none; } /* as large as the photo */
+.shot-over > * { position: absolute; pointer-events: auto; }
+.pick { left: 0; top: 0; width: 2.75rem; height: 2.75rem; place-items: center; cursor: pointer; }
+.pick input { width: 1.35rem; height: 1.35rem; border-radius: 4px; box-shadow: 0 0 0 2px rgba(255, 255, 255, .85), 0 0 5px 3px rgba(0, 0, 0, .35); }
+.shot-clip { right: .4rem; bottom: .4rem; display: inline-flex; align-items: center; gap: .15rem; padding: .3rem .6rem .3rem .35rem;
+  font-size: .8rem; background: rgba(0, 0, 0, .7); }
+.shot-clip:hover { background: #000; }
+.shot-clip .icon, .play .icon { fill: currentColor; }
 .shot img, .shot .nophoto, .lightbox .nophoto { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 8px;
   background: var(--surface-0); border: 1px solid var(--border); display: grid; place-items: center;
   font-size: .8rem; color: var(--text-secondary); }
@@ -256,11 +272,33 @@ select {
 .lightbox { position: fixed; inset: 0; z-index: 10; background: rgba(0, 0, 0, .82); display: grid;
   place-items: center; padding: 1rem; }
 .lightbox figure { margin: 0; width: min(1100px, 100%); display: grid; gap: .6rem; }
-.lightbox img { max-width: 100%; max-height: 78vh; margin: 0 auto; display: block; border-radius: 8px; background: #000; }
+.lightbox img, .lightbox video { max-width: 100%; max-height: 78vh; margin: 0 auto; display: block; border-radius: 8px; background: #000; }
+.lightbox video { width: min(100%, 78vh * 4 / 3); aspect-ratio: 4 / 3; }
+.shown { position: relative; }
+.play { position: absolute; inset: 0; margin: auto; display: grid; place-items: center; width: 5rem; height: 5rem; padding: 0; border-radius: 50%;
+  background: rgba(0, 0, 0, .6); border: 2px solid rgba(255, 255, 255, .85); }
+.play:hover { background: rgba(0, 0, 0, .85); }
+.play .icon { width: 2.6rem; height: 2.6rem; }
+.shown-note { position: absolute; inset: auto 1rem 1rem; padding: .6rem .8rem; border-radius: 8px; text-align: center; background: rgba(0, 0, 0, .8); color: #fff; }
 .lightbox .nophoto { min-height: 40vh; }
 .lightbox figcaption { color: #eee; font-size: .9rem; display: flex; gap: .4rem 1rem; align-items: center; flex-wrap: wrap; }
-.lightbox .nav { display: flex; gap: .5rem; margin-left: auto; }
+.lightbox .nav { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-left: auto; }
+.lightbox .nav label { display: inline-flex; align-items: center; gap: .4rem; margin-right: .4rem; cursor: pointer; }
 .lightbox .nav .ghost { color: #fff; border-color: rgba(255, 255, 255, .35); }
+.selection { position: sticky; bottom: .75rem; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; margin-top: 1rem;
+  padding: .6rem .8rem; border-radius: 10px; background: var(--surface-1); border: 1px solid var(--accent); box-shadow: 0 4px 14px rgba(0, 0, 0, .16); }
+.selection progress { flex: 1; min-width: 6rem; accent-color: var(--accent); }
+.selection-pdf { display: inline-flex; gap: .35rem; }
+
+/* All cameras together */
+.wall-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.25rem; margin-bottom: .75rem; }
+.checks { display: flex; flex-wrap: wrap; gap: 0 1.25rem; }
+.checks label { display: inline-flex; align-items: center; gap: .4rem; min-height: 2.5rem; cursor: pointer; overflow-wrap: anywhere; }
+.wall { --gap: .9rem; list-style: none; margin: 0; padding: 0; display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fit,
+  minmax(max(min(100%, 260px), (100% - (var(--columns) - 1) * var(--gap)) / var(--columns)), 1fr)); }
+.wall li { min-width: 0; max-width: calc((100vh - 13rem) * 4 / 3); } /* a single one stays on the screen */
+.wall .live { text-decoration: none; }
+.wall-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: .1rem .45rem; margin-top: .35rem; overflow-wrap: anywhere; }
 
 /* Now playing: Drago's radio and the LED strip's colours */
 .music-now { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 1.1rem; align-items: center; }

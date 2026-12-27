@@ -164,6 +164,29 @@ def test_each_camera_has_its_own_live_view(two_pis):
     assert get(c, "/v1/admin/sentinel/settings", ATTIC)["live_frame"]["seq"] == 1
 
 
+def test_live_frames_of_several_cameras_never_mix(two_pis):
+    c, _, _ = two_pis
+    frames, now = c.app.state.live, time.time()
+    frames.clock = lambda: now
+
+    def send(photo, **params):
+        return c.put("/v1/sentinel/live", params=params, content=JPEG + photo, headers=DEVICE)
+
+    def shown(device):
+        return c.get("/v1/admin/sentinel/live/frame", params={"device": device}, headers=ADMIN).content[len(JPEG):]
+
+    for name in (HOME, ATTIC):  # both are shown together
+        assert c.post("/v1/admin/sentinel/live", params={"device": name}, json={"seconds": 90}, headers=ADMIN).status_code == 200
+    r = send(b"home")  # an older Pi, which does not say its name: it could be either
+    assert r.status_code == 409 and "update its sentinel" in r.json()["detail"]
+    assert shown(HOME) == shown(ATTIC) == b""
+    send(b"attic", device=ATTIC)
+    assert send(b"home").status_code == 200, "the other one says its name, so this is the only one left"
+    assert (shown(HOME), shown(ATTIC)) == (b"home", b"attic")
+    now += 100  # nobody watches any more
+    assert send(b"late").status_code == 200 and shown(ATTIC) == b"attic"
+
+
 @pytest.mark.parametrize("name", ["..", "../x", "a/b", ".hidden", "a\\b", "a?b", "a\nb", "x" * 101])
 def test_a_name_cannot_leave_its_folder(two_pis, name):
     c, _, folder = two_pis

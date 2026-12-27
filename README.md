@@ -24,7 +24,7 @@ It asks for the gateway URL and the `ADMIN_API_KEY` when it opens, and keeps the
 
 Camera, Air, Temperature, Network, Pioreactor and Microphones show one device at a time, chosen at the top of the page
 among the devices that have that sensor. The choice is part of the page's address (`#camera/sentinel-pi`), and the other
-pages open with it too if that device has their sensor.
+pages open with it too if that device has their sensor. **All cameras** shows the live views together.
 
 - **Overview:** the first page. What needs attention now (a device offline, a part of it that does not
   work, an air alarm, a sensor or power problem, a risky device on the network), a card with the latest state of each feature, and the last
@@ -45,16 +45,22 @@ pages open with it too if that device has their sensor.
 - **Air:** PM2.5 / PM10 from the Raspberry Pi's SDS011 (6 h to 30 days, or any range of up to
   31 days), the current values with their European AQI band, and a µg/m³ filter: the readings
   within a range (e.g. PM2.5 above 25), how many and for how long. Below: the PM2.5 / PM10 alarm
-  thresholds and the list of alarms, the Pi's status (each agent: air sensor, camera, network
-  sentinel) and the data collection frequency.
+  thresholds and the list of alarms, the problems of the sensor (unplugged, swapped, silent), the
+  Pi's status (each agent: air sensor, camera, network sentinel) and the data collection frequency.
 - **Temperature:** a sentinel's temperature sensor over 24 h, 7 or 30 days, with the lowest, highest
   and average value, and the humidity and air pressure if the sensor measures them.
 - **Camera:** the Pi's camera. Movement alerts on or off, how much of the picture must move (with how
   many of the last pictures reach that), the pause between alerts and the sensitivity; the alarm
   lights (whether, how long and when they flash, a 10-second test, and a warning when no LED strip
-  is connected); day / night mode. Changes are saved as they are made. Also the live view on request (a frame a second while the tab is open); the
-  gallery of movement alerts, with the photo of each; and the list of air (PM2.5 / PM10) alarms,
-  each with the photo the camera took when it started.
+  is connected); day / night mode. Changes are saved as they are made. Also the live view on request
+  (a frame a second while the page is open).
+  - **Pictures:** all in one gallery, whatever they were taken for. A tag says why: a movement, an
+    air alarm (PM2.5 / PM10) or a problem of the air sensor. Filter them by tag and by date. The
+    clip of a movement plays in the large view and can be downloaded.
+  - **Select pictures** (with Shift: all up to there), also on several pages and with several
+    filters, to download them, together in a ZIP file, or to make a PDF with 2, 6 or 12 on a page
+    and the date, tag and values of each. The browser makes these files, of up to 1000 pictures.
+  - **All cameras:** the live views together, of all cameras or of those you choose there.
 - **Network:** the Pi's network sentinel. Devices on the network, their open ports and risk, the
   findings for each (risky services, known advisories such as the 2026 Tapo camera flaws), and the
   last 7 days of events: new devices, ports that opened, devices scanning the network, ARP spoofing.
@@ -106,11 +112,11 @@ seconds.
 `AIR_DEVICE_ID` is the Pi (its `SENTINEL_DEVICE_ID`) that these two show unless `?device=<name>` asks
 for another one, and the only one that `AIR_PUBLIC` opens. The dashboard finds the Pis by itself.
 
-## Sentinel alerts: photos and live view
+## Sentinel alerts: photos, clips and live view
 
 When the Pi's camera sees a movement, or a PM2.5 / PM10 alarm starts, it sends the photo of that
 instant (and a thumbnail) to the gateway, which stores it in the **media storage**; the alert itself is in Cosmos DB. The
-dashboard's Camera tab lists the alerts and shows the photos through short-lived signed links.
+dashboard's Camera page lists them and shows the photos through short-lived signed links.
 
 1. In Render, copy the generated `SENTINEL_DEVICE_KEY` into the Pi's `/etc/sentinel/sentinel.env`
    as `GATEWAY_DEVICE_KEY`, with `GATEWAY_URL` set to this gateway's URL.
@@ -120,20 +126,36 @@ dashboard's Camera tab lists the alerts and shows the photos through short-lived
 | `MEDIA_STORAGE` | Settings | Where to get them |
 |---|---|---|
 | `azure` (default) | `AZURE_STORAGE_CONNECTION_STRING`, `AZURE_STORAGE_CONTAINER` (default `sentinel-alerts`, created on first use) | Azure portal → Storage accounts → Create (Standard, LRS is enough) → Security + networking → Access keys → Connection string |
-| `s3` | `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` (`S3_ENDPOINT` for another S3-compatible service) | AWS console → S3 → Create bucket (keep "Block all public access" on); IAM user with `s3:PutObject` and `s3:GetObject` on the bucket |
+| `s3` | `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` (`S3_ENDPOINT` for another S3-compatible service) | AWS console → S3 → Create bucket (keep "Block all public access" on); IAM user with `s3:PutObject`, `s3:GetObject` and `s3:DeleteObject` on the bucket |
 | `r2` | `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | Cloudflare dashboard → R2 → Create bucket; R2 → Manage API tokens → "Object Read & Write" for that bucket |
 | `local` | `MEDIA_LOCAL_DIR` | Development only: Render's disk is wiped on every deploy |
 
-The buckets stay private: photos are only served through the gateway. The gateway signs its
-requests itself (Shared Key for Azure, Signature Version 4 for S3 and R2), so it needs no cloud
+The buckets stay private: photos are only served through the gateway, clips through links that it
+signs. The gateway signs its requests itself (Shared Key for Azure, Signature Version 4 for S3 and R2), so it needs no cloud
 SDK. To delete old photos automatically, add a lifecycle rule on the prefix `<device name>/alerts/`
 (Azure: Storage account → Lifecycle management; S3: bucket → Management → Lifecycle rules;
 R2: bucket → Settings → Object lifecycle rules).
 
+**Clips** can be 30 MB each, so they never pass through the gateway, whose traffic is limited (below).
+It only signs links: with one, the Pi uploads a clip straight to the media storage; with another,
+valid for up to two hours, the browser plays it from there. The storage must therefore be reachable
+from the internet, which is the default. `MEDIA_STORAGE=local` takes no clips. When the Pi deletes a
+clip (after 30 days, or beyond 4 GB: its `ALERTS_KEEP_DAYS` and `ALERTS_MAX_MB`), the copy in the
+storage goes too; the photo stays. Clips from before the Pi had this version are only on the Pi, until
+`sudo sentinel alerts clips` there uploads them.
+
 **Live view.** The gateway cannot reach the Pi behind the home router, and a free instance must be
 allowed to sleep, so the dashboard asks for it through Cosmos DB: it writes "live until <time>",
-the Pi checks every 5 seconds and then sends a frame a second for as long as the Camera tab stays
+the Pi checks every 5 seconds and then sends a frame a second for as long as the Camera page stays
 open. Frames are kept in memory only. Settings changed in the dashboard travel the same way.
+
+**Traffic.** Render's Hobby plan includes 5 GB of outgoing traffic a month (as of December 2026) and
+then charges for more, or suspends the service until the next month when there is no payment method
+([its documentation](https://render.com/docs/outbound-bandwidth)). What the gateway receives is free;
+what it sends to browsers and to the media storage counts. Roughly: the live view of one camera 120 MB
+an hour, all cameras together 240 MB, however many there are (two pictures a second in all); a photo in
+full size 0.2 MB. The live view therefore pauses while its page is hidden, and stops after 15 minutes
+without anybody at the page.
 
 ## Devices and their options
 
@@ -307,6 +329,7 @@ The `/v1/admin/*` endpoints used by the dashboard accept only `ADMIN_API_KEY`.
 | GET | `/v1/admin/temperature?hours=24` | none | temperature, humidity and air pressure: `latest`, `summary`, `points` (admin key) |
 | GET | `/v1/admin/bioreactor?hours=24` | none | what a Pioreactor measured: `latest`, `experiments`, `points`, and the `angles` of its light sensors (admin key) |
 | GET | `/v1/admin/sentinel` | none | the Pi's status, network summaries and events (admin key). This and the ones below about a sentinel, the temperature, the Pioreactor and `/v1/air` are about `AIR_DEVICE_ID` unless `?device=<name>` names another Pi |
+| GET | `/v1/admin/sentinel/pictures?hours=168` | none | all pictures of the camera, newest first, each with its `tag`: `movement`, `air` or `sensor` (`&tag=` for one of them), and the `counts` of each. A movement whose clip is in the media storage has a signed `clip_url` and `clip_download_url`. The rest as the next one (admin key) |
 | GET | `/v1/admin/sentinel/alerts?hours=168` | none | movement alerts, newest first, with signed `thumb_url` / `image_url`, and their `total`. `start`/`end` (unix time) instead of `hours`; `limit` and `offset` for pages (admin key) |
 | GET | `/v1/admin/sentinel/alarms?days=30` | none | PM2.5 / PM10 alarms: start, end, peak (admin key) |
 | GET | `/v1/admin/sentinel/sensor-alerts?days=30` | none | the air sensor unplugged, swapped, silent...: start, end, photo (admin key) |
@@ -314,6 +337,7 @@ The `/v1/admin/*` endpoints used by the dashboard accept only `ADMIN_API_KEY`.
 | POST | `/v1/admin/sentinel/live` | `{"seconds": 90}` (0 stops) | asks the Pi for the live view (admin key) |
 | GET | `/v1/admin/sentinel/live/frame?after=<seq>` | none | the latest frame, or 204 if none newer (admin key) |
 | PUT | `/v1/sentinel/alerts/{id}/image?variant=full\|thumb` | JPEG | the Pi's alert photo (`X-Device-Key`). With the headers `X-Event-Time` and `X-Camera-Mode`, a movement's photo may start the alarm lights |
+| POST, DELETE | `/v1/sentinel/alerts/{id}/clip` | none | POST: the links with which the Pi uploads a movement's clip to the media storage, `{"uploads": [{"url", "headers"}]}`, valid for 30 minutes; 501 if the storage takes none. DELETE: removes it from there (`X-Device-Key`) |
 | PUT | `/v1/sentinel/live` | JPEG | the Pi's live frame (`X-Device-Key`) |
 | POST | `/v1/admin/lights` | `{"seconds": 10}`, or `{"alarm": false}` | tests or stops the alarm lights (admin key) |
 | GET | `/v1/lights?after=<seq>&wait=25&strip=drago` | none | the alarm lights: `seq`, `alarm` (`colors`, `flash`, `seconds_left`, `alert_id`, `source`) or `null`, the `last` alarm and the `strips` that checked in. With `after` and `wait` it answers as soon as `seq` changes, or after `wait` seconds (at most 30) |
@@ -336,7 +360,8 @@ The voice assistant's microphones are an example: `web/src/Microphones.tsx` and
    `s.air_device_id` is then the chosen device, and `app/tools/air.py`'s `query` reads its data. For readings
    that a sentinel stores every five minutes, `app/tools/history.py` has the rest (`temperature.py` is an example).
 4. The page is added to `PAGES` in `web/src/App.tsx` with `sensor: "microphones"`. That puts the
-   device picker above it and makes its `session` ask about the chosen device.
+   device picker above it and makes its `session` ask about the chosen device. `all` adds a view of
+   all of them together, like "All cameras".
 
 ## Adding an agent
 

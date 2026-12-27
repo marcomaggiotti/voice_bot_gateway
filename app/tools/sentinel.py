@@ -36,6 +36,12 @@ LIVE_MAX_SECONDS = 300
 ALERT_FIELDS = ("armed", "motion_sensitivity", "motion_min_percent", "motion_every_minutes", "pm25_alarm", "pm10_alarm")
 OTHER_FIELDS = ("camera_mode", "publish_seconds", "working_period_min")
 LIGHTS_FIELDS = (*alarm_lights.DEFAULTS, "lights_minutes")  # minutes: in old commands only
+# Which documents have a picture, by its tag. That of a movement may still be on its way.
+PICTURES = {
+    "movement": "c.type = 'motion_alert'",
+    "air": "c.type = 'pm_alarm' AND c.image = true",
+    "sensor": "c.type = 'sensor_alert' AND c.image = true",
+}
 OPTIONS = "features"  # sent like a setting (app/tools/devices.py), but it is not one of the camera's
 
 
@@ -71,17 +77,45 @@ async def overview(http: httpx.AsyncClient, settings, now: float | None = None) 
     }
 
 
+async def _page(http: httpx.AsyncClient, settings, which: str, since: int, until: int, limit: int,
+                offset: int) -> list[dict]:
+    """Documents of [since, until), newest first."""
+    rows = await _docs(http, settings, f"SELECT * {_during(which)} ORDER BY c.ts DESC OFFSET @offset LIMIT @limit", [
+        *_period(since, until), {"name": "@offset", "value": offset}, {"name": "@limit", "value": limit}])
+    return [_clean(r) for r in rows]
+
+
+async def _count(http: httpx.AsyncClient, settings, which: str, since: int, until: int) -> int:
+    parts = await _docs(http, settings, f"SELECT VALUE COUNT(1) {_during(which)}", _period(since, until))
+    return sum(parts)  # a count can come in several parts
+
+
+def _during(which: str) -> str:
+    return f"FROM c WHERE ({which}) AND c.ts >= @since AND c.ts < @until"
+
+
+def _period(since: int, until: int) -> list[dict]:
+    return [{"name": "@since", "value": since}, {"name": "@until", "value": until}]
+
+
 async def motion_alerts(http: httpx.AsyncClient, settings, since: int, until: int, limit: int,
                         offset: int = 0) -> tuple[list[dict], int]:
     """One page of the movements in [since, until), newest first, and how many there are in all."""
-    where = "FROM c WHERE c.type = 'motion_alert' AND c.ts >= @since AND c.ts < @until"
-    period = [{"name": "@since", "value": since}, {"name": "@until", "value": until}]
-    rows, counts = await asyncio.gather(
-        _docs(http, settings, f"SELECT * {where} ORDER BY c.ts DESC OFFSET @offset LIMIT @limit",
-              [*period, {"name": "@offset", "value": offset}, {"name": "@limit", "value": limit}]),
-        _docs(http, settings, f"SELECT VALUE COUNT(1) {where}", period),
-    )
-    return [_clean(r) for r in rows], sum(counts)  # a count can come in several parts
+    movements, period = PICTURES["movement"], (since, until)
+    return await asyncio.gather(_page(http, settings, movements, *period, limit, offset),
+                                _count(http, settings, movements, *period))
+
+
+async def pictures(http: httpx.AsyncClient, settings, since: int, until: int, tag: str | None, limit: int,
+                   offset: int = 0) -> tuple[list[dict], dict[str, int]]:
+    """One page of the camera's pictures in [since, until), newest first, each with its `tag`: why the
+    camera took it. All of them, or those with one tag. And how many there are with each."""
+    which = PICTURES[tag] if tag else " OR ".join(f"({p})" for p in PICTURES.values())
+    rows, *counts = await asyncio.gather(
+        _page(http, settings, which, since, until, limit, offset),
+        *(_count(http, settings, p, since, until) for p in PICTURES.values()))
+    tags = dict(zip(("motion_alert", "pm_alarm", "sensor_alert"), PICTURES))
+    return [{**row, "tag": tags[row["type"]]} for row in rows], dict(zip(PICTURES, counts))
 
 
 async def pm_alarms(http: httpx.AsyncClient, settings, since: int, limit: int = 300) -> list[dict]:

@@ -88,7 +88,7 @@ export function runChecks(now: number, src: Source): Check[] {
   if (!devices.some((d) => d.name === src.airDevice)) {
     // The list of devices is missing or incomplete; what the sensor's guard reported still counts.
     const issues = sensorIssues(src);
-    if (issues.length) add({ id: "sensor", group: "Air sensor", name: "Sensor", detail: "It reported a problem", tab: "Camera" }, issues);
+    if (issues.length) add({ id: "sensor", group: "Air sensor", name: "Sensor", detail: "It reported a problem", tab: "Air" }, issues);
   }
 
   const active = src.alarms?.filter((a) => a.active) ?? [];
@@ -188,8 +188,7 @@ function airChecks(d: Device, src: Source, add: Add) {
   if (!issues.length && failed) {
     problemCheck(d, failed, add);
   } else if (issues.length || d.online) {
-    // What the guard reports is listed on the Camera page.
-    add({ ...at, id: `air-${d.name}`, name: "Air sensor", tab: issues.length ? "Camera" : "Air",
+    add({ ...at, id: `air-${d.name}`, name: "Air sensor", tab: "Air",
           detail: problem ? sentence(problem) : issues.length ? "It reported a problem" : "Connected, no problem reported" }, issues);
   }
   if (!agent || agent.state === "off" || !d.online) return;

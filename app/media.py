@@ -1,4 +1,4 @@
-"""Where the gateway keeps the Raspberry Pi's alert photos.
+"""Where the gateway keeps the Raspberry Pi's alert photos and clips.
 
 MEDIA_STORAGE picks the backend. Several, comma-separated, keep a copy in each; the first one
 serves the dashboard:
@@ -12,6 +12,11 @@ serves the dashboard:
 
 The clouds are called through their REST APIs and the requests are signed here (Shared Key for
 Azure, Signature Version 4 for S3 and R2), so the gateway needs no cloud SDK.
+
+Photos pass through the gateway. Clips are up to a hundred times as large, and whatever a service on
+Render sends out counts towards its plan (5 GB a month on the free one), so they never do: the Pi and
+the browser get a signed link to that one file in the storage, for a limited time (`upload_links`,
+`link`). The folder has no links, so it takes no clips.
 """
 
 from __future__ import annotations
@@ -22,10 +27,10 @@ import hashlib
 import hmac
 import logging
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.utils import formatdate
 from pathlib import Path
-from typing import Protocol
+from typing import NamedTuple, Protocol
 from urllib.parse import parse_qsl, quote, urlsplit
 
 import httpx
@@ -40,6 +45,13 @@ class MediaError(Exception):
     """A backend is not set up, refused the request or could not be reached."""
 
 
+class Upload(NamedTuple):
+    """Where to PUT a file, with these headers."""
+
+    url: str
+    headers: dict[str, str]
+
+
 class MediaStore(Protocol):
     name: str
 
@@ -47,12 +59,32 @@ class MediaStore(Protocol):
 
     async def get(self, key: str) -> bytes | None: ...
 
+    async def delete(self, key: str) -> None:
+        """Also fine when there is no such file."""
+
+    def upload_links(self, key: str, content_type: str, start: datetime, seconds: int) -> list[Upload]:
+        """Lets someone without a key store this file, once per link (one for each copy)."""
+
+    def link(self, key: str, start: datetime, seconds: int, download_as: str | None = None) -> str | None:
+        """Lets a browser read this file: play it, or with `download_as` save it under that name.
+        The same arguments give the same link."""
+
 
 def check_key(key: str) -> str:
     """Keys are built by the gateway; still, never let one leave its folder."""
     if not key or key.startswith("/") or "\\" in key or any(p in ("", ".", "..") for p in key.split("/")):
         raise ValueError(f"bad media key {key!r}")
     return key
+
+
+def _saved_as(name: str | None) -> str | None:
+    """The Content-Disposition that makes a browser save a file instead of showing it."""
+    return None if name is None else 'attachment; filename="{}"'.format(re.sub(r"[^\w.-]", "_", name, flags=re.ASCII))
+
+
+def _query(params: dict[str, str]) -> str:
+    """Percent-encoded and sorted, as Signature Version 4 wants it."""
+    return "&".join(f"{quote(k, safe='-_.~')}={quote(v, safe='-_.~')}" for k, v in sorted(params.items()))
 
 
 def _error_code(resp: httpx.Response) -> str:
@@ -82,9 +114,27 @@ def azure_string_to_sign(method: str, account: str, path: str, query: dict[str, 
     return "\n".join(standard) + "\n" + canonical_headers + resource
 
 
+def _azure_signature(key: str, string_to_sign: str) -> str:
+    return base64.b64encode(hmac.new(base64.b64decode(key), string_to_sign.encode(), hashlib.sha256).digest()).decode()
+
+
 def azure_authorization(account: str, key: str, string_to_sign: str) -> str:
-    digest = hmac.new(base64.b64decode(key), string_to_sign.encode(), hashlib.sha256).digest()
-    return f"SharedKey {account}:{base64.b64encode(digest).decode()}"
+    return f"SharedKey {account}:{_azure_signature(key, string_to_sign)}"
+
+
+def azure_sas(account: str, key: str, blob: str, permissions: str, expires: datetime, https_only: bool = True,
+              content_disposition: str = "") -> dict[str, str]:
+    """The query of a link to one blob ("container/name"), signed with the account key: a service SAS
+    (learn.microsoft.com/rest/api/storageservices/create-service-sas). Permissions: r(ead), c(reate), w(rite)."""
+    until, protocol = expires.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "https" if https_only else ""
+    string_to_sign = "\n".join([
+        permissions, "", until, f"/blob/{account}/{blob}",  # "": valid from now, whatever the clocks say
+        "", "", protocol, AZURE_VERSION, "b",  # no stored policy, any IP address; b: one blob
+        "", "",  # no snapshot, no encryption scope
+        "", content_disposition, "", "", ""])  # replaced headers: cache control, disposition, encoding, language, type
+    query = {"sp": permissions, "se": until, "spr": protocol, "sv": AZURE_VERSION, "sr": "b",
+             "rscd": content_disposition, "sig": _azure_signature(key, string_to_sign)}
+    return {k: v for k, v in query.items() if v}
 
 
 def parse_connection_string(text: str) -> dict[str, str]:
@@ -111,7 +161,8 @@ class AzureBlobStore:
             if parts.get("BlobEndpoint"):
                 endpoint = parts["BlobEndpoint"]
             elif parts.get("EndpointSuffix"):
-                endpoint = f"{parts.get('DefaultEndpointsProtocol', 'https')}://{account}.blob.{parts['EndpointSuffix']}"
+                protocol = parts.get("DefaultEndpointsProtocol", "https")
+                endpoint = f"{protocol}://{account}.blob.{parts['EndpointSuffix']}"
         if not (account and key):
             raise MediaError("Azure Blob Storage is not set up: set AZURE_STORAGE_CONNECTION_STRING "
                              "(or AZURE_STORAGE_ACCOUNT and AZURE_STORAGE_KEY)")
@@ -162,8 +213,44 @@ class AzureBlobStore:
             raise MediaError(f"Azure Blob Storage answered {_error_code(resp)}")
         return resp.content
 
+    async def delete(self, key: str) -> None:
+        resp = await self._send("DELETE", self._blob_path(key))
+        if resp.status_code not in (202, 404):
+            raise MediaError(f"Azure Blob Storage answered {_error_code(resp)}")
+
+    def _link(self, key: str, permissions: str, expires: datetime, content_disposition: str = "") -> str:
+        query = azure_sas(self.account, self.key, f"{self.container}/{check_key(key)}", permissions, expires,
+                          self.endpoint.startswith("https:"), content_disposition)
+        return f"{self.endpoint}{self._blob_path(key)}?{_query(query)}"
+
+    def upload_links(self, key: str, content_type: str, start: datetime, seconds: int) -> list[Upload]:
+        return [Upload(self._link(key, "cw", start + timedelta(seconds=seconds)),
+                       {"x-ms-blob-type": "BlockBlob", "Content-Type": content_type})]
+
+    def link(self, key: str, start: datetime, seconds: int, download_as: str | None = None) -> str:
+        return self._link(key, "r", start + timedelta(seconds=seconds), _saved_as(download_as) or "")
+
 
 # ------------------------------------------------------------- AWS S3 and Cloudflare R2
+
+
+def _sigv4_canonical(method: str, parts, query: str, headers: dict[str, str], payload_hash: str) -> str:
+    """`headers`: those that are signed, with lower-case names."""
+    names = sorted(headers)
+    return "\n".join([method.upper(), parts.path or "/", query, "".join(f"{n}:{headers[n]}\n" for n in names),
+                      ";".join(names), payload_hash])
+
+
+def _sigv4_sign(canonical: str, secret_key: str, amz_date: str, scope: str) -> str:
+    to_sign = "\n".join(["AWS4-HMAC-SHA256", amz_date, scope, hashlib.sha256(canonical.encode()).hexdigest()])
+    key = ("AWS4" + secret_key).encode()
+    for part in scope.split("/"):
+        key = hmac.new(key, part.encode(), hashlib.sha256).digest()
+    return hmac.new(key, to_sign.encode(), hashlib.sha256).hexdigest()
+
+
+def _amz_date(moment: datetime) -> str:
+    return moment.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
 
 def sigv4_headers(method: str, url: str, region: str, access_key: str, secret_key: str, payload: bytes,
@@ -171,25 +258,30 @@ def sigv4_headers(method: str, url: str, region: str, access_key: str, secret_ke
     """AWS Signature Version 4 in the Authorization header (docs.aws.amazon.com/IAM/latest/
     UserGuide/reference_sigv-create-signed-request.html). The URL path must be percent-encoded
     already; S3 signs it as sent, without encoding it twice."""
-    parts = urlsplit(url)
-    amz_date = now.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    parts, amz_date = urlsplit(url), _amz_date(now)
     payload_hash = hashlib.sha256(payload).hexdigest()
     signed = {k.lower(): " ".join(str(v).split()) for k, v in headers.items()}
     signed.update({"host": parts.netloc, "x-amz-date": amz_date, "x-amz-content-sha256": payload_hash})
-    names = sorted(signed)
-    query = "&".join(f"{quote(k, safe='-_.~')}={quote(v, safe='-_.~')}"
-                     for k, v in sorted(parse_qsl(parts.query, keep_blank_values=True)))
-    canonical = "\n".join([method.upper(), parts.path or "/", query,
-                           "".join(f"{n}:{signed[n]}\n" for n in names), ";".join(names), payload_hash])
     scope = f"{amz_date[:8]}/{region}/{service}/aws4_request"
-    to_sign = "\n".join(["AWS4-HMAC-SHA256", amz_date, scope, hashlib.sha256(canonical.encode()).hexdigest()])
-    key = ("AWS4" + secret_key).encode()
-    for part in (amz_date[:8], region, service, "aws4_request"):
-        key = hmac.new(key, part.encode(), hashlib.sha256).digest()
-    signature = hmac.new(key, to_sign.encode(), hashlib.sha256).hexdigest()
+    canonical = _sigv4_canonical(method, parts, _query(dict(parse_qsl(parts.query, keep_blank_values=True))), signed,
+                                 payload_hash)
+    signature = _sigv4_sign(canonical, secret_key, amz_date, scope)
     return {**headers, "x-amz-date": amz_date, "x-amz-content-sha256": payload_hash,
             "Authorization": f"AWS4-HMAC-SHA256 Credential={access_key}/{scope}, "
-                             f"SignedHeaders={';'.join(names)}, Signature={signature}"}
+                             f"SignedHeaders={';'.join(sorted(signed))}, Signature={signature}"}
+
+
+def sigv4_link(method: str, url: str, region: str, access_key: str, secret_key: str, start: datetime, seconds: int,
+               query: dict[str, str] | None = None, service: str = "s3") -> str:
+    """The URL with Signature Version 4 in its query, valid for `seconds` from `start` (docs.aws.amazon.com/
+    AmazonS3/latest/API/sigv4-query-string-auth.html). `url`: percent-encoded already, without a query."""
+    parts, amz_date = urlsplit(url), _amz_date(start)
+    scope = f"{amz_date[:8]}/{region}/{service}/aws4_request"
+    signed = _query({**(query or {}), "X-Amz-Algorithm": "AWS4-HMAC-SHA256",
+                     "X-Amz-Credential": f"{access_key}/{scope}", "X-Amz-Date": amz_date,
+                     "X-Amz-Expires": str(seconds), "X-Amz-SignedHeaders": "host"})
+    canonical = _sigv4_canonical(method, parts, signed, {"host": parts.netloc}, "UNSIGNED-PAYLOAD")
+    return f"{url}?{signed}&X-Amz-Signature={_sigv4_sign(canonical, secret_key, amz_date, scope)}"
 
 
 class S3Store:
@@ -219,9 +311,12 @@ class S3Store:
         return cls("r2", s.r2_bucket, "auto", s.r2_access_key_id, s.r2_secret_access_key, http,
                    f"https://{s.r2_account_id}.r2.cloudflarestorage.com")
 
+    def _url(self, key: str) -> str:
+        return f"{self.base}/{quote(check_key(key), safe='/~')}"
+
     async def _send(self, method: str, key: str, content: bytes = b"",
                     headers: dict[str, str] | None = None) -> httpx.Response:
-        url = f"{self.base}/{quote(check_key(key), safe='/~')}"
+        url = self._url(key)
         signed = sigv4_headers(method, url, self.region, self.access_key, self.secret_key, content,
                                headers or {}, self.clock())
         try:
@@ -246,6 +341,20 @@ class S3Store:
             raise MediaError(f"{self.label} answered {_error_code(resp)}")
         return resp.content
 
+    async def delete(self, key: str) -> None:
+        resp = await self._send("DELETE", key)
+        if resp.status_code not in (200, 204, 404):
+            raise MediaError(f"{self.label} answered {_error_code(resp)}")
+
+    def upload_links(self, key: str, content_type: str, start: datetime, seconds: int) -> list[Upload]:
+        url = sigv4_link("PUT", self._url(key), self.region, self.access_key, self.secret_key, start, seconds)
+        return [Upload(url, {"Content-Type": content_type})]
+
+    def link(self, key: str, start: datetime, seconds: int, download_as: str | None = None) -> str:
+        saved = _saved_as(download_as)
+        return sigv4_link("GET", self._url(key), self.region, self.access_key, self.secret_key, start, seconds,
+                          {"response-content-disposition": saved} if saved else None)
+
 
 # ------------------------------------------------------------------------ local, mirror
 
@@ -269,21 +378,41 @@ class LocalStore:
         except FileNotFoundError:
             return None
 
+    async def delete(self, key: str) -> None:
+        (self.root / check_key(key)).unlink(missing_ok=True)
+
+    def upload_links(self, key: str, content_type: str, start: datetime, seconds: int) -> list[Upload]:
+        return []
+
+    def link(self, key: str, start: datetime, seconds: int, download_as: str | None = None) -> None:
+        return None
+
 
 class MirrorStore:
     """Writes to every backend (the upload fails, and the Pi retries it, if one fails) and reads
-    from the first one that has the file."""
+    from the first one that has the file. Links read from the first one that has links."""
 
     def __init__(self, stores: list):
         self.stores = stores
         self.name = "+".join(s.name for s in stores)
 
-    async def put(self, key: str, data: bytes, content_type: str) -> None:
-        results = await asyncio.gather(*(s.put(key, data, content_type) for s in self.stores),
-                                       return_exceptions=True)
+    async def _all(self, *calls) -> None:
+        results = await asyncio.gather(*calls, return_exceptions=True)
         errors = [f"{s.name}: {r}" for s, r in zip(self.stores, results) if isinstance(r, Exception)]
         if errors:
             raise MediaError("; ".join(errors))
+
+    async def put(self, key: str, data: bytes, content_type: str) -> None:
+        await self._all(*(s.put(key, data, content_type) for s in self.stores))
+
+    async def delete(self, key: str) -> None:
+        await self._all(*(s.delete(key) for s in self.stores))
+
+    def upload_links(self, key: str, content_type: str, start: datetime, seconds: int) -> list[Upload]:
+        return [u for s in self.stores for u in s.upload_links(key, content_type, start, seconds)]
+
+    def link(self, key: str, start: datetime, seconds: int, download_as: str | None = None) -> str | None:
+        return next((url for s in self.stores if (url := s.link(key, start, seconds, download_as))), None)
 
     async def get(self, key: str) -> bytes | None:
         error: MediaError | None = None
