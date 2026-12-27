@@ -60,7 +60,9 @@ export type NetSummary = {
 };
 export type NetEvent = { network_id: string; ts: number; severity: Severity; kind: string; message: string; ip: string | null; mac: string | null };
 export type PiAgent = {
-  agent: string; state: string; updated?: string; last_error?: string | null; detail?: string | null; [key: string]: unknown;
+  agent: string; state: string; updated?: string; last_error?: string | null; detail?: string | null;
+  hardware?: { model?: string; id?: string; pixels?: [number, number]; photo?: [number, number]; port?: string; usb?: string; usb_name?: string };
+  [key: string]: unknown;
 };
 export type PiHealth = {
   boot: number | null; temperature: number | null; undervoltage: boolean | null; disk_free_percent: number | null;

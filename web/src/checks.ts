@@ -17,7 +17,7 @@ export type Option = { name: string; value: string; tab: Tab; device?: string };
 export const METRIC = { pm25: "PM2.5", pm10: "PM10" };
 const ORDER: Level[] = ["critical", "high", "medium"];
 /** Where a feature that works is shown. One that does not is explained on the Devices page. */
-const PAGE: Record<FeatureName, Tab> = {
+export const PAGE: Record<FeatureName, Tab> = {
   camera: "Camera", air: "Air", temperature: "Temperature", network: "Network", microphones: "Microphones",
   ledstrip: "Alerts",
 };
