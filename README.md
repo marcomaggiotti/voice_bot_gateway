@@ -41,9 +41,12 @@ pages open with it too if that device has their sensor. **All cameras** shows th
   whatever `AIR_DEVICE_ID` is, and stays on the list when it goes silent. Its tabs lead to the pages about its sensors and to
   the pages that the device describes itself, such as Alerts and Agents. Below: when the devices were
   offline or a part did not work. See [Devices and their options](#devices-and-their-options).
-- **Sensors:** every sensor of every device in one view. Each opens its own page: ID, model, how it is connected, how it
-  is set up and doing, and its specification (`web/src/specs.ts`, by the model that the device reports). The options of a
-  device lead there too. The pages about one kind of sensor are in the bar at the top.
+- **Sensors:** every sensor of every device in one column. The title is its ID; then come its brand, specification, the
+  device it is linked to and the data it delivers. A sensor that reports no ID asks for one. **Edit** changes ID, brand and
+  model; what is left empty is again what the sensor reports. This is kept in the list of devices and only for the
+  dashboard: the Pi still recognises its air sensor by the ID that this has itself. Each sensor opens its own page: how it is
+  connected, set up and doing, and its specification (`web/src/specs.ts`, by the model). The options of a device lead
+  there too. The pages about one kind of sensor are in the bar at the top.
 - **Activity:** what Drago's radio is playing, its music style and the colours the LED strip fades
   through (with a preview). Request counts, errors, answer times and OpenAI token use. Every question
   the bot received, with the agent that answered, the answer, timings, web searches, and each tool
@@ -53,13 +56,14 @@ pages open with it too if that device has their sensor. **All cameras** shows th
   31 days), the current values with their European AQI band, and a µg/m³ filter: the readings
   within a range (e.g. PM2.5 above 25), how many and for how long. Below: the PM2.5 / PM10 alarm
   thresholds and the list of alarms, the problems of the sensor (unplugged, swapped, silent), the
-  Pi's status (each agent: air sensor, camera, network sentinel) and the data collection frequency.
+  Pi's status (each agent: air sensor, camera, network sentinel) and the data collection frequency. The
+  [air agent](#the-alerts-agent) answers questions about the readings and compares them with the weather outside.
 - **Temperature:** a sentinel's temperature sensor over 24 h, 7 or 30 days, with the lowest, highest
   and average value, and the humidity and air pressure if the sensor measures them.
 - **Alerts:** everything that raised an alert at home, from all devices in one list: movements with their
   photo, air alarms, trouble with an air sensor, devices that were offline or partly not working, and
   what the network monitor found (medium and above). An [agent](#the-alerts-agent) reports on the period
-  and answers questions. Below, for each camera: movement alerts on or off, how much of the picture must
+  and answers questions; for an air alarm it asks the air agent, and that the weather agent. Below, for each camera: movement alerts on or off, how much of the picture must
   move (with how many of the last pictures reach that), the pause between alerts and the sensitivity;
   the alarm lights (whether, how long and when they flash, a 10-second test, and a warning when no LED
   strip is connected). Changes are saved as they are made.
@@ -410,6 +414,7 @@ The `/v1/admin/*` endpoints used by the dashboard accept only `ADMIN_API_KEY`.
 | GET | `/v1/air?hours=24` | none | PM2.5 / PM10 from Cosmos DB: `latest`, `summary`, `points`. `start`/`end` (unix time) instead of `hours`; `metric=pm25\|pm10&min=&max=` adds `filter`: the readings in that µg/m³ range, their count and duration |
 | GET | `/air` | none | the air quality chart page |
 | PUT | `/v1/devices/<name>/status` | `{"health": {...}, "agents": [{"agent": "microphones", "state": "running"}], "strip": "drago"}` | a device's own report, every minute, and every five with a `view`: a copy of its [own pages](#one-template-for-all-devices). Sentinels write both to Cosmos DB instead |
+| PUT | `/v1/admin/devices/<name>/sensors/<option>` | `{"id": "CAM-01", "brand": "...", "model": "..."}` | what you call a sensor of it; what is empty is what the sensor reports (admin key) |
 | POST | `/v1/admin/devices/<name>/check` | none | asks a sentinel to report now, which gives a newer `reported` in the list below; `asked` is false for a device that cannot be asked (admin key) |
 | GET | `/v1/admin/devices` | none | every device: whether it is online, its health and programs, `features` (its options) and `problems` (admin key) |
 | POST | `/v1/admin/devices` | `{"name": "attic_pi", "features": ["camera", "temperature"], "watch": true}` | adds a device. Like the next one, it returns the new list (admin key) |
@@ -424,6 +429,7 @@ The `/v1/admin/*` endpoints used by the dashboard accept only `ADMIN_API_KEY`.
 | GET | `/v1/admin/alerts?days=7` | none | all alerts of all devices, newest first (`&kind=movement`, `air`, `sensor`, `device` or `network`; pages with `&limit=&offset=`), the `counts` of each kind, and the agent's last `report` with `stale` (admin key) |
 | POST | `/v1/admin/alerts/report` | `{"days": 7, "tz": "Europe/Zurich"}` | the agent reports, if something happened since the last report or with `"again": true` (admin key) |
 | POST | `/v1/admin/alerts/ask` | `{"text": "..."}` | a question to the alerts agent (admin key) |
+| POST | `/v1/admin/air/ask?device=<name>` | `{"text": "..."}` | the air agent's `answer`, and in `talk` what the agents asked each other (admin key) |
 | GET | `/v1/admin/sentinel/pictures?hours=168` | none | all pictures of the camera, newest first, each with its `tag`: `movement`, `air` or `sensor` (`&tag=` for one of them), and the `counts` of each. A movement whose clip is in the media storage has a signed `clip_url` and `clip_download_url`. The rest as the next one (admin key) |
 | GET | `/v1/admin/sentinel/alerts?hours=168` | none | movement alerts, newest first, with signed `thumb_url` / `image_url`, and their `total`. `start`/`end` (unix time) instead of `hours`; `limit` and `offset` for pages (admin key) |
 | GET | `/v1/admin/sentinel/alarms?days=30` | none | PM2.5 / PM10 alarms: start, end, peak (admin key) |
@@ -464,17 +470,31 @@ The voice assistant's microphones are an example: `web/src/Microphones.tsx` and
 
 ## The alerts agent
 
-`app/alert_agent.py` is made with [LangChain](https://docs.langchain.com) (`create_agent`), and uses `OPENAI_API_KEY`,
-`AGENT_MODEL` and `REASONING_EFFORT` like the other agents. It has four tools: find alerts, count them (by kind, device,
-level, day, weekday or hour), the fine dust around an alert, and the devices with their alert settings. All
-of them only read, so it can suggest a setting but not change one.
+Three agents made with [LangChain](https://docs.langchain.com) (`create_agent`) talk to each other. Each has tools of its own, which only
+read, so they can suggest a setting but not change one:
 
-- **Its report** is written when the page is opened and something happened since the last one, or with
-  **Look again**; never by itself in the background. It is kept in memory until the gateway restarts.
-- **What goes to OpenAI:** the alerts as text and the readings. No photos, no links, no IP or MAC addresses, and
+| Agent | Asked by | What it does |
+|---|---|---|
+| Alerts agent (`app/alert_agent.py`) | you, on the Alerts page | finds and counts alerts, looks at the devices, and asks the air agent about the air |
+| Air agent (`app/air_agents.py`) | the alerts agent, or you on the Air page | reads the air sensors, asks the weather agent about the same time, and compares |
+| Weather agent (`app/air_agents.py`) | the air agent | reads temperature, wind, rain, humidity, pressure and the fine dust outside |
+
+They ask in words and answer in words. The weather agent also attaches the hours that it read, and the comparison is computed from them, not
+estimated by the model (`app/tools/outdoors.py`): the averages inside and outside, their ratio, the correlation of the PM2.5 inside with each
+value outside (from 12 hours on), and the weather in the hours with the most dust. Under each answer, **What the agents said to each
+other** shows their questions and answers. All three run in the gateway (`app/langchain_agents.py` has what they share).
+
+- **The weather** is that of your home town (**Settings**, or `BOT_HOME_LOCATION`), from [Open-Meteo](https://open-meteo.com/) and, for the fine dust, CAMS:
+  91 days back and 6 ahead, without a key. It is calculated by weather models, not measured at your house. Open-Meteo limits the requests of an
+  IP address, and those of Render are shared: if it refuses, the agents say so and answer from the sensor alone.
+- **Their model** is that of the other agents (`OPENAI_API_KEY`, `AGENT_MODEL`, `REASONING_EFFORT`). A question that goes through all three
+  takes about seven calls of it, so it takes longer and costs more than one about the alerts alone.
+- **The report** is written when the page is opened and something happened since the last one, or with
+  **Look again**; never by itself in the background. It is kept in memory until the gateway restarts. With an air alarm in the period, it asks the air agent.
+- **What goes to OpenAI:** the alerts as text, the readings and the weather. No photos, no links, no IP or MAC addresses, not the home town, and
   none of the network monitor's messages, which can have names of devices.
-- Each run is on the Activity page, with the tools it used and its tokens. Without `OPENAI_API_KEY`, or when
-  OpenAI does not answer, the list and the settings work as usual.
+- Each run is on the Activity page, with the tools that all of them used and their tokens. Without `OPENAI_API_KEY`, or when
+  OpenAI does not answer, the pages work as usual.
 
 ## Adding an agent
 

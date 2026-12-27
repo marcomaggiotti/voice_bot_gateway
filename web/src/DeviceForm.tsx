@@ -13,7 +13,7 @@ const NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 type Reload = { reload: () => Promise<void> };
 
 /** Sends a change; one at a time, and says why it failed. */
-function useSave({ onAuthError }: Access) {
+export function useSave({ onAuthError }: Access) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const running = useRef(false);

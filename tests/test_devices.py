@@ -317,6 +317,41 @@ def test_changing_and_removing_a_device(home):
     assert listing(c)[1]["hall_pi"]["watch"], "switched on again: it is back"
 
 
+def test_the_user_says_which_sensor_it_is(home):
+    c, backend, now = home
+
+    def identify(name, option, status=200, **body):
+        r = c.put(f"/v1/admin/devices/{name}/sensors/{option}", json=body, headers=ADMIN)
+        assert r.status_code == status, r.text
+        return {d["name"]: d["identities"] for d in r.json()["devices"]}[name] if status == 200 else r.json()["detail"]
+
+    add(c, "attic", "camera", "air")
+    add(c, "cellar", "camera")
+    backend.docs["a"] = pi("hall_pi", NOW, {"agent": "air", "state": "running", "sensor_id": "A1B2"})
+    assert listing(c)[1]["hall_pi"]["identities"] == {}
+    sent = {name for name in backend.docs if name.endswith("-cmd-settings")}
+    assert identify("attic", "camera", id=" CAM-01 ", brand="OmniVision") == {"camera": {"id": "CAM-01", "brand": "OmniVision"}}
+    assert identify("hall_pi", "air", id="kitchen dust") == {"air": {"id": "kitchen dust"}}
+    assert {name for name in backend.docs if name.endswith("-cmd-settings")} == sent, "the Pi keeps the ID that it trusts"
+    assert "the camera of attic" in identify("cellar", "camera", 409, id="cam-01")
+    assert identify("cellar", "camera", brand="OmniVision") == {"camera": {"brand": "OmniVision"}}, "only the ID is one of a kind"
+    assert identify("attic", "camera", id="CAM-01", model="OV5647") == {"camera": {"id": "CAM-01", "model": "OV5647"}}, "saved again"
+    identify("attic", "microphones", 409, id="x")
+    identify("nobody", "camera", 404, id="x")
+    identify("attic", "toaster", 422, id="x")
+    identify("attic", "camera", 422, id="x" * 65)
+    identify("attic", "camera", 422, id="a\nb")
+    assert c.put("/v1/admin/devices/attic/sensors/camera", json={"id": "x"}).status_code == 401
+
+    restart(c, now)
+    assert listing(c)[1]["attic"]["identities"] == {"camera": {"id": "CAM-01", "model": "OV5647"}}
+    backend.writable = False
+    identify("attic", "camera", 502, id="other")
+    backend.writable = True
+    assert listing(c)[1]["attic"]["identities"]["camera"]["id"] == "CAM-01"
+    assert identify("attic", "camera") == {}, "empty: what the sensor reports itself"
+
+
 def test_an_option_that_there_is_no_longer(home):
     """The Pioreactor had one. A device that was added with it is still there, and can get others."""
     c, backend, now = home

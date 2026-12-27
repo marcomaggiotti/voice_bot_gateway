@@ -61,7 +61,7 @@ export type NetSummary = {
 export type NetEvent = { network_id: string; ts: number; severity: Severity; kind: string; message: string; ip: string | null; mac: string | null };
 export type PiAgent = {
   agent: string; state: string; updated?: string; last_error?: string | null; detail?: string | null;
-  hardware?: { model?: string; id?: string; pixels?: [number, number]; photo?: [number, number]; port?: string; usb?: string; usb_name?: string };
+  hardware?: { model?: string; id?: string; address?: string; pixels?: [number, number]; photo?: [number, number]; port?: string; usb?: string; usb_name?: string };
   [key: string]: unknown;
 };
 export type PiHealth = {
@@ -106,9 +106,11 @@ export type HomeAlert = {
 type ReportLevel = "good" | "medium" | "high" | "critical";
 /** What the agent wrote. `stale`: something happened since. */
 export type AlertReport = {
-  headline: string; level: ReportLevel; summary: string; advice: string[]; at: number; stale: boolean;
+  headline: string; level: ReportLevel; summary: string; advice: string[]; at: number; stale: boolean; talk?: AgentMessage[];
   findings: { title: string; text: string; level: ReportLevel; alerts: HomeAlert[] }[];
 };
+/** What one agent asked another, in the order in which they talked. */
+export type AgentMessage = { from: string; to: string; question: string; answer: string | null; error: string | null };
 export type AlertPage = {
   alerts: HomeAlert[]; total: number; active: number; counts: Record<AlertKind, number>; report: AlertReport | null; agent: boolean;
 };
@@ -155,7 +157,10 @@ export type Device = {
   health: PiHealth | null; agents: PiAgent[]; settings?: Partial<PiSettings> | null;
   collection?: { publish_seconds: number; working_period_min: number } | null;
   strip?: { name: string; seen: string; away: boolean };
+  identities?: Partial<Record<FeatureName, Identity>>; // what the user entered
 };
+/** Which sensor it is. */
+export type Identity = { id?: string; brand?: string; model?: string };
 export type DeviceList = {
   air_device_id: string; cosmos_endpoint?: string; error: string | null;
   list_error?: string | null; // why the list of devices itself cannot be kept

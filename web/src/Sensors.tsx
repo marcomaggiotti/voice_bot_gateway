@@ -1,25 +1,27 @@
-// Every sensor of every device in one view, and a page about each: what it is, its ID, how it is set up and doing.
-import { ReactNode } from "react";
+// Every sensor of every device in one column, by its ID, and a page about each: what it is, how it is set up and doing.
+// The user can enter the ID, brand and model of a sensor that does not report them, or replace what it reports.
+import { FormEvent, ReactNode, useId, useState } from "react";
 import { Access, ViewProps, href } from "./App";
-import type { Air, Device, PiAgent } from "./api";
+import { Air, Device, Identity, PiAgent, call } from "./api";
 import { PAGE, sentence } from "./checks";
-import { noteOf } from "./DeviceForm";
+import { noteOf, useSave } from "./DeviceForm";
 import Icon from "./Icon";
 import { ago, usePoll } from "./hooks";
 import { FEATURES, FEATURE_NAMES, FeatureName, NEW_DEVICE, Sensor, isFeature } from "./sensors";
-import { specOf } from "./specs";
+import { knownModels, specOf } from "./specs";
 
 const agentOf = (d: Device, f: FeatureName): PiAgent | undefined => d.agents.find((a) => a.agent === (f === "network" ? "net" : f));
 const has = (value: unknown) => value != null && value !== "" && value !== false;
 const when = (iso: unknown) => (typeof iso === "string" && iso ? ago(iso) : null);
 type Fact = [string, ReactNode];
+type Reload = { reload: () => unknown };
 
-export default function Sensors({ session, onAuthError, devices: { data, error }, device: name, page }: ViewProps) {
+export default function Sensors({ session, onAuthError, devices: { data, error, reload }, device: name, page }: ViewProps) {
   const device = data?.devices.find((d) => d.name === name);
   if (name && page) {
     if (!data) return <p className={error ? "error" : "muted"}>{error ?? "Loading…"}</p>;
     if (device && isFeature(page) && (device.features.includes(page) || device.sensors.includes(page as Sensor))) {
-      return <One key={`${name}/${page}`} session={session} onAuthError={onAuthError} device={device} feature={page} />;
+      return <One key={`${name}/${page}`} session={session} onAuthError={onAuthError} device={device} feature={page} reload={reload} />;
     }
     return <section className="card"><p className="muted">{name} has no such sensor (any more). <a href={href("Sensors")}>All sensors</a></p></section>;
   }
@@ -29,13 +31,13 @@ export default function Sensors({ session, onAuthError, devices: { data, error }
   const free = kinds.filter((f) => !found.some((x) => x.f === f));
   return (
     <div className="stack">
-      <section className="card">
+      <section className="sensors-title">
         <h2>All sensors <span className="muted small">{data ? found.length : error ? "" : "loading…"}</span></h2>
         {error && <p className="error">{error}</p>}
         {data?.error && <p className="error small">{data.error}</p>}
         {data && !found.length && <p className="muted">No device has a sensor yet. <a href={href("Devices", NEW_DEVICE)}>Add a device</a></p>}
-        <div className="feature-options">{found.map(({ f, d }) => <SensorCard key={`${d.name}/${f}`} device={d} feature={f} />)}</div>
-      </section>
+        </section>
+      {found.map(({ f, d }) => <SensorCard key={`${d.name}/${f}`} session={session} onAuthError={onAuthError} device={d} feature={f} reload={reload} />)}
       {data && found.length > 0 && free.length > 0 && (
         <section className="card">
           <h2>Not in use</h2>
@@ -54,32 +56,146 @@ export default function Sensors({ session, onAuthError, devices: { data, error }
   );
 }
 
-function SensorCard({ device: d, feature: f }: { device: Device; feature: Sensor }) {
-  const note = noteOf(d, f, true), agent = agentOf(d, f), { model } = specOf(f, agent), id = idOf(agent);
+/** What is known of a sensor: what the user entered, or else what it reports itself. */
+function identityOf(d: Device, f: FeatureName) {
+  const agent = agentOf(d, f), entered: Identity = d.identities?.[f] ?? {}, spec = specOf(f, agent, entered.model);
+  const reported = agent?.sensor_id ?? agent?.hardware?.id, reportedId = reported ? String(reported) : undefined;
+  return { agent, entered, spec, reportedId, id: entered.id ?? reportedId, brand: entered.brand ?? spec.brand, model: entered.model ?? spec.model };
+}
+
+function SensorCard({ device: d, feature: f, reload, ...access }: Access & Reload & { device: Device; feature: Sensor }) {
+  const { agent, spec, id, reportedId, brand, model } = identityOf(d, f);
+  const [editing, setEditing] = useState(false);
+  const note = noteOf(d, f, true), page = href("Sensors", d.name, f);
+  const form = { ...access, device: d, feature: f, reload };
   return (
-    <a className="feature-option sensor-card" href={href("Sensors", d.name, f)}>
-      <span className="feature-icon"><Icon name={FEATURES[f].icon} /></span>
-      <span className="feature-option-text">
-        <strong>{FEATURES[f].name}</strong>
-        <span className="small">{d.name}</span>
-        {(model || id) && <span className="muted small">{[model, id && id.length < 20 && `ID ${id}`].filter(Boolean).join(" · ")}</span>}
-        <span className={`badge sev ${note.cls}`}>{note.text}</span>
-      </span>
-    </a>
+    <article className="card sensor-card" aria-label={`${id ?? "No ID"}: ${FEATURES[f].name} of ${d.name}`}>
+      <div className="sensor-head">
+        <span className="feature-icon"><Icon name={FEATURES[f].icon} /></span>
+        <div>
+          <h3>{id ? <a href={page}>{id}</a> : "No ID yet"} <span className={`badge sev ${note.cls}`}>{note.text}</span></h3>
+          <p className="muted small">{FEATURES[f].name}{id && reportedId && id !== reportedId && ` · its own ID is ${reportedId}`}</p>
+        </div>
+        {!editing && <button type="button" className="ghost small" onClick={() => setEditing(true)}>Edit</button>}
+      </div>
+      {editing ? <IdentityForm {...form} onDone={() => setEditing(false)} /> : !id && <AskId {...form} />}
+      <Facts facts={[
+        ["Brand", <>{brand ?? "Not known"}{model && <span className="muted small"> {model}</span>}</>],
+        ["Specification", <>{spec.brief ?? "Not known"} <a className="small" href={page}>Details</a></>],
+        ["Device linked", <a href={href("Devices", d.name)}>{d.name}</a>],
+        ["Data available", <DataAvailable {...access} device={d} feature={f} agent={agent} />],
+      ]} />
+      {!model && f !== "network" && !editing && (
+        <p className="muted small">This {FEATURES[f].name.toLowerCase()} does not report its model. Press Edit to enter it.</p>
+      )}
+    </article>
   );
 }
 
-/** The one that the sensor itself has, not one that we gave it. */
-function idOf(a: PiAgent | undefined): string | null {
-  const id = a?.sensor_id ?? a?.hardware?.id;
-  return id ? String(id) : null;
+const DATA: Record<Sensor, string> = {
+  air: "PM2.5 and PM10", camera: "Live view, pictures and clips", temperature: "Temperature", network: "Devices on the network and their risks",
+  microphones: "Loudness, commands and sound alerts",
+};
+
+/** What the sensor delivers, with the latest of it, and the page that shows it. */
+function DataAvailable({ device: d, feature: f, agent: a, ...access }: Access & { device: Device; feature: Sensor; agent: PiAgent | undefined }) {
+  const latest = (a?.latest ?? {}) as Climate;
+  const kinds = f === "temperature" ? ["Temperature", latest.humidity != null && "humidity", latest.pressure != null && "air pressure"].filter(Boolean).join(", ") : DATA[f];
+  return (
+    <>
+      <a href={href(PAGE[f], d.name)}>{kinds}</a>
+      <span className="muted small latest">{f === "air" ? <LastAir {...access} device={d} /> : latestOf(f, a) ?? "nothing reported yet"}</span>
+    </>
+  );
+}
+
+type Climate = { temperature?: number; humidity?: number; pressure?: number };
+
+function latestOf(f: Sensor, a: PiAgent | undefined): string | null {
+  const latest = (a?.latest ?? {}) as Climate;
+  switch (f) {
+    case "camera": return a?.last_motion ? `last movement ${when(a.last_motion)}` : a?.last_capture ? `last picture ${when(a.last_capture)}` : null;
+    case "temperature": return latest.temperature != null ? `${latest.temperature.toFixed(1)} °C` : null;
+    case "network": return a?.devices != null ? `${a.devices} devices found` : null;
+    case "microphones": return a?.detail ?? null;
+    default: return null;
+  }
+}
+
+function LastAir({ session, onAuthError, device }: Access & { device: Device }) {
+  const { data, error } = useAir({ session, onAuthError }, device);
+  if (!data) return error ? "could not be read" : "loading…";
+  const latest = data.latest;
+  return latest ? `${latest.pm25} and ${latest.pm10} µg/m³, ${ago(new Date(latest.ts * 1000).toISOString())}` : "none in the last 24 h";
+}
+
+const useAir = ({ session, onAuthError }: Access, d: Device) =>
+  usePoll<Air>(session, `/v1/air?hours=24&device=${encodeURIComponent(d.name)}`, 60_000, onAuthError);
+
+// ------------------------------------------------------------------------------ which sensor it is
+
+type FormProps = Access & Reload & { device: Device; feature: FeatureName };
+
+function useIdentity({ device: d, feature: f, reload, ...access }: FormProps, onDone?: () => void) {
+  const { busy, error, save } = useSave(access);
+  const store = (identity: Identity) => save(async () => {
+    await call(access.session, `/v1/admin/devices/${encodeURIComponent(d.name)}/sensors/${f}`, { method: "PUT", body: JSON.stringify(identity) });
+    await reload();
+    onDone?.();
+  });
+  return { busy, error, store };
+}
+
+/** For a sensor that has none: only the question. */
+function AskId(props: FormProps) {
+  const { busy, error, store } = useIdentity(props);
+  const [id, setId] = useState("");
+  const entered = props.device.identities?.[props.feature];
+  const submit = (e: FormEvent) => { e.preventDefault(); void store({ ...entered, id: id.trim() }); };
+  return (
+    <form className="ask-id" onSubmit={submit}>
+      <label>Which ID does this sensor have?
+        <span className="row">
+          <input value={id} onChange={(e) => setId(e.target.value)} maxLength={64} placeholder={`${props.feature}-01`} autoComplete="off" spellCheck={false} />
+          <button type="submit" disabled={busy || !id.trim()}>{busy ? "Saving…" : "Save"}</button>
+        </span>
+      </label>
+      <p className="muted small">It does not report one. Use the number printed on it, or any name you like.</p>
+      {error && <p className="error small" role="alert">{error}</p>}
+    </form>
+  );
+}
+
+function IdentityForm({ onDone, ...props }: FormProps & { onDone: () => void }) {
+  const { device: d, feature: f } = props, { entered, reportedId, agent } = identityOf(d, f), own = specOf(f, agent);
+  const { busy, error, store } = useIdentity(props, onDone);
+  const [values, setValues] = useState({ id: entered.id ?? "", brand: entered.brand ?? "", model: entered.model ?? "" });
+  const models = useId();
+  const field = (key: keyof Identity, label: string, reported?: string) => (
+    <label>{label}
+      <input value={values[key]} onChange={(e) => setValues({ ...values, [key]: e.target.value })} maxLength={64} placeholder={reported}
+             autoFocus={key === "id"} autoComplete="off" spellCheck={false} list={key === "model" ? models : undefined} />
+      {reported && <span className="muted small">Leave it empty to use {reported}</span>}
+    </label>
+  );
+  return (
+    <form className="identity" onSubmit={(e) => { e.preventDefault(); void store(values); }}>
+      <div className="identity-fields">{field("id", "ID", reportedId)}{field("brand", "Brand", own.brand)}{field("model", "Model", own.model)}</div>
+      <datalist id={models}>{knownModels(f).map((m) => <option key={m} value={m} />)}</datalist>
+      {f === "air" && reportedId && <p className="muted small">This is for the dashboard. The Pi goes on checking that the sensor is the one with its own ID, {reportedId}.</p>}
+      {error && <p className="error small" role="alert">{error}</p>}
+      <div className="row"><button type="submit" disabled={busy}>{busy ? "Saving…" : "Save"}</button>
+        <button type="button" className="ghost" disabled={busy} onClick={onDone}>Cancel</button></div>
+    </form>
+  );
 }
 
 // ------------------------------------------------------------------------------ one sensor
 
-function One({ device: d, feature: f, ...access }: Access & { device: Device; feature: FeatureName }) {
+function One({ device: d, feature: f, reload, ...access }: Access & Reload & { device: Device; feature: FeatureName }) {
   const { name, icon, what, software } = FEATURES[f];
-  const agent = agentOf(d, f), note = noteOf(d, f, d.features.includes(f)), spec = specOf(f, agent);
+  const { agent, spec, id, reportedId, brand, model } = identityOf(d, f), note = noteOf(d, f, d.features.includes(f));
+  const [editing, setEditing] = useState(false);
   const problem = d.problems.find((p) => p.part === f && p.kind === "fault");
   // Only a sentinel of the newest version tells these.
   const old = software === "sentinel" && f !== "network" && d.ts != null && agent != null && agent.state === "running" && !agent.hardware;
@@ -91,19 +207,21 @@ function One({ device: d, feature: f, ...access }: Access & { device: Device; fe
       <section className="card">
         <div className="sensor-head">
           <span className="feature-icon"><Icon name={icon} /></span>
-          <div><h2>{name} <span className={`badge sev ${note.cls}`}>{note.text}</span></h2><p className="muted small">{what}</p></div>
+          <div><h2>{id ?? name} <span className={`badge sev ${note.cls}`}>{note.text}</span></h2><p className="muted small">{id ? `${name}: ${what}` : what}</p></div>
+          {!editing && d.features.includes(f) && <button type="button" className="ghost" onClick={() => setEditing(true)}>Edit</button>}
           <a className="button ghost" href={href(PAGE[f], d.name)}>{f === "ledstrip" ? "Alarm lights" : `Open ${PAGE[f]}`}</a>
         </div>
+        {editing && <IdentityForm {...access} device={d} feature={f} reload={reload} onDone={() => setEditing(false)} />}
         {problem && <p className="notice">{sentence(problem.text)}</p>}
         <Facts facts={[
-          ["Sensor ID", idOf(agent) ?? (f === "network" ? null : old && f !== "air" ? "not reported yet" : "none reported")],
-          ["Model", spec.model ?? (old ? "not reported yet" : null)],
+          ["ID", id ?? "none yet"], ["Its own ID", id !== reportedId ? reportedId : null],
+          ["Brand", brand], ["Model", model ?? (f === "network" || f === "ledstrip" ? null : "not known")],
           ["Device", <a href={href("Devices", d.name)}>{d.name}</a>],
           ["Connected by", connection(agent) ?? spec.connection],
           ["Raspberry Pi", d.health?.model ?? null],
           ["Its program reported", when(agent?.updated) ?? (d.reported ? ago(new Date(d.reported * 1000).toISOString()) : null)],
         ]} />
-        {f === "air" && idOf(agent) && <p className="muted small">The Pi trusts only the sensor with this ID, and tells you when a different one is plugged in.</p>}
+        {f === "air" && reportedId && <p className="muted small">The Pi trusts only the sensor whose own ID is {reportedId}, and tells you when a different one is plugged in.</p>}
         {old && <p className="muted small">Update the program on this Pi to see {f === "air" ? "its USB adapter" : "more about it"} here: <code>cd ~/sentinel_sensor_gear && git pull && sudo ./deploy/install.sh</code></p>}
       </section>
       <section className="card">
@@ -114,8 +232,8 @@ function One({ device: d, feature: f, ...access }: Access & { device: Device; fe
       </section>
       <section className="card">
         <h2>Specification</h2>
-        <Facts facts={spec.facts} empty={old ? "Shown once the Pi reports the model." : "The model is not known, so there is no data sheet to show."} />
-        {spec.facts.length > 0 && spec.source && <p className="muted small">{spec.source}</p>}
+        <Facts facts={spec.facts} empty={model ? "There is no data sheet for this model here." : "Shown once the model is known: press Edit to enter it."} />
+        {f !== "network" && f !== "ledstrip" && spec.facts.length > 0 && <p className="muted small">Typical values of this model, not measured on yours.</p>}
       </section>
     </div>
   );
@@ -130,6 +248,7 @@ function Facts({ facts, empty }: { facts: Fact[]; empty?: string }) {
 function connection(a: PiAgent | undefined): string | null {
   const { port, usb, usb_name } = a?.hardware ?? {};
   const at = port ?? (a?.agent === "air" && typeof a.sensor === "string" ? a.sensor.match(/^open on (.+)/)?.[1] : null);
+  if (a?.hardware?.address) return `Camera cable, ${a.hardware.address}`;
   if (!at) return null;
   return `USB, ${at}${usb ? ` (${[usb_name, usb].filter(Boolean).join(", ")})` : ""}`;
 }
@@ -153,7 +272,7 @@ function now(d: Device, f: FeatureName, a: PiAgent | undefined): Fact[] {
       ["Last picture", when(a?.last_capture)], ["Last movement", when(a?.last_motion)],
     ];
     case "temperature": {
-      const latest = (a?.latest ?? {}) as { temperature?: number; humidity?: number; pressure?: number };
+      const latest = (a?.latest ?? {}) as Climate;
       return [
         ["Temperature", latest.temperature != null ? `${latest.temperature.toFixed(1)} °C` : null],
         ["Humidity", latest.humidity != null ? `${Math.round(latest.humidity)}%` : null],
@@ -174,8 +293,7 @@ function now(d: Device, f: FeatureName, a: PiAgent | undefined): Fact[] {
 }
 
 function LatestAir({ session, onAuthError, device }: Access & { device: Device }) {
-  const { data } = usePoll<Air>(session, `/v1/air?hours=24&device=${encodeURIComponent(device.name)}`, 60_000, onAuthError);
-  const latest = data?.latest;
+  const latest = useAir({ session, onAuthError }, device).data?.latest;
   if (!latest) return null;
   return <Facts facts={[["PM2.5", `${latest.pm25} µg/m³`], ["PM10", `${latest.pm10} µg/m³`], ["Measured", ago(new Date(latest.ts * 1000).toISOString())]]} />;
 }

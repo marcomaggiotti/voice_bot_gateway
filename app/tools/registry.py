@@ -7,13 +7,15 @@ device that goes silent is missing, not forgotten, also after the gateway restar
 One document holds the list, in a partition that no device can have (names never start with a dot):
   {"id": "device-registry", "type": "device_registry", "ttl": -1, "removed": {"old_pi": 1766000000},
    "devices": {"hall": {"added": 1766000000, "by": "user", "features": ["camera", "air"],
-                        "chosen": true, "chosen_at": 1766000000.5, "watch": true, "strip": null}}}
+                        "chosen": true, "chosen_at": 1766000000.5, "watch": true, "strip": null,
+                        "identities": {"camera": {"id": "CAM-01", "brand": "...", "model": "..."}}}}}
   by        "user", or "device": the gateway heard from it first
   features  what it should have; once the user chose them (`chosen`), reports no longer add any
   chosen_at when the options of its sentinel were chosen last, here or on the Pi's own page: the last
             choice counts (devices.py). Null when nobody chose, or that is not known
   watch     say so when the device or one of its features stops working (pi_watch.py)
   strip     the name its LED strip asks for the alarm lights with
+  identities  what the user says about its sensors; what is missing there, the sensor may report itself
 """
 
 from __future__ import annotations
@@ -145,6 +147,15 @@ class Registry:
             entry.update(features=in_order(features), chosen=True, chosen_at=at or entry.get("chosen_at"))
         if watch is not None:
             entry["watch"] = watch
+        self._changed = True
+
+    def identify(self, name: str, feature: str, identity: dict[str, str]) -> None:
+        """`identity`: "id", "brand" and "model", those that the user filled in. It is only for the dashboard: the Pi
+        goes on recognising its air sensor by the ID that this has itself."""
+        identities = self.devices[name].setdefault("identities", {})
+        identities.pop(feature, None)
+        if identity:
+            identities[feature] = identity
         self._changed = True
 
     def remove(self, name: str) -> None:
