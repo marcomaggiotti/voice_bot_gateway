@@ -1,0 +1,9 @@
+{
+ "source": "d4a0db90d59bca2f725dbb817a6f65df6cbc9a84d88f11af921e35ebe9c6da6b",
+ "files": {
+  "__init__.py": "ac461e784193e1dad6f08f88a18e9040e9b14bd6dbd3cba9ae336ad2c3a4a6b4",
+  "static/index.html": "28fc0e74723886e1c99069a93595c91a32ff8716f92c12b77594992f6521a3f6",
+  "static/kit.css": "a499e3d392751ef7373e7c5488d5b1af7f200888afdbf04f237fa9807c577612",
+  "static/kit.js": "120cfcb3f6e502699c52006b3efcfb77a4deb82f144b7f9cc352eb1b1fb2c827"
+ }
+}

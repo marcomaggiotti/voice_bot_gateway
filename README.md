@@ -22,6 +22,9 @@ Raspberry Pi ◀──wav── text-to-speech (OpenAI)
 `web/` is a React app, deployed by the same Blueprint as the static site `voice-bot-dashboard`.
 It asks for the gateway URL and the `ADMIN_API_KEY` when it opens, and keeps them only for that browser tab.
 
+The menu, the frame and the colours are those of the [device kit](#one-template-for-all-devices), which also draws the pages that the
+Pis show at home.
+
 Camera, Air, Temperature, Network, Pioreactor and Microphones show one device at a time, chosen at the top of the page
 among the devices that have that sensor. The choice is part of the page's address (`#camera/sentinel-pi`), and the other
 pages open with it too if that device has their sensor.
@@ -35,7 +38,8 @@ pages open with it too if that device has their sensor.
 - **Devices:** the Raspberry Pis at home and the options of each. Choose one to see its status: last
   report, temperature, power, disk, memory, Wi-Fi, address, readings waiting to upload, each program,
   and what does not work, with the command that shows why. A Pi that reports is listed by itself,
-  whatever `AIR_DEVICE_ID` is, and stays on the list when it goes silent. Below: when the devices were
+  whatever `AIR_DEVICE_ID` is, and stays on the list when it goes silent. Its tabs lead to the pages about its sensors and to
+  the pages that the device describes itself, such as Alerts and Agents. Below: when the devices were
   offline or a part did not work. See [Devices and their options](#devices-and-their-options).
 - **Activity:** what Drago's radio is playing, its music style and the colours the LED strip fades
   through (with a preview). Request counts, errors, answer times and OpenAI token use. Every question
@@ -151,6 +155,72 @@ own software, which stays as it is, and reads from it.
 One Pi can have both programs. The list is kept in Cosmos DB, so it survives a restart of the gateway.
 A device stays on it until you remove it, which is possible once it no longer reports. Its readings and
 pictures stay stored.
+
+## One template for all devices
+
+Every Pi has a small page of its own for the home network, and all of them look and work alike. The template is the
+**device kit**, in two halves:
+
+- `web/src/kit`, in React: the menu, the frame, the cards and the charts. This dashboard uses it too.
+- `app/devicekit`, a folder that every device gets a copy of: the kit, built (about 55 KB to download, no build step on
+  the Pi), and `__init__.py`, with which the device describes its pages in Python. Its text at the top lists the cards.
+
+The kit knows nothing about sensors. A device says "a tile, 41 %, too dry", and the kit draws it. So a new sensor needs a
+few lines of Python on the device, and nothing here or in the kit.
+
+**Here, away from home.** The gateway can't reach the Pis. So each sends a copy of some of its pages every five minutes, and
+they appear as tabs of the device on the Devices page. Only pages and cards marked `share=True` leave the device: buttons,
+pictures and links into the home are taken out, and settings are shown as text.
+
+**After a change in the kit**, build it and copy it to the devices. A test in each repo fails if a copy was changed by hand
+or, here, if it is out of date:
+
+```bash
+cd web && npm install && npm run kit -- ../../sentinel_sensor_gear/sentinel ../../drago_bot/dashboard
+```
+
+**A new device** gets a copy of the folder `app/devicekit` next to its own program. This is a complete one:
+
+```python
+import json
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from devicekit import asset, card, menu, page
+
+
+def soil():
+    moisture = 41  # read your sensor here
+    badge = {"text": "Too dry", "tone": "warning"} if moisture < 45 else {"text": "Fine", "tone": "good"}
+    return page([card("tiles", "Now", share=True, items=[{"label": "Moisture", "value": moisture, "unit": "%", "badge": badge}])])
+
+
+PAGES = {"soil": soil}
+MENU = menu("Greenhouse", [{"id": "soil", "title": "Soil", "icon": "flask", "share": True}])
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        path = self.path.split("?")[0]
+        if path.startswith("/api/ui"):
+            described = PAGES.get(path[len("/api/ui/"):], lambda: MENU)()
+            status, headers, body = 200, {"Content-Type": "application/json"}, json.dumps(described).encode()
+        else:
+            status, headers, body = asset(path.split("/")[-1] or "index.html", self.headers.get("If-None-Match"))
+        self.send_response(status)
+        for name, value in headers.items():
+            self.send_header(name, value)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+ThreadingHTTPServer(("", 8080), Handler).serve_forever()
+```
+
+To appear here, it sends `PUT /v1/devices/<name>/status` every minute with the header `X-API-Key`, and in the first report and
+then every five minutes also its pages:
+`{"health": {"ip": "192.168.1.50"}, "agents": [], "view": snapshot(MENU, lambda name: PAGES[name](), port=8080)}`
+(`snapshot` is in `devicekit` too).
 
 ## When a device is offline, or a part of it does not work
 
@@ -298,10 +368,11 @@ The `/v1/admin/*` endpoints used by the dashboard accept only `ADMIN_API_KEY`.
 | GET | `/v1/music/styles` | none | every style, its colours and the words it is recognised by |
 | GET | `/v1/air?hours=24` | none | PM2.5 / PM10 from Cosmos DB: `latest`, `summary`, `points`. `start`/`end` (unix time) instead of `hours`; `metric=pm25\|pm10&min=&max=` adds `filter`: the readings in that µg/m³ range, their count and duration |
 | GET | `/air` | none | the air quality chart page |
-| PUT | `/v1/devices/<name>/status` | `{"health": {...}, "agents": [{"agent": "microphones", "state": "running"}], "strip": "drago"}` | a device's own report, every minute; sentinels write theirs to Cosmos DB instead |
+| PUT | `/v1/devices/<name>/status` | `{"health": {...}, "agents": [{"agent": "microphones", "state": "running"}], "strip": "drago"}` | a device's own report, every minute, and every five with a `view`: a copy of its [own pages](#one-template-for-all-devices). Sentinels write both to Cosmos DB instead |
 | GET | `/v1/admin/devices` | none | every device: whether it is online, its health and programs, `features` (its options) and `problems` (admin key) |
 | POST | `/v1/admin/devices` | `{"name": "attic_pi", "features": ["camera", "temperature"], "watch": true}` | adds a device. Like the next one, it returns the new list (admin key) |
 | PUT, DELETE | `/v1/admin/devices/<name>` | PUT: `{"features": [...], "watch": false}`, one or both | changes or removes a device (admin key) |
+| GET | `/v1/admin/devices/<name>/view` | none | the pages that the device describes itself: `views`, one for each of its programs, with `ts`, `port` and `pages` (admin key) |
 | GET | `/v1/admin/devices/outages?days=90` | none | when a device was offline, or which `parts` of it did not work: start, end, cause (admin key) |
 | POST | `/v1/admin/devices/outages/test` | none | sends a Telegram test message (admin key) |
 | GET | `/v1/admin/temperature?hours=24` | none | temperature, humidity and air pressure: `latest`, `summary`, `points` (admin key) |
@@ -321,6 +392,10 @@ The `/v1/admin/*` endpoints used by the dashboard accept only `ADMIN_API_KEY`.
 `session_id` keeps a short memory per device, so follow-ups like "and tomorrow?" work.
 
 ## Adding a page for a new sensor
+
+Often no page is needed here: what a device describes and shares itself appears on its own tab, see
+[One template for all devices](#one-template-for-all-devices). A page of this dashboard is for more, such as readings of 30 days or
+settings that can be changed from anywhere.
 
 Any device can bring a new sensor, and its page then lets you choose among the devices that have it.
 The voice assistant's microphones are an example: `web/src/Microphones.tsx` and

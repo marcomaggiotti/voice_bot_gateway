@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AuthError, Session, call } from "./api";
 
+export { fixed, when } from "./kit/format";
+
 /** Fetch `path`, optionally re-fetching every `everyMs`. A rejected key logs out.
  * `stale` is true while the data shown still belongs to a previous `path`. */
 export function usePoll<T>(session: Session, path: string | null, everyMs: number, onAuthError: () => void) {
@@ -49,22 +51,8 @@ export function ago(iso: string): string {
   return new Date(iso).toLocaleString();
 }
 
-/** "5 min ago" today, the date and time for anything older. */
-export function when(ts: number): string {
-  const s = Math.max(0, Date.now() / 1000 - ts);
-  if (s < 60) return "just now";
-  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
-  return new Date(ts * 1000).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-}
-
 export function compact(n: number): string {
   return new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 }).format(n);
-}
-
-/** With a real minus sign, and zero without one. */
-export function fixed(n: number, digits: number): string {
-  return (Number(n.toFixed(digits)) || 0).toFixed(digits).replace("-", "−");
 }
 
 export function seconds(ms: number): string {

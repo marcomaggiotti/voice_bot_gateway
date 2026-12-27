@@ -7,7 +7,7 @@ import { sentence } from "./checks";
 import { Period, periodText } from "./controls";
 import { Command } from "./DeviceSetup";
 import { duration, fixed, usePoll, when } from "./hooks";
-import LineChart, { Line, LinePoint } from "./LineChart";
+import LineChart, { Line, LinePoint } from "./kit/LineChart";
 
 export const bioPath = (hours: number) => `/v1/admin/bioreactor?hours=${hours}`;
 
