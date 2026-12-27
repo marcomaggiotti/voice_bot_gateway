@@ -12,6 +12,8 @@ and each reports every minute:
      "health": {...}, "agents": [...]}
   One too old to report is known by its LED strip, which asks for the alarm lights.
 
+Both also send a copy of some of their own pages now and then: device_views.py.
+
 A device heard from once, or added by the user, stays on the list (registry.py): when it goes
 silent it is shown as offline, and pi_watch.py says so. `problems` names what an online device
 should do but does not, such as a camera that failed or a voice assistant that does not start.
@@ -31,6 +33,7 @@ import httpx
 
 from app.tools.air import query, read_doc, upsert_doc
 from app.tools.alarm_lights import strip_view
+from app.tools.device_views import Views
 from app.tools.registry import FEATURES, MEMORY_ONLY, Registry, cosmos_ready, in_order
 from app.tools.sentinel import ONLINE_SECONDS, heard, request_settings
 
@@ -62,6 +65,7 @@ class Devices:
         """`strips`: when each LED strip last asked for the alarm lights."""
         self.strips, self.clock = strips, clock
         self.registry = Registry(lambda: self.clock())
+        self.views = Views(lambda: self.clock())
         self.latest: dict[str, dict] = {}  # what the devices reported to the gateway itself
         self.refused: dict[str, float] = {}  # when a device tried with a wrong key
         self._saved: dict[str, tuple[float, list]] = {}
@@ -125,6 +129,7 @@ class Devices:
             raise DeviceError(f"{name} is still reporting, so it would come back at once. Switch it off first.")
         await self._edit(http, settings, lambda: self.registry.remove(name))
         self.latest.pop(name, None)
+        self.views.forget(name)
 
     async def _edit(self, http: httpx.AsyncClient, settings, edit: Callable[[], None]) -> None:
         before = self.registry.copy()

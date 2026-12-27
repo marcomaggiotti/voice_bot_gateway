@@ -5,7 +5,7 @@ import LineChart, { Line } from "./LineChart";
 import { Picture, Show, safe, wordsOf } from "./Part";
 import { Setting } from "./controls";
 import { moment } from "./format";
-import type { Action, Card, Page, Shot, Value } from "./types";
+import type { Action, Card, Page, Row, Shot, Value } from "./types";
 
 /** The way to the device. Without it (a copy that the device sent) there is nothing to press. */
 export type Live = {
@@ -195,10 +195,20 @@ function Table({ columns, rows, scroll }: { columns: Of<"table">["columns"]; row
   );
 }
 
-function Rows({ card }: { card: Of<"rows"> }) {
+function Rows({ card: { items, first = items.length } }: { card: Of<"rows"> }) {
+  const others = items.length - first;
+  return (
+    <>
+      {first > 0 && <List items={items.slice(0, first)} />}
+      {others > 0 && <details className="k-details"><summary>Show {others}{first > 0 && " more"}</summary><List items={items.slice(first)} /></details>}
+    </>
+  );
+}
+
+function List({ items }: { items: Row[] }) {
   return (
     <ul className="k-rows">
-      {card.items.map((r, i) => {
+      {items.map((r, i) => {
         const href = safe(r.href);
         return (
           <li key={i}>

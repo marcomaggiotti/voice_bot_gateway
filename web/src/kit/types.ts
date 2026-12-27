@@ -39,7 +39,7 @@ export type Card = Common & (
   | { kind: "chart"; series: Series[]; rows: (number | null)[][]; since: number; until: number; unit?: string; digits?: number;
       span?: number; zero?: boolean; marks?: Mark[] }
   | { kind: "table"; columns: { title: string; number?: boolean }[]; rows: Part[][] }
-  | { kind: "rows"; items: Row[] }
+  | { kind: "rows"; items: Row[]; first?: number } // so many are in sight, the others behind "Show 12 more"
   | { kind: "facts"; items: { label: string; value: Part }[] }
   | { kind: "image"; src: string; alt: string }
   | { kind: "gallery"; items: Shot[] }
@@ -49,10 +49,9 @@ export type Card = Common & (
 export type Control = { param: string; label: string; value: Value; options: Option[] };
 export type Page = { cards: Card[]; controls?: Control[]; every?: number };
 
-/** `feature`: the option of the device that the page is about, as the gateway calls it. `quick`: it is in the
- * bar at the bottom of a phone, there as `short`. `custom`: the id of the element that the device's own
- * scripts fill. */
+/** `quick`: it is in the bar at the bottom of a phone, there as `short`. `custom`: the id of the element that
+ * the device's own scripts fill. */
 export type Entry = {
-  id: string; title: string; short?: string; icon: string; group?: string; about?: string; badge?: Part; feature?: string; quick?: boolean; custom?: string;
+  id: string; title: string; short?: string; icon: string; group?: string; about?: string; badge?: Part; quick?: boolean; custom?: string;
 };
 export type Menu = { title: string; about?: string; icon?: string; pages: Entry[]; headers?: Record<string, string> };

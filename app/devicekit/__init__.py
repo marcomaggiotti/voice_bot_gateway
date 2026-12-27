@@ -25,8 +25,7 @@ called by what they mean: TONES. `card`, `page` and `menu` refuse a name they do
 error shows in the device's tests and not as something missing on its page.
 
 The gateway shows a copy of the pages and cards marked `share=True`, see snapshot(). Nothing else leaves
-the device, so mark only what may. A page about a `feature` that the gateway has a page of its own for, such
-as "camera", is there a link to it.
+the device, so mark only what may.
 """
 
 from __future__ import annotations
@@ -128,14 +127,15 @@ KINDS = {
               "since!": _number, "until!": _number, "unit": SHORT, "digits": _number, "span": _number, "zero": _flag,
               "marks": [{"value!": _number, "label!": SHORT}, 6]},
     "table": {"columns!": [{"title!": SHORT, "number": _flag}, 12], "rows!": [[PART, 12], 1000]},
-    "rows": {"items!": [{"title!": LONG, "tone": _one_of(*TONES), "badge": PART, "text": LONG, "notes": [PART, 12],
+    "rows": {"first": _number,  # so many are in sight, the others behind "Show 12 more"
+             "items!": [{"title!": LONG, "tone": _one_of(*TONES), "badge": PART, "text": LONG, "notes": [PART, 12],
                          "time": _number, "image": _link, "href": _link}, 500]},
     "facts": {"items!": [{"label!": SHORT, "value!": PART}, 60]},
     "image": {"src!": _text(500), "alt!": LONG},  # src "" while there is none
     "gallery": {"items!": [{"image": _link, "href": _link, "title!": PART, "parts": [PART, 12]}, 200]},
 }
 CONTROL = {"param!": SHORT, "label!": SHORT, "value!": SCALAR, "options!": OPTIONS}
-ENTRY = {"id!": SHORT, "title!": SHORT, "short": SHORT, "icon!": LONG, "group": SHORT, "about": LONG, "badge": PART, "feature": SHORT,
+ENTRY = {"id!": SHORT, "title!": SHORT, "short": SHORT, "icon!": LONG, "group": SHORT, "about": LONG, "badge": PART,
          "quick": _flag, "custom": SHORT, "share": _flag}
 MENU = {"title!": SHORT, "about": SHORT, "icon": LONG, "pages!": [ENTRY, 40], "headers": _json}
 
@@ -255,13 +255,13 @@ def agents(items, title="Agents", **parts):
 
 def snapshot(menu, page_of, **more):
     """What the gateway shows of this device: of the pages marked `share` the cards marked `share`, as they
-    are now. Buttons, pictures and links into the home stay here; settings become plain text. Of a page with
-    a `feature` only its name, for a link. `page_of(id)` returns a page."""
+    are now. Buttons, pictures and links into the home stay here; settings become plain text. `page_of(id)`
+    returns a page."""
     pages = []
     for entry in menu["pages"]:
         cards = _shared_cards(entry, page_of) if entry.get("share") else []
-        if cards or entry.get("feature"):
-            pages.append(dict({k: entry[k] for k in ("id", "title", "icon", "about", "feature") if k in entry}, cards=cards))
+        if cards:
+            pages.append(dict({k: entry[k] for k in ("id", "title", "icon", "about") if k in entry}, cards=cards))
     kept = {k: menu[k] for k in ("title", "about", "icon") if k in menu}
     return _shortened(dict(kept, pages=pages, **{k: v for k, v in more.items() if v is not None}))
 

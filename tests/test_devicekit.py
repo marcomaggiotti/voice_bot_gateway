@@ -63,7 +63,7 @@ def test_the_agents_with_a_problem_come_first():
 
 MENU = menu("Greenhouse", [
     {"id": "soil", "title": "Soil", "icon": "flask", "share": True}, {"id": "home", "title": "Home", "icon": "home"},
-    {"id": "camera", "title": "Camera", "icon": "camera", "feature": "camera"}], about="Plants", headers={"X-Key": "1"})
+    {"id": "camera", "title": "Camera", "icon": "camera"}], about="Plants", headers={"X-Key": "1"})
 
 
 def soil(*cards):
@@ -84,8 +84,7 @@ def test_only_what_is_marked_leaves_the_device():
         {"id": "soil", "title": "Soil", "icon": "flask", "cards": [
             {"kind": "facts", "title": "Water", "text": "Runs for 10 seconds.", "links": [{"text": "Guide", "href": "https://example.com"}],
              "items": [{"label": "Every", "value": "12 hours"}, {"label": "On", "value": "On"}, {"label": "Mode", "value": "Automatic"}, {"label": "Limit", "value": "none"}]},
-            {"kind": "rows", "title": "Visits", "items": [{"title": "Cat", "notes": [{"text": "photo"}]}]}]},
-        {"id": "camera", "title": "Camera", "icon": "camera", "feature": "camera", "cards": []}]}
+            {"kind": "rows", "title": "Visits", "items": [{"title": "Cat", "notes": [{"text": "photo"}]}]}]}]}
     assert clean(view) == view
 
 

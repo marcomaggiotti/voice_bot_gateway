@@ -20,6 +20,14 @@ What the code does not say. Setup and endpoints are in README.md.
 - **A Pioreactor is only read.** The sentinel on its Pi must not start, stop or change anything there, and
   neither may the dashboard. What it does now comes with the device's status, what it measured from
   `app/tools/bioreactor.py`.
+- **The device kit is the one template of all dashboards** (README, "One template for all devices"). It is
+  written here and copied to `sentinel/devicekit` in sentinel_sensor_gear and `dashboard/devicekit` in
+  drago_bot: after `npm run kit -- <both folders>` commit all three. Never edit a copy. The kit knows no
+  sensor: names, thresholds and wording belong in the device's Python. That Python half must run on 3.7
+  (Drago's Pi), and the devices get no Node and no internet.
+- **What a device shares leaves the home.** Pages and cards need `share=True`, and nothing that was said or
+  heard, nothing about the network and no picture may get it. `app/tools/device_views.py` keeps the copies in
+  documents of their own, not in the status, which is read for every look at the list.
 - There can be several Pis with the same sensor. Every dashboard page about a sensor therefore gets the
   device picker (README, "Adding a page for a new sensor"), and nothing in the dashboard may depend on
   `AIR_DEVICE_ID`: it is only the default for calls that name no device.
