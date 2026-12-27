@@ -11,6 +11,7 @@ import SettingsView from "./SettingsView";
 import Knowledge from "./Knowledge";
 import Ask from "./Ask";
 import Air from "./Air";
+import Agents from "./Agents";
 import Alerts from "./Alerts";
 import AllCameras from "./AllCameras";
 import Temperature from "./Temperature";
@@ -29,7 +30,7 @@ export type Access = { session: Session; onAuthError: () => void };
 /** What a page gets. On a sensor's page, the session's calls are about the chosen device. */
 export type ViewProps = Access & {
   devices: Poll<DeviceList>;
-  device: string | null; // the one named in the address
+  device: string | null; // the one named in the address; on the Agents page, an agent
   page: string | null; // one of that device's own (DevicePages.tsx), or one of its sensors (Sensors.tsx)
 };
 type View = (props: ViewProps) => React.ReactNode;
@@ -46,6 +47,7 @@ const PAGES = {
   Temperature: { icon: "temperature", view: Temperature, sensor: "temperature" },
   Network: { icon: "network", view: Network, sensor: "network" },
   Microphones: { icon: "microphone", view: Microphones, sensor: "microphones" },
+  Agents: { icon: "profile", view: Agents },
   Activity: { icon: "activity", view: Activity },
   Ask: { icon: "ask", view: Ask },
   Transit: { icon: "transit", view: Transit },
@@ -63,7 +65,7 @@ export const sensorPages = (sensors: Sensor[]) =>
 const GROUPS: { title: string | null; tabs: Tab[] }[] = [
   { title: null, tabs: ["Overview", "Alerts"] },
   { title: "Home", tabs: ["Devices", "Sensors"] },
-  { title: "Assistant", tabs: ["Activity", "Ask", "Transit", "Knowledge", "Embeddings"] },
+  { title: "Assistant", tabs: ["Agents", "Activity", "Ask", "Transit", "Knowledge", "Embeddings"] },
   { title: null, tabs: ["Settings"] },
 ];
 /** In the bar at the bottom of a phone; the others are behind "More". */
@@ -93,7 +95,7 @@ function useRoute() {
   useEffect(() => {
     const follow = () => {
       const next = routeOf(location.hash);
-      if (next.device) remember(next.device);
+      if (next.device && next.tab !== "Agents") remember(next.device);
       setRoute(next);
     };
     follow(); // opened from a bookmark: the other pages then show that device too
@@ -128,7 +130,7 @@ function Dashboard({ session, logout }: { session: Session; logout: () => void }
   const devices = { ...poll, data: list };
   const props: ViewProps = { session, onAuthError: logout, devices, device, page };
   const groups = GROUPS.map((g) => ({
-    title: g.title, links: g.tabs.map((t) => ({ id: t, title: t, icon: PAGES[t].icon, href: href(t, t === tab && t !== "Sensors" ? device : null), quick: QUICK.includes(t) })),
+    title: g.title, links: g.tabs.map((t) => ({ id: t, title: t, icon: PAGES[t].icon, href: href(t, t === tab && t !== "Sensors" && t !== "Agents" ? device : null), quick: QUICK.includes(t) })),
   }));
 
   return (

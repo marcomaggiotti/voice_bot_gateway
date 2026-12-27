@@ -109,6 +109,12 @@ export type AlertReport = {
   headline: string; level: ReportLevel; summary: string; advice: string[]; at: number; stale: boolean; talk?: AgentMessage[];
   findings: { title: string; text: string; level: ReportLevel; alerts: HomeAlert[] }[];
 };
+/** An agent of the home, as it is defined now. `needs`: sources that cannot be taken from it. */
+export type AgentFields = { title: string; about: string; role: string; report: string; data: string[]; services: string[]; asks: string[] };
+export type HomeAgent = AgentFields & { key: string; needs: string[]; original: boolean; changed: boolean };
+export type AgentSource = { key: string; kind: "data" | "service"; title: string; about: string; where: string; tools: string[] };
+export type AgentPage = { agents: HomeAgent[]; sources: AgentSource[]; always: string; stored: boolean; ready: boolean; added: string | null };
+
 /** What one agent asked another, in the order in which they talked. */
 export type AgentMessage = { from: string; to: string; question: string; answer: string | null; error: string | null };
 export type AlertPage = {

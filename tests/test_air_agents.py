@@ -121,8 +121,8 @@ def test_three_agents_talk_about_an_air_alarm(world):
     answer = ask(c, "Why was there an air alarm?", f"{ALERTS}/ask")
     assert answer["answer"] == "It came from outside."
     assert answer["talk"] == [
-        {"from": "alerts", "to": "air", "question": "What caused the alarm in the attic?", "answer": "It follows the dust outside.", "error": None},
-        {"from": "air", "to": "weather", "question": "How was the weather?", "answer": "Cold and still.", "error": None}]
+        {"from": "Alerts agent", "to": "Air agent", "question": "What caused the alarm in the attic?", "answer": "It follows the dust outside.", "error": None},
+        {"from": "Air agent", "to": "Weather agent", "question": "How was the weather?", "answer": "Cold and still.", "error": None}]
 
     alarms, inside, told, result = models.results("air")
     assert [a["id"] for a in alarms] == ["attic/pm-pm25-1"] and alarms[0]["title"] == "PM2.5 alarm"
@@ -156,7 +156,7 @@ def test_the_air_agent_can_be_asked_directly(world):
     c, there, ai = world
     models = ai(air=(COMPARE, "Half of what is outside."), weather=([("outdoor_weather", DAY)], "Still air."))
     answer = ask(c, "Does it come from outside?", device="attic")
-    assert answer["answer"] == "Half of what is outside." and [m["to"] for m in answer["talk"]] == ["weather"]
+    assert answer["answer"] == "Half of what is outside." and [m["to"] for m in answer["talk"]] == ["Weather agent"]
     assert "device attic" in json.dumps(models.agents["air"].asked[0]["input"])
     requests = len(there.weather)
     models = ai(air=(COMPARE, "The same."), weather=([("outdoor_weather", DAY)], "Still air."))

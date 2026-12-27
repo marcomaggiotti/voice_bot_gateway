@@ -494,6 +494,19 @@ details.card > summary + *, .faq > details[open] > summary + * { margin-top: 1re
 .home-alerts li { display: grid; grid-template-columns: 6rem minmax(0, 1fr); gap: .8rem; align-items: center; overflow-wrap: anywhere; }
 .home-alerts li > span:empty { display: none; }
 .home-alerts li > span:empty + div { grid-column: 1 / -1; padding-left: .7rem; border-left: 3px solid var(--border); }
+.agents-head { justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .75rem 1.5rem; }
+.agents-head p { margin: 0; flex: 1 1 20rem; }
+.agent-cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 1rem; }
+.agent-cards li { position: relative; }
+.agent-cards h2 a { color: inherit; text-decoration: none; }
+.agent-cards h2 a::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+.agent-cards li:hover { border-color: var(--accent); }
+textarea { font: inherit; line-height: 1.45; width: 100%; padding: .5rem .6rem; border-radius: 6px; border: 1px solid var(--border);
+  background: var(--surface-1); color: var(--text-primary); resize: vertical; }
+textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.panel .tiles-title { margin-bottom: .4rem; }
+.always { white-space: pre-wrap; overflow-wrap: anywhere; margin: .4rem 0 0; }
+.agent-actions, .agent-actions .sure { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
 .agent-findings { list-style: none; margin: 0; padding: 0; display: grid; gap: .8rem; }
 .agent-findings li { padding-left: .8rem; border-left: 3px solid var(--border); }
 .talk ol { list-style: none; margin: .6rem 0 0; padding: 0; display: grid; gap: .7rem; }

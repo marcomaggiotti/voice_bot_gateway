@@ -132,7 +132,7 @@ export default function Air({ session, onAuthError }: ViewProps) {
         )}
       </section>
       {d?.filter && <Matches data={d} rangeLabel={rangeLabel} />}
-      <AgentChat session={session} onAuthError={onAuthError} title="Ask the air agent" path="/v1/admin/air/ask" examples={QUESTIONS} ready />
+      <AgentChat session={session} onAuthError={onAuthError} title="Ask the air agent" agent="air" path="/v1/admin/air/ask" examples={QUESTIONS} ready />
       <Alarms session={session} onAuthError={onAuthError} view={settings.data} error={settings.error}
               reload={settings.reload} />
       <SensorProblems session={session} onAuthError={onAuthError} />

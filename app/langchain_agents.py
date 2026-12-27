@@ -1,11 +1,9 @@
-"""What the agents of the home share: how one runs with LangChain, and how they talk to each other.
+"""How an agent of the home runs with LangChain, and how the agents talk to each other.
 
-  the user  ->  alerts agent (alert_agent.py)  ->  air agent  ->  weather agent (air_agents.py)
-  the user  ----------------------------------->  air agent  ->  weather agent
+  the user  ->  alerts agent  ->  air agent  ->  weather agent, or as the Agents page of the dashboard says (home_agents.py)
 
-An agent asks another one through a tool, in words, and gets words back; the weather agent also attaches the hours
-that it read, to compute with. They all run in the gateway. Each has a role and tools of its own, which only read,
-and gets at nothing else: only the air agent reads the sensors, only the weather agent the weather service.
+An agent asks another one through a tool, in words, and gets words back; the weather that it read is also attached, to
+compute with. They all run in the gateway. Each has a role and tools of its own, which only read, and gets at nothing else.
 
 What the tools return goes to OpenAI, without IP and MAC addresses. LangChain is loaded when an agent is first used: it takes
 a second or two and about 65 MB.
@@ -104,7 +102,7 @@ class Agent:
         self.memory = ConversationMemory(model.settings.memory_turns, model.settings.memory_ttl_seconds)
 
     def tools(self, talk: Talk, reply: Reply) -> list[Callable[..., Awaitable[Any]]]:
-        """`reply`: a tool can attach what it read."""
+        """`reply`: a tool can attach what it read. A dict is a tool that OpenAI runs itself, like its web search."""
         raise NotImplementedError
 
     async def reply(self, talk: Talk, question: str) -> Reply:
@@ -138,7 +136,7 @@ class Agent:
         model = ChatOpenAI(model=s.agent_model, api_key=s.openai_api_key, timeout=s.openai_timeout, max_retries=1, use_responses_api=True,
                            http_async_client=self.model.http, **({"reasoning_effort": s.reasoning_effort} if s.reasoning_effort else {}))
         now = datetime.fromtimestamp(self.model.clock(), talk.zone).strftime("%A %d %B %Y, %H:%M")
-        agent = create_agent(model, tools=[_as_tool(t) for t in self.tools(talk, reply or Reply(""))],
+        agent = create_agent(model, tools=[t if isinstance(t, dict) else _as_tool(t) for t in self.tools(talk, reply or Reply(""))],
                              system_prompt=f"{self.role}\n\n{COMMON.format(now=now, zone=talk.zone.key)}",
                              response_format=ProviderStrategy(answer) if answer else None)
         trace = activity.current()
@@ -151,7 +149,7 @@ class Agent:
             raise NotAvailable(f"OpenAI did not answer as expected ({type(exc).__name__})") from exc
         finally:
             if trace:
-                trace.mark(f"{self.name} agent", started)
+                trace.mark(self.name, started)
         if trace:
             for m in result["messages"]:
                 usage = getattr(m, "usage_metadata", None) or {}

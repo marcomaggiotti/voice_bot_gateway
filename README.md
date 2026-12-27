@@ -58,6 +58,7 @@ pages open with it too if that device has their sensor. **All cameras** shows th
   thresholds and the list of alarms, the problems of the sensor (unplugged, swapped, silent), the
   Pi's status (each agent: air sensor, camera, network sentinel) and the data collection frequency. The
   [air agent](#the-alerts-agent) answers questions about the readings and compares them with the weather outside.
+- **Agents:** the [agents of the home](#changing-and-adding-agents): change their roles, add your own and choose what each can read.
 - **Temperature:** a sentinel's temperature sensor over 24 h, 7 or 30 days, with the lowest, highest
   and average value, and the humidity and air pressure if the sensor measures them.
 - **Alerts:** everything that raised an alert at home, from all devices in one list: movements with their
@@ -431,6 +432,9 @@ The `/v1/admin/*` endpoints used by the dashboard accept only `ADMIN_API_KEY`.
 | POST | `/v1/admin/alerts/report` | `{"days": 7, "tz": "Europe/Zurich"}` | the agent reports, if something happened since the last report or with `"again": true` (admin key) |
 | POST | `/v1/admin/alerts/ask` | `{"text": "..."}` | a question to the alerts agent (admin key) |
 | POST | `/v1/admin/air/ask?device=<name>` | `{"text": "..."}` | the air agent's `answer`, and in `talk` what the agents asked each other (admin key) |
+| GET, POST | `/v1/admin/agents` | `{"title", "about", "role", "data": ["air"], "services": ["weather"], "asks": ["alerts"]}` | the agents of the home and what they can read; POST adds one (admin key) |
+| PUT, DELETE | `/v1/admin/agents/<key>` | as above, and `report` for `alerts` | changes one; DELETE removes it, or brings back the original of the three (admin key) |
+| POST | `/v1/admin/agents/<key>/ask` | `{"text": "..."}` | its `answer` and the `talk` (admin key) |
 | GET | `/v1/admin/sentinel/pictures?hours=168` | none | all pictures of the camera, newest first, each with its `tag`: `movement`, `air` or `sensor` (`&tag=` for one of them), and the `counts` of each. A movement whose clip is in the media storage has a signed `clip_url` and `clip_download_url`. The rest as the next one (admin key) |
 | GET | `/v1/admin/sentinel/alerts?hours=168` | none | movement alerts, newest first, with signed `thumb_url` / `image_url`, and their `total`. `start`/`end` (unix time) instead of `hours`; `limit` and `offset` for pages (admin key) |
 | GET | `/v1/admin/sentinel/alarms?days=30` | none | PM2.5 / PM10 alarms: start, end, peak (admin key) |
@@ -472,7 +476,8 @@ The voice assistant's microphones are an example: `web/src/Microphones.tsx` and
 ## The alerts agent
 
 Three agents made with [LangChain](https://docs.langchain.com) (`create_agent`) talk to each other. Each has tools of its own, which only
-read, so they can suggest a setting but not change one:
+read, so they can suggest a setting but not change one. This is how they come with the gateway; the
+[Agents page](#changing-and-adding-agents) changes them and adds others:
 
 | Agent | Asked by | What it does |
 |---|---|---|
@@ -492,12 +497,36 @@ other** shows their questions and answers. All three run in the gateway (`app/la
   takes about seven calls of it, so it takes longer and costs more than one about the alerts alone.
 - **The report** is written only when you ask for it, with **What happened today at home?** (or in the 7 or 30 days chosen above it).
   If nothing happened since the last one, you get that one at once, without asking OpenAI; **Look again** writes a new one. It is kept in memory until the gateway restarts. With an air alarm in the period, it asks the air agent.
-- **What goes to OpenAI:** the alerts as text, the readings and the weather. No photos, no links, no IP or MAC addresses, not the home town, and
+- **What goes to OpenAI:** the alerts as text, the readings and the weather. No photos, no links, no IP or MAC addresses, not the home town (but the home stop, for an agent with public transport), and
   none of the network monitor's messages, which can have names of devices.
 - Each run is on the Activity page, with the tools that all of them used and their tokens. Without `OPENAI_API_KEY`, or when
   OpenAI does not answer, the pages work as usual.
 
-## Adding an agent
+### Changing and adding agents
+
+On the **Agents** page of the dashboard:
+
+- **Change** an agent: its name, its role, what the others can ask it, and for the alerts agent how it writes its report. **Back to the
+  original** undoes that. A change is used from the next question.
+- **Add** one of your own (up to 12): choose what it reads and which agents it can ask, and try it on its page. To let another
+  agent use it, switch it on under **Other agents that it can ask** there. Agents cannot ask each other in a circle.
+
+| Data storage | From |
+|---|---|
+| Alerts, devices, air readings, temperature readings, microphone activity | Azure Cosmos DB |
+| Notes and documents, recipes | Qdrant (qdrant-manager) |
+
+| Service | From |
+|---|---|
+| Weather at home (past and next days), weather anywhere | Open-Meteo, MET Norway |
+| Public transport | transport.opendata.ch, opentransportdata.swiss |
+| Web search | OpenAI |
+
+The network monitor's data is not offered, because it would go to OpenAI. Everything is stored in Cosmos DB, in the document `agents` of the partition
+`.gateway` (`app/home_agents.py`), so it survives a restart. Another storage or service needs code: write its tools in
+`app/agent_sources.py` and add it to `SOURCES`; the page then offers it.
+
+## Adding an agent to the voice assistant
 
 Add one `Agent(...)` in `app/agents.py` → `build_agents`. Give it a name, a one-line
 description (the router reads it), instructions, and any `FunctionTool`s it needs.
