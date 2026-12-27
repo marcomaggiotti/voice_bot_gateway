@@ -3,7 +3,7 @@ import type { ViewProps } from "./App";
 import { Quantity, TemperatureData } from "./api";
 import { Period, periodText } from "./controls";
 import { fixed, usePoll, when } from "./hooks";
-import LineChart from "./LineChart";
+import LineChart from "./kit/LineChart";
 
 /** `span`: what each chart covers at least. */
 const QUANTITIES: { key: Quantity; name: string; unit: string; digits: number; span: number }[] = [

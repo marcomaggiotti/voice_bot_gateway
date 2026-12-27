@@ -1,11 +1,13 @@
 import { PointerEvent, RefObject, useLayoutEffect, useRef, useState } from "react";
-import { fixed } from "./hooks";
+import { fixed } from "./format";
+import type { Mark } from "./types";
 
-export type LinePoint = { ts: number; value: number };
+/** `also`: said next to the value, such as the highest one that the point stands for. */
+export type LinePoint = { ts: number; value: number; also?: string };
 /** `short`: what stands at the end of the line when there are several. `slot`: which of the four colours
  * it has, so that it keeps it when another line is left out; otherwise by its place in the list. */
 export type Line = { name: string; short?: string; slot?: number; points: LinePoint[] };
-const colorOf = (l: Line, i: number) => `var(--series-${(l.slot ?? i) + 1})`;
+const colorOf = (l: Line, i: number) => `var(--k-s${(l.slot ?? i) + 1})`;
 const H = 240, M = { left: 44, right: 12, top: 10, bottom: 26 };
 const stamp = (ts: number) => new Date(ts * 1000).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 const day = (ts: number) => new Date(ts * 1000).toLocaleDateString([], { day: "numeric", month: "short" });
@@ -25,10 +27,11 @@ function useWidth(): [RefObject<HTMLDivElement | null>, number] {
   return [box, width];
 }
 
-/** Round numbers from below the lowest value to above the highest. */
-function ticksOf(lowest: number, highest: number, span: number): number[] {
-  const spare = Math.max(0, span - (highest - lowest)) / 2;
-  const [from, to] = [lowest - spare, highest + spare];
+/** Round numbers from below the lowest value to above the highest. What cannot be negative starts at zero. */
+function ticksOf(lowest: number, highest: number, span: number, zero?: boolean): number[] {
+  const spare = Math.max(0, span - (highest - lowest));
+  const grounded = zero && lowest === 0;
+  const from = grounded ? 0 : lowest - spare / 2, to = highest + (grounded ? spare : spare / 2);
   const raw = (to - from) / 4, size = 10 ** Math.floor(Math.log10(raw));
   const step = size * [1, 2, 5, 10].find((m) => m * size >= raw)!;
   const first = Math.floor(from / step + 1e-9), last = Math.ceil(to / step - 1e-9);
@@ -52,24 +55,26 @@ const timeText = (ts: number) => (new Date(ts * 1000).getHours() || new Date(ts 
 
 /** Lines over time, up to four, with at least two moments. Pointing at them (or the arrow keys) reads the
  * exact values, and they break where readings are missing. `span`: the axis covers at least this much, so
- * that noise looks like noise. `zero`: it also shows zero. */
-export default function LineChart({ lines, since, until, unit, digits, span, zero, label }: {
-  lines: Line[]; since: number; until: number; unit: string; digits: number; span: number; zero?: boolean; label: string;
+ * that noise looks like noise. `zero`: it also shows zero. `marks`: values to compare with, dashed; one that
+ * is above everything shown is left out. */
+export default function LineChart({ lines, since, until, unit, digits, span, zero, marks = [], label }: {
+  lines: Line[]; since: number; until: number; unit: string; digits: number; span: number; zero?: boolean; marks?: Mark[]; label: string;
 }) {
   const [box, W] = useWidth();
   const [at, setAt] = useState<number | null>(null);
   const several = lines.length > 1;
-  const right = several && lines.some((l) => l.short) ? 40 : M.right; // room for the names at the ends
+  const right = several ? M.right + 7 * Math.max(...lines.map((l) => l.short?.length ?? 0)) : M.right; // room for the names at the ends
   const times = [...new Set(lines.flatMap((l) => l.points.map((p) => p.ts)))].sort((a, b) => a - b);
   const values = [...lines.flatMap((l) => l.points.map((p) => p.value)), ...(zero ? [0] : [])];
-  const ticks = ticksOf(Math.min(...values), Math.max(...values), span);
+  const ticks = ticksOf(Math.min(...values), Math.max(...values), span, zero);
   const bottom = ticks[0], top = ticks[ticks.length - 1];
   const X = (ts: number) => M.left + ((ts - since) / Math.max(1, until - since)) * (W - M.left - right);
   const Y = (v: number) => H - M.bottom - ((v - bottom) / (top - bottom)) * (H - M.top - M.bottom);
+  const guides = markLines(marks, bottom, top, Y);
   const text = (v: number) => `${fixed(v, digits)} ${unit}`.trim();
   const gap = 3 * Math.min(...times.slice(1).map((ts, i) => ts - times[i]));
   const time = at == null ? null : times[Math.min(at, times.length - 1)];
-  const read = time == null ? [] : lines.flatMap((l, i) => l.points.filter((p) => p.ts === time).map((p) => ({ name: l.name, value: p.value, color: colorOf(l, i) })));
+  const read = time == null ? [] : lines.flatMap((l, i) => l.points.filter((p) => p.ts === time).map((p) => ({ name: l.name, value: p.value, also: p.also, color: colorOf(l, i) })));
 
   function move(e: PointerEvent<SVGRectElement>) {
     const { left } = e.currentTarget.ownerSVGElement!.getBoundingClientRect();
@@ -80,24 +85,26 @@ export default function LineChart({ lines, since, until, unit, digits, span, zer
   }
   const side = time != null && (X(time) / W > 0.6 ? { right: `${(1 - X(time) / W) * 100 + 1.5}%` } : { left: `${(X(time) / W) * 100 + 1.5}%` });
   return (
-    <div className="chart-wrap" ref={box}>
-      {several && <div className="legend">{lines.map((l, i) => <span key={l.name}><span className="key" style={{ background: colorOf(l, i) }} />{l.name}</span>)}</div>}
-      <svg viewBox={`0 0 ${W} ${H}`} className="chart sized" role="img" aria-label={label}>
+    <div className="k-plot" ref={box}>
+      {several && <div className="k-legend">{lines.map((l, i) => <span key={l.name}><span className="k-key" style={{ background: colorOf(l, i) }} />{l.name}</span>)}</div>}
+      <svg viewBox={`0 0 ${W} ${H}`} className="k-chart" role="img" aria-label={label}>
         {ticks.map((v) => (
           <g key={v}>
-            <line x1={M.left} x2={W - right} y1={Y(v)} y2={Y(v)} className="grid" />
+            <line x1={M.left} x2={W - right} y1={Y(v)} y2={Y(v)} className="k-gridline" />
             <text x={M.left - 6} y={Y(v) + 4} textAnchor="end">{String(v).replace("-", "−")}</text>
           </g>
         ))}
         {timesOf(since, until, W - M.left - right).map((ts) => (
           <text key={ts} x={X(ts)} y={H - 8} textAnchor={X(ts) > W - 24 ? "end" : "middle"}>{timeText(ts)}</text>
         ))}
+        {guides.map((m) => <line key={m.label} x1={M.left} x2={W - right} y1={m.y} y2={m.y} className="k-guide" />)}
         {lines.map((l, i) => <Drawn key={l.name} points={l.points} color={colorOf(l, i)} gap={gap} X={X} Y={Y} />)}
-        {several && endLabels(lines, Y).map((l) => <text key={l.text} x={W - right + 6} y={l.y + 4} className="end-label">{l.text}</text>)}
+        {guides.map((m) => m.named && <text key={m.label} x={M.left + 6} y={m.y - 5} className="k-ref">{m.label}</text>)}
+        {several && endLabels(lines, Y).map((l) => <text key={l.text} x={W - right + 6} y={l.y + 4} className="k-end">{l.text}</text>)}
         {time != null && (
           <g>
-            <line x1={X(time)} x2={X(time)} y1={M.top} y2={H - M.bottom} className="hair" />
-            {read.map((l) => <circle key={l.name} cx={X(time)} cy={Y(l.value)} r={4} fill={l.color} className="ring" />)}
+            <line x1={X(time)} x2={X(time)} y1={M.top} y2={H - M.bottom} className="k-hair" />
+            {read.map((l) => <circle key={l.name} cx={X(time)} cy={Y(l.value)} r={4} fill={l.color} className="k-ring" />)}
           </g>
         )}
         <rect x={M.left} y={0} width={W - M.left - right} height={H} fill="transparent" tabIndex={0} aria-label="Read the values with the arrow keys"
@@ -110,11 +117,11 @@ export default function LineChart({ lines, since, until, unit, digits, span, zer
               }} />
       </svg>
       {time != null && (
-        <div className="chart-tip" style={side || undefined} aria-live="polite">
+        <div className="k-tip" style={side || undefined} aria-live="polite">
           {read.map((l) => (several
-            ? <div key={l.name} className="tip-row"><span className="key" style={{ background: l.color }} /><strong>{text(l.value)}</strong><span className="muted">{l.name}</span></div>
-            : <strong key={l.name}>{text(l.value)}</strong>))}
-          <div className="muted">{stamp(time)}</div>
+            ? <div key={l.name} className="k-tip-row"><span className="k-key" style={{ background: l.color }} /><strong>{text(l.value)}</strong><span>{l.name}{l.also && `, ${l.also}`}</span></div>
+            : <div key={l.name}><strong>{text(l.value)}</strong>{l.also && <span>, {l.also}</span>}</div>))}
+          <div>{stamp(time)}</div>
         </div>
       )}
     </div>
@@ -139,4 +146,10 @@ function Drawn({ points: pts, color, gap, X, Y }: {
 function endLabels(lines: Line[], Y: (v: number) => number): { text: string; y: number }[] {
   const ends = lines.flatMap((l) => (l.short && l.points.length ? [{ text: l.short, y: Y(l.points[l.points.length - 1].value) }] : []));
   return ends.filter((a) => ends.every((b) => a === b || Math.abs(a.y - b.y) >= 14));
+}
+
+/** The reference lines that are in sight; where two names would overlap, only the first one is written. */
+function markLines(marks: Mark[], bottom: number, top: number, Y: (v: number) => number) {
+  const seen = marks.filter((m) => m.value > bottom && m.value <= top).map((m) => ({ ...m, y: Y(m.value) }));
+  return seen.map((m, i) => ({ ...m, named: m.y > M.top + 12 && seen.slice(0, i).every((b) => Math.abs(b.y - m.y) >= 14) }));
 }
