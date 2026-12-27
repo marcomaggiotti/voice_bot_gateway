@@ -14,6 +14,9 @@ and each reports every minute:
 
 Both also send a copy of some of their own pages now and then: device_views.py.
 
+A sentinel's pictures come here directly. They too show that it is on, so one that sends them is never
+"offline", even if its status does not arrive; that is then one of its `problems`.
+
 A device heard from once, or added by the user, stays on the list (registry.py): when it goes
 silent it is shown as offline, and pi_watch.py says so. `problems` names what an online device
 should do but does not, such as a camera that failed or a voice assistant that does not start.
@@ -39,7 +42,7 @@ from app.tools.air import query, read_doc, upsert_doc
 from app.tools.alarm_lights import strip_view
 from app.tools.device_views import Views
 from app.tools.registry import FEATURES, MEMORY_ONLY, Registry, cosmos_ready, in_order
-from app.tools.sentinel import ONLINE_SECONDS, heard, request_settings
+from app.tools.sentinel import ONLINE_SECONDS, heard, request_check, request_settings
 
 log = logging.getLogger("gateway.devices")
 
@@ -73,6 +76,7 @@ class Devices:
         self.views = Views(lambda: self.clock())
         self.latest: dict[str, dict] = {}  # what the devices reported to the gateway itself
         self.refused: dict[str, float] = {}  # when a device tried with a wrong key
+        self.uploads: dict[str, float] = {}  # when a sentinel last sent a picture to the gateway itself
         self._saved: dict[str, tuple[float, list]] = {}
         self._sent: dict[str, float] = {}  # when a sentinel was last told its options
 
@@ -105,6 +109,21 @@ class Devices:
         """A wrong key: worth showing for a device on the list; any other name could be anyone's."""
         if name in self.registry.devices:
             self.refused[name] = self.clock()
+
+    def note_upload(self, name: str) -> None:
+        if name in self.registry.devices:
+            self.uploads[name] = self.clock()
+
+    def uploads_now(self, name: str) -> bool:
+        return self.clock() - self.uploads.get(name, 0.0) < ONLINE_SECONDS
+
+    async def check(self, http: httpx.AsyncClient, settings, name: str) -> bool:
+        """Asks the device to report now. False: it cannot be asked, but reports every minute by itself."""
+        await self.registry.load(http, settings)
+        if not cosmos_ready(settings) or not _of_sentinel(self.registry.devices[name]["features"]):
+            return False
+        await request_check(http, settings.for_device(name), self.clock())
+        return True
 
     def shown_strips(self, strips: list[dict]) -> list[dict]:
         """Of the LED strips that ask for the alarm lights, without those of a device whose LED strip was removed:
@@ -265,7 +284,8 @@ class Devices:
     def _device(self, name: str, reports: dict[str, dict], settings, now: float) -> dict:
         entry = self.registry.devices.get(name)
         features = entry["features"] if entry else _reported(reports)
-        seen = max((r["seen"] for r in reports.values()), default=None)
+        reported = max((r["seen"] for r in reports.values()), default=None)
+        seen = reported and max(reported, self.uploads.get(name, 0.0))
         online = seen is not None and now - seen < ONLINE_SECONDS
         software = [s for s in ("sentinel", "assistant")
                     if s in reports or any(FEATURES[f].software == s for f in features)]
@@ -274,7 +294,8 @@ class Devices:
         refused = self.refused.get(name, 0)
         device = {
             "name": name, "kind": "sentinel" if "sentinel" in software else "assistant", "software": software,
-            "selected": name == settings.air_device_id, "ts": seen and int(seen), "clock": sentinel.get("ts"),
+            "selected": name == settings.air_device_id, "ts": seen and int(seen),
+            "reported": reported and int(reported), "clock": sentinel.get("ts"),
             "online": online, "retired": entry is None and not online, "health": newest.get("health"),
             "agents": [*(sentinel.get("agents") or []),
                        *(a for a in assistant.get("agents") or [] if not _is_removed_part(a, features))],
@@ -282,7 +303,7 @@ class Devices:
             "sensors": [f for f in in_order({*features, *_reported({"sentinel": sentinel})}) if f != "ledstrip"],
             "features": features, "chosen": bool(entry and entry["chosen"]), "watch": bool(entry and entry["watch"]),
             "added": entry and entry["added"], "added_by": entry and entry["by"],
-            "problems": problems(features, reports, now) if online else [],
+            "problems": problems(features, reports, now, self.uploads_now(name)) if online else [],
             "applied": sentinel.get("features"),  # None: a sentinel too old to switch its options
             "refused": int(refused) if now - refused < REFUSED_SECONDS else None,
         }
@@ -323,9 +344,9 @@ def _reported(reports: dict[str, dict]) -> list[str]:
     return [name for name, feature in FEATURES.items() if feature.agent in on]
 
 
-def problems(features: list[str], reports: dict[str, dict], now: float) -> list[dict]:
+def problems(features: list[str], reports: dict[str, dict], now: float, uploads: bool = False) -> list[dict]:
     """What an online device should do but does not: {"part", "text", "kind"}. `part` is a feature, a program
-    or its software. `kind` is "fault", or when nothing broke "setup" (never set up) or "starting"."""
+    or its software. `uploads`: pictures arrive from its sentinel. `kind` is "fault", or when nothing broke "setup" (never set up) or "starting"."""
     found = []
     for software in ("sentinel", "assistant"):
         report = reports.get(software)
@@ -334,7 +355,10 @@ def problems(features: list[str], reports: dict[str, dict], now: float) -> list[
             if wanted:
                 found.append({"part": software, "text": "it has not reported yet", "kind": "setup"})
         elif now - report["seen"] >= ONLINE_SECONDS:
-            found.append({"part": software, "text": f"nothing from it for {_minutes(now - report['seen'])}", "kind": "fault"})
+            silence = _minutes(now - report["seen"])
+            text = (f"its pictures arrive, but it has not sent its status for {silence}: its alert agent fails or restarts"
+                    if uploads and software == "sentinel" else f"nothing from it for {silence}")
+            found.append({"part": software, "text": text, "kind": "fault"})
         elif not _strip_only(report):
             expected = {**report, "agents": [a for a in report.get("agents") or [] if not _is_removed_part(a, features)]}
             found += [{**p, "kind": "starting" if p["text"] == STARTING else "fault"} for p in _broken(wanted, expected)]

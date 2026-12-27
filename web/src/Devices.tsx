@@ -4,6 +4,7 @@ import { href } from "./App";
 import { AGENT_NAMES, STATE_CLS, agentDetail } from "./Air";
 import { Device, DeviceList } from "./api";
 import { healthIssues, sentence, stateOf } from "./checks";
+import Connection from "./Connection";
 import { AddDevice, DeviceOptions } from "./DeviceForm";
 import { DeviceTabs, OwnAddresses, OwnPageView, useOwnPages } from "./DevicePages";
 import { Faq, NAMES, SetupCards, WhyNot, needsProgram } from "./DeviceSetup";
@@ -92,6 +93,7 @@ function Chosen({ device: d, page, reload, ...access }: Access & { device: Devic
 function About({ device, reload, addresses, ...access }: Access & { device: Device; reload: () => Promise<void>; addresses: string[] }) {
   return (
     <>
+      {device.ts && <Connection {...access} devices={[device]} reload={reload} />}
       <Status device={device} addresses={addresses} />
       <SetupCards {...access} device={device} />
       <DeviceOptions {...access} device={device} reload={reload} />
@@ -105,7 +107,7 @@ function Status({ device: d, addresses }: { device: Device; addresses: string[] 
   const waiting = d.agents.filter((a) => a.outbox != null).reduce<number | null>((sum, a) => (sum ?? 0) + Number(a.outbox), null);
   const limits = d.settings;
   const facts: [string, ReactNode][] = [
-    ["Last report", d.ts ? ago(isoOf(d.ts)) : null],
+    ["Last report", d.reported ? ago(isoOf(d.reported)) : null],
     ["On for", d.online && h?.boot ? duration((Date.now() / 1000 - h.boot) / 60) : null],
     ["Temperature of the Pi", h?.temperature != null ? `${h.temperature} °C${h.temperature >= 80 ? ", too hot" : ""}` : null],
     ["Power supply", h?.undervoltage == null ? null : h.undervoltage ? "too weak since the last start" : "fine"],
