@@ -10,15 +10,16 @@ import SettingsView from "./SettingsView";
 import Knowledge from "./Knowledge";
 import Ask from "./Ask";
 import Air from "./Air";
+import AllCameras from "./AllCameras";
 import Temperature from "./Temperature";
 import Network from "./Network";
 import Camera from "./Camera";
-import AllCameras from "./AllCameras";
 import Devices from "./Devices";
 import Bioreactor from "./Bioreactor";
 import Microphones from "./Microphones";
 import Embeddings from "./Embeddings";
 import { Poll, usePoll } from "./hooks";
+import Shell from "./kit/Shell";
 import { ALL_DEVICES, FEATURES, NEW_DEVICE, Sensor, preferred, remember, withSensor } from "./sensors";
 
 /** What it takes to ask the gateway something. */
@@ -73,12 +74,13 @@ export const href = (tab: Tab, device?: string | null, page?: string) =>
 type Route = { tab: Tab; device: string | null; page?: string | null };
 
 function routeOf(hash: string): Route {
-  const [page, ...rest] = hash.slice(1).split("/");
-  let device = rest.join("/");
-  try { device = decodeURIComponent(device); } catch { /* typed by hand: take it as it is */ }
-  const tab = TABS.find((t) => t.toLowerCase() === page) ?? "Overview";
-  if (device === ALL_DEVICES && !pageOf(tab).all) device = "";
-  return { tab, device: device || null };
+  const [name, device, page] = hash.slice(1).split("/").map(decoded);
+  const tab = TABS.find((t) => t.toLowerCase() === name) ?? "Overview";
+  const one = device && (device !== ALL_DEVICES || pageOf(tab).all);
+  return { tab, device: one ? device : null, page: page || null };
+}
+function decoded(part: string) {
+  try { return decodeURIComponent(part); } catch { return part; } // typed by hand: take it as it is
 }
 
 function useRoute() {
@@ -113,7 +115,7 @@ export default function App() {
 
 function Dashboard({ session, logout }: { session: Session; logout: () => void }) {
   const { route, complete } = useRoute();
-  const { tab, device } = route;
+  const { tab, device, page = null } = route;
   const { view: View, sensor, all } = pageOf(tab);
   const listed = sensor || tab === "Overview" || tab === "Devices";
   const poll = usePoll<DeviceList>(session, listed ? "/v1/admin/devices" : null, 30_000, logout);
@@ -125,32 +127,10 @@ function Dashboard({ session, logout }: { session: Session; logout: () => void }
   }));
 
   return (
-    <div className="app">
-      <header className="side">
-        <h1>Voice bot</h1>
-        <nav aria-label="Pages">
-          {GROUPS.map((g) => (
-            <div className="nav-group" key={g.tabs[0]}>
-              {g.title && <span className="nav-title">{g.title}</span>}
-              {g.tabs.map((t) => (
-                <a key={t} href={href(t, t === tab ? device : null)} className={t === tab ? "nav-item active" : "nav-item"}
-                   aria-current={t === tab ? "page" : undefined}>
-                  <Icon name={PAGES[t].icon} />{t}
-                </a>
-              ))}
-            </div>
-          ))}
-        </nav>
-        <div className="side-foot">
-          <span className="host" title={session.url}>{new URL(session.url).host}</span>
-          <button className="nav-item" onClick={logout}><Icon name="lock" />Lock</button>
-        </div>
-      </header>
-      <main>
-        {sensor ? <SensorPage tab={tab} sensor={sensor} view={View} all={all} complete={complete} {...props} />
-          : <><h1 className="page-title">{tab}</h1><View {...props} /></>}
-      </main>
-    </div>
+    <Shell name="Voice bot" about={new URL(session.url).host} icon="microphone" groups={groups} current={tab} title={tab}
+           foot={<button className="k-nav" onClick={logout}><Icon name="lock" />Lock</button>}>
+      {sensor ? <SensorPage tab={tab} sensor={sensor} view={View} all={all} complete={complete} {...props} /> : <View {...props} />}
+    </Shell>
   );
 }
 
@@ -172,10 +152,7 @@ function SensorPage({ tab, sensor, view: View, all, complete, ...props }: ViewPr
   const chosen = options?.find((d) => d.name === device);
   return (
     <>
-      <div className="page-head">
-        <h1 className="page-title">{tab}</h1>
-        <DevicePicker tab={tab} devices={options ?? []} current={device} all={all?.name} />
-      </div>
+      <DevicePicker tab={tab} devices={options ?? []} current={device} all={all?.name} />
       {all && device === ALL_DEVICES ? <all.view {...props} />
         : loading ? <p className="muted">Loading…</p>
         : none ? <NoDevice sensor={sensor} />
@@ -200,7 +177,7 @@ function NoDevice({ sensor }: { sensor: Sensor }) {
     <section className="card">
       <h2>No device with {FEATURES[sensor].one} yet</h2>
       <p className="muted">
-        <a href={href("Devices", NEW_DEVICE)}>Add a device</a> that has {sensor === "microphones" ? "them" : "one"}, or switch it on in the options of one
+        <a href={href("Devices", NEW_DEVICE)}>Add a device</a> that has {sensor === "microphones" ? "them" : "one"}, or add it to the options of one
         that you already have, under <a href={href("Devices")}>Devices</a>.
       </p>
     </section>
