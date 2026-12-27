@@ -32,6 +32,9 @@ What the code does not say. Setup and endpoints are in README.md.
 - **What a device shares leaves the home.** Pages and cards need `share=True`, and nothing that was said or
   heard, nothing about the network and no picture may get it. `app/tools/device_views.py` keeps the copies in
   documents of their own, not in the status, which is read for every look at the list.
+- **The user edits the agents of the home** (Agents page). `ALERTS`, `AIR` and `WEATHER` in the code are only their originals; what the
+  user changed is in Cosmos DB and wins. The keys of agents and of `SOURCES` (`app/agent_sources.py`) are stored: do not rename
+  them. A source only reads, and never gives out photos, signed links or the network monitor's data.
 - There can be several Pis with the same sensor. Every dashboard page about a sensor therefore gets the
   device picker (README, "Adding a page for a new sensor"), and nothing in the dashboard may depend on
   `AIR_DEVICE_ID`: it is only the default for calls that name no device.

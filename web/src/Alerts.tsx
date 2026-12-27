@@ -35,7 +35,7 @@ export default function Alerts(props: ViewProps) {
       {list.error && <p className="error">{list.error}</p>}
       <div className="alerts-top">
         <Agent key={hours} {...access} days={hours / 24} page={list.stale ? null : data} />
-        <AgentChat {...access} title="Ask the alerts agent" path="/v1/admin/alerts/ask" examples={EXAMPLES} ready={data?.agent !== false} />
+        <AgentChat {...access} title="Ask the alerts agent" agent="alerts" path="/v1/admin/alerts/ask" examples={EXAMPLES} ready={data?.agent !== false} />
       </div>
       <section className="card" aria-busy={list.stale}>
         <h2>Alerts <span className="muted small">{data ? data.total : list.error ? "" : "loading…"}</span></h2>

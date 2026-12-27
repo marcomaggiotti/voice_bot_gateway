@@ -24,6 +24,8 @@ Dashboard endpoints (X-API-Key: ADMIN_API_KEY)
   POST /v1/admin/alerts/report   {"days": 7} the agent looks again and reports (app/alert_agent.py)
   POST /v1/admin/alerts/ask      {"text"} a question about the alerts; `talk`: what the agents asked each other
   POST /v1/admin/air/ask         {"text"} a question to the air agent, which asks the weather agent (app/air_agents.py)
+  GET/POST /v1/admin/agents      the agents of the home, and what they can read; add one (app/home_agents.py)
+  PUT/DELETE /v1/admin/agents/{key}      change it; remove it, or have the original again; POST .../ask asks it
   GET  /v1/admin/transit         live departures from the home stop + disruptions
   GET  /v1/admin/knowledge       qdrant-manager collections
   GET  /v1/admin/knowledge/...   what is stored: documents, entries (search), one entry's embedding
@@ -107,9 +109,11 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app import activity, media, speech
 from app.agents import Orchestrator
-from app.air_agents import AirAgent, WeatherAgent
-from app.alert_agent import AlertAgent
-from app.langchain_agents import Model, NotAvailable
+from app.agent_sources import DATA, SERVICES, SOURCES, Home
+from app.air_agents import AIR, WEATHER
+from app.alert_agent import ALERTS, AlertReports
+from app.home_agents import Refused, Team
+from app.langchain_agents import COMMON, Model, NotAvailable
 from app.config import Settings, get_settings
 from app.memory import ConversationMemory
 from app.runtime import RuntimeSettings
@@ -818,7 +822,7 @@ async def _all_alerts(app: FastAPI, days: float) -> list[dict]:
 
 
 def _make_home_agents(app: FastAPI) -> None:
-    """The alerts agent asks the air agent, and that the weather agent."""
+    """The alerts agent asks the air agent, and that the weather agent; the user can change them and add others."""
     state = app.state
 
     async def the_devices() -> list[dict]:
@@ -832,8 +836,10 @@ def _make_home_agents(app: FastAPI) -> None:
 
     state.home_model = Model(state.settings)
     state.outdoors = outdoors.Outdoors(lambda: state.runtime.home_location, lambda: state.http)
-    state.air_agent = AirAgent(state.home_model, WeatherAgent(state.home_model, state.outdoors), the_alerts, the_devices, air_readings)
-    state.alert_agent = AlertAgent(state.home_model, state.air_agent, the_alerts, the_devices)
+    home = Home(settings=state.settings, runtime=state.runtime, http=lambda: state.http, clock=time.time, alerts=the_alerts, devices=the_devices,
+                readings=air_readings, temperatures=state.temperatures, microphones=state.microphones, outdoors=state.outdoors)
+    state.team = Team(state.home_model, home, [ALERTS, AIR, WEATHER])
+    state.alert_reports = AlertReports(state.team)
 
 
 def _zone(name: str) -> ZoneInfo:
@@ -871,7 +877,7 @@ async def all_alerts(
     rows = alerts.chosen(found, kind)
     return {"days": days, "counts": {k: len(alerts.chosen(found, k)) for k in alerts.KINDS}, "total": len(rows), "offset": offset,
             "active": len(alerts.chosen(found, active=True)), "alerts": _with_photos(s, rows[offset:offset + limit]),
-            "report": _shown_report(s, state.alert_agent.report(days, zone, found)), "agent": bool(s.openai_api_key)}
+            "report": _shown_report(s, state.alert_reports.report(days, zone, found)), "agent": bool(s.openai_api_key)}
 
 
 class ReportRequest(BaseModel):
@@ -891,21 +897,21 @@ class AlertQuestion(BaseModel):
 async def alerts_report(request: Request, body: ReportRequest) -> dict:
     state, zone = request.app.state, _zone(body.tz)
     await _with_agent(request, "alerts", f"Report on the last {body.days:g} days",
-                      lambda: state.alert_agent.write_report(body.days, zone, body.again))
-    return {"report": _shown_report(state.settings, state.alert_agent.report(body.days, zone, await _all_alerts(request.app, body.days)))}
+                      lambda: state.alert_reports.write_report(body.days, zone, body.again))
+    return {"report": _shown_report(state.settings, state.alert_reports.report(body.days, zone, await _all_alerts(request.app, body.days)))}
 
 
 @app.post("/v1/admin/alerts/ask", dependencies=[Admin])
 async def ask_about_alerts(request: Request, body: AlertQuestion) -> dict:
     zone = _zone(body.tz)
-    return await _with_agent(request, "alerts", body.text, lambda: request.app.state.alert_agent.answer("dashboard", body.text, zone))
+    return await _with_agent(request, "alerts", body.text, lambda: request.app.state.team.agents["alerts"].answer("dashboard", body.text, zone))
 
 
 @app.post("/v1/admin/air/ask", dependencies=[Admin])
 async def ask_about_air(request: Request, body: AlertQuestion, s: OfDevice) -> dict:
     """The air agent directly, about the sensor of the chosen device."""
     zone, device = _zone(body.tz), s.air_device_id
-    return await _with_agent(request, "air", body.text, lambda: request.app.state.air_agent.answer(
+    return await _with_agent(request, "air", body.text, lambda: request.app.state.team.agents["air"].answer(
         f"dashboard/{device}", body.text, zone, about=f"(The sensor of the device {device}.) "))
 
 
@@ -915,6 +921,7 @@ async def _with_agent(request: Request, agent: str, question: str, work):
     trace, token = activity.begin(agent, "dashboard")
     trace.question, trace.agent = question, agent
     try:
+        await request.app.state.team.load(request.app.state.http, request.app.state.settings)
         return await work()
     except NotAvailable as exc:
         trace.error, trace.status = str(exc), 503
@@ -927,6 +934,73 @@ async def _with_agent(request: Request, agent: str, question: str, work):
         raise
     finally:
         request.app.state.activity.finish(trace, token)
+
+
+# ---------------------------------------------------------------- the agents of the home
+
+
+class AgentDefinition(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    title: str = Field(min_length=1, max_length=40, pattern=r"^[^\x00-\x1f\x7f]*$")
+    about: str = Field(min_length=1, max_length=400, description="what the other agents can ask it")
+    role: str = Field(min_length=1, max_length=8000)
+    report: str = Field(default="", max_length=4000, description="only the alerts agent: how to write the report")
+    data: list[Literal[DATA]] = Field(default=[], max_length=len(DATA))
+    services: list[Literal[SERVICES]] = Field(default=[], max_length=len(SERVICES))
+    asks: list[str] = Field(default=[], max_length=20)
+
+
+AgentKey = Annotated[str, PathParam(max_length=40)]
+
+
+@app.get("/v1/admin/agents", dependencies=[Admin])
+async def home_agents(request: Request) -> dict:
+    return await _change_agents(request)
+
+
+@app.post("/v1/admin/agents", dependencies=[Admin])
+async def add_agent(request: Request, body: AgentDefinition) -> dict:
+    return await _change_agents(request, request.app.state.team.add, body.model_dump())
+
+
+@app.put("/v1/admin/agents/{key}", dependencies=[Admin])
+async def change_agent(request: Request, body: AgentDefinition, key: AgentKey) -> dict:
+    return await _change_agents(request, request.app.state.team.change, key, body.model_dump())
+
+
+@app.delete("/v1/admin/agents/{key}", dependencies=[Admin])
+async def remove_agent(request: Request, key: AgentKey) -> dict:
+    """One of those that come with the gateway is not removed: it is again as it was originally."""
+    return await _change_agents(request, request.app.state.team.remove, key)
+
+
+async def _change_agents(request: Request, change=None, *args) -> dict:
+    state, key = request.app.state, None
+    try:
+        if change:
+            key = await change(state.http, state.settings, *args)
+        else:
+            await state.team.load(state.http, state.settings)
+    except KeyError:
+        raise HTTPException(404, "there is no such agent") from None
+    except Refused as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except httpx.HTTPError as exc:
+        raise _cosmos_error(exc, writing=bool(change)) from exc
+    return {"agents": state.team.shown(), "added": key, "always": COMMON, "stored": registry.cosmos_ready(state.settings),
+            "ready": bool(state.settings.openai_api_key),
+            "sources": [{"key": k, "kind": s.kind, "title": s.title, "about": s.about, "where": s.where, "tools": s.names} for k, s in SOURCES.items()]}
+
+
+@app.post("/v1/admin/agents/{key}/ask", dependencies=[Admin])
+async def ask_agent(request: Request, body: AlertQuestion, key: AgentKey) -> dict:
+    zone, team = _zone(body.tz), request.app.state.team
+
+    async def work() -> dict:
+        if key not in team.agents:
+            raise HTTPException(404, "there is no such agent")
+        return await team.agents[key].answer("dashboard", body.text, zone)
+    return await _with_agent(request, key, body.text, work)
 
 
 # ---------------------------------------------------------------- temperature sensor
