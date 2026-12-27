@@ -14,9 +14,10 @@ def reading(ts, temperature, **more):
             "temperature_max": temperature + 0.5, **more}
 
 
-def test_the_temperature_of_the_chosen_device(two_pis):  # noqa: F811
+def test_the_temperature_of_the_chosen_device(two_pis, monkeypatch):  # noqa: F811
     c, cosmos, _ = two_pis
-    now = int(time.time()) // 300 * 300
+    now = 1_790_000_000 // 1800 * 1800 + 600  # both readings are in the same half hour, whenever the test runs
+    monkeypatch.setattr(c.app.state.temperatures, "clock", lambda: now)
     rows = [reading(now - 600, 0.5, humidity=40, sensor="bme280"), reading(now - 300, 2.5, humidity=50),
             reading(now - 90000, 30), {"id": "bad", "type": "temperature", "ts": now, "temperature": None}]
     cosmos[ATTIC].update({r["id"]: r for r in rows})

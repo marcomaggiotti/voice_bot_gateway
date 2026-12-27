@@ -48,6 +48,11 @@ What the code does not say. Setup and endpoints are in README.md.
   log, settings changed in the dashboard). Outgoing IP addresses are shared with strangers, so a free
   API can answer 429 although we made few requests. Weather therefore falls back from Open-Meteo to
   MET Norway; the place-name lookup has no fallback.
+- **Outgoing traffic is limited: 5 GB a month on the Hobby plan,** then the service costs more or is
+  suspended until the next month. Incoming is free; uploads to the media storage count. So nothing large
+  may pass through the gateway: clips go straight between the Pi, the media storage and the browser, over
+  links that `app/media.py` signs. And nothing may poll or stream without an end: `web/src/useLive.ts`
+  stops when nobody is at the page.
 - `ADMIN_API_KEY` opens the dashboard; while it is unset, `GATEWAY_API_KEY` does.
 
 ## Drago

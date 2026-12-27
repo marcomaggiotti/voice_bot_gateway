@@ -83,6 +83,8 @@ export type MotionAlert = {
   id: string; alert_id: string; ts: number; time: string; local_time?: string; score?: number;
   mode?: "day" | "night"; duration?: number | null; recording?: boolean; clip?: boolean;
   thumb_url?: string; image_url?: string;
+  clip_uploaded?: boolean; clip_deleted?: boolean;
+  clip_url?: string | null; clip_download_url?: string | null; // straight to the media storage, for an hour or two
 };
 export type PmAlarm = {
   id: string; alert_id: string; ts: number; metric: Metric; label?: string; threshold: number; start: number;
@@ -93,6 +95,10 @@ export type SensorAlert = {
   id: string; alert_id: string; ts: number; problem: string; label: string; detail?: string; start: number;
   end: number | null; active: boolean; image?: boolean; photo_mode?: string | null; thumb_url?: string; image_url?: string;
 };
+/** A picture that the camera took. Its tag says why: a movement, an air alarm that began, or trouble with the air sensor. */
+export type Picture = (MotionAlert & { tag: "movement" }) | (PmAlarm & { tag: "air" }) | (SensorAlert & { tag: "sensor" });
+export type PictureTag = Picture["tag"];
+export type PicturePage = { pictures: Picture[]; counts: Record<PictureTag, number> };
 export type Sensitivity = "low" | "medium" | "high";
 export type CameraMode = "auto" | "day" | "night";
 export type PiSettings = {
@@ -247,8 +253,8 @@ function callUrl(s: Session, path: string): string {
 }
 
 /** The raw response, for images; only a rejected key is turned into an error. */
-export async function callRaw(s: Session, path: string): Promise<Response> {
-  const res = await fetch(callUrl(s, path), { headers: { "X-API-Key": s.key }, cache: "no-store" });
+export async function callRaw(s: Session, path: string, signal?: AbortSignal): Promise<Response> {
+  const res = await fetch(callUrl(s, path), { headers: { "X-API-Key": s.key }, cache: "no-store", signal });
   if (res.status === 401) throw new AuthError("The API key was not accepted.");
   return res;
 }
@@ -266,6 +272,8 @@ export async function call<T>(s: Session, path: string, init: RequestInit = {}):
   if (!res.ok) {
     let detail = `HTTP ${res.status}`;
     try { detail = (await res.json()).detail ?? detail; } catch { /* not JSON */ }
+    // The gateway's own errors say what is missing. This one means that it does not know the address at all.
+    if (detail === "Not Found") detail = "The gateway does not offer this yet. If it is just being updated, it works in a few minutes.";
     throw new Error(String(detail));
   }
   return res.json() as Promise<T>;

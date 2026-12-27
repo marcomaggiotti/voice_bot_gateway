@@ -1,9 +1,10 @@
-"""Sentinel alerts: media storage backends, photo uploads, signed photo URLs, live view,
+"""Sentinel alerts: media storage backends, photo uploads, signed photo URLs, links to clips, live view,
 dashboard settings for the Pi and the µg/m³ filter (all offline)."""
 
 from __future__ import annotations
 
 import json
+import re
 import time
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -60,6 +61,52 @@ def test_sigv4_matches_botocore(url, region, signature):
     assert h["Authorization"].endswith(
         f"SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date, Signature={signature}")
     assert h["x-amz-date"] == "20261213T101530Z"
+
+
+CLIP = "sentinel-pi/alerts/motion-20261227-050000.mp4"
+FIVE = datetime(2026, 12, 27, 5, 0, tzinfo=timezone.utc)
+
+
+def query_of(url: str) -> dict[str, str]:
+    return {k: v for k, [v] in parse_qs(urlsplit(url).query).items()}
+
+
+def test_azure_links_match_sdk():
+    # Expected signatures computed with azure-storage-blob 12.31's generate_blob_sas.
+    store = media.AzureBlobStore("sentinelmedia", AZURE_KEY, "sentinel-alerts", None)
+    [upload] = store.upload_links(CLIP, "video/mp4", FIVE, 7200)
+    assert upload.headers == {"x-ms-blob-type": "BlockBlob", "Content-Type": "video/mp4"}
+    assert query_of(upload.url) == {"sp": "cw", "se": "2026-12-27T07:00:00Z", "spr": "https", "sv": "2023-11-03",
+                                    "sr": "b", "sig": "eOldnw4RzMrQzfC5ia9MmmjK4plvypMbIW4ItDv7Yfg="}
+    play = store.link(CLIP, FIVE, 7200)
+    assert play.startswith(f"https://sentinelmedia.blob.core.windows.net/sentinel-alerts/{CLIP}?")
+    assert query_of(play)["sig"] == "/e9YYL8im/T075zIG1pdJBESF/cw0XJBrK2lSOG/as0=" and query_of(play)["sp"] == "r"
+    save = query_of(store.link(CLIP, FIVE, 7200, download_as="clip.mp4"))
+    assert save["rscd"] == 'attachment; filename="clip.mp4"'
+    assert save["sig"] == "yoRcMUPdRa1pTDZKTM2AJlvecqfS3aaOhzZWnKR4mKg="
+
+
+def test_s3_and_r2_links_match_botocore():
+    # Expected signatures computed with boto3 1.45's generate_presigned_url.
+    store = media.S3Store("r2", "alerts", "auto", "AKIAIOSFODNN7EXAMPLE", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+                          None, "https://acc123.r2.cloudflarestorage.com")
+    [upload] = store.upload_links(CLIP, "video/mp4", FIVE, 7200)
+    assert upload.url.startswith(f"https://acc123.r2.cloudflarestorage.com/alerts/{CLIP}?")
+    assert query_of(upload.url) == {
+        "X-Amz-Algorithm": "AWS4-HMAC-SHA256", "X-Amz-Date": "20261227T050000Z", "X-Amz-Expires": "7200",
+        "X-Amz-Credential": "AKIAIOSFODNN7EXAMPLE/20261227/auto/s3/aws4_request", "X-Amz-SignedHeaders": "host",
+        "X-Amz-Signature": "a5bbbb28dbc3f5b86e935a89325def1418b669c5a9c912ea5b4007383d26b05c"}
+    assert query_of(store.link(CLIP, FIVE, 7200))["X-Amz-Signature"] == \
+        "5b6c328863e8b6167da97373116d518204f8bbe973e3c2e65ef3c7cd698ee272"
+    save = query_of(store.link(CLIP, FIVE, 7200, download_as="clip.mp4"))
+    assert save["response-content-disposition"] == 'attachment; filename="clip.mp4"'
+    assert save["X-Amz-Signature"] == "1f3fb78a0aca7a71febcfa241ba39cb8b5685947135c960a514446073db04d9e"
+
+
+def test_a_file_name_cannot_add_to_the_header():
+    store = media.AzureBlobStore("sentinelmedia", AZURE_KEY, "sentinel-alerts", None)
+    named = query_of(store.link(CLIP, FIVE, 60, download_as='café"; x=\r\nSet-Cookie: a.mp4'))["rscd"]
+    assert re.fullmatch(r'attachment; filename="[\w.-]+"', named, re.ASCII), named
 
 
 # ---------------------------------------------------------------- media stores
@@ -158,6 +205,21 @@ async def test_mirror_writes_everywhere_and_reads_the_first_copy(tmp_path):
 
     with pytest.raises(media.MediaError, match="broken: answered 500"):
         await media.MirrorStore([first, Broken()]).put("pi/alerts/y.jpg", JPEG, "image/jpeg")
+    await mirror.delete("pi/alerts/x.jpg")
+    await mirror.delete("pi/alerts/x.jpg")  # there is none any more
+    assert await mirror.get("pi/alerts/x.jpg") is None
+
+
+def test_a_clip_goes_to_every_cloud_and_comes_from_the_first(tmp_path):
+    local = media.LocalStore(tmp_path)
+    azure = media.AzureBlobStore("sentinelmedia", AZURE_KEY, "sentinel-alerts", None)
+    aws = media.S3Store("s3", "my-alerts", "eu-central-1", "AK", "SK", None)
+    everywhere = media.MirrorStore([local, azure, aws])
+    assert [urlsplit(up.url).netloc for up in everywhere.upload_links(CLIP, "video/mp4", FIVE, 60)] == \
+        ["sentinelmedia.blob.core.windows.net", "my-alerts.s3.eu-central-1.amazonaws.com"]
+    assert everywhere.link(CLIP, FIVE, 60) == azure.link(CLIP, FIVE, 60)
+    only_here = media.MirrorStore([local])
+    assert only_here.upload_links(CLIP, "video/mp4", FIVE, 60) == [] and only_here.link(CLIP, FIVE, 60) is None
 
 
 def test_build_explains_what_is_missing(tmp_path):
@@ -203,13 +265,14 @@ class FakeCosmos:
             self.writes.append(body)
             self.docs[body["id"]] = body
             return httpx.Response(200, json=body)
-        doc_type = body["query"].split("c.type = '")[1].split("'")[0]
-        since = next((p["value"] for p in body["parameters"] if p["name"] == "@since"), 0)
-        found = [{**d, "_rid": "x"} for d in self.docs.values() if d.get("type") == doc_type
-                 and (d.get("ts", 0) >= since or d.get("active") is True)]
+        # The types asked for, and whether only those with a picture.
+        wanted = dict(re.findall(r"c\.type = '(\w+)'( AND c\.image = true)?", body["query"]))
         given = {p["name"]: p["value"] for p in body["parameters"]}
-        if "@until" in given:
-            found = [d for d in found if d["ts"] < given["@until"]]
+        since, until = given.get("@since", 0), given.get("@until", float("inf"))
+        ongoing = "OR c.active = true" in body["query"]
+        found = [{**d, "_rid": "x"} for d in self.docs.values() if d.get("type") in wanted
+                 and (not wanted[d["type"]] or d.get("image") is True)
+                 and (since <= d.get("ts", 0) < until or (ongoing and d.get("active") is True))]
         if "COUNT(1)" in body["query"]:
             return httpx.Response(200, json={"Documents": [len(found)]})
         if "ORDER BY c.ts DESC" in body["query"]:
@@ -307,6 +370,113 @@ def test_alert_gallery_pages_and_dates(sentinel_app):
     assert page(f"start={day - 100}&end={day}") == ([], 0)
     for bad in (f"start={day}", f"end={day}", f"start={day}&end={day}", "offset=-1"):
         assert client.get(f"/v1/admin/sentinel/alerts?{bad}", headers=ADMIN).status_code == 422, bad
+
+
+def test_all_pictures_are_one_gallery_with_tags(sentinel_app):
+    client, cosmos, _ = sentinel_app
+    now = int(time.time())
+
+    def store(doc_type, alert_id, ago, **fields):
+        cosmos.docs[alert_id] = {"id": alert_id, "type": doc_type, "alert_id": alert_id, "ts": now - ago, **fields}
+
+    store("motion_alert", "motion-20261226-133500", 100)
+    store("pm_alarm", f"pm-pm10-{now - 200}", 200, image=True, metric="pm10", active=True)
+    store("motion_alert", "motion-20261226-132200", 300)
+    store("sensor_alert", f"sensor-disconnected-{now - 400}", 400, image=True)
+    store("pm_alarm", f"pm-pm25-{now - 500}", 500, image=False, metric="pm25", active=True)  # the camera was off
+    store("pm_alarm", "pm-pm25-5", now - 5, image=True, metric="pm25", active=True)  # ongoing, but begun long ago
+
+    def gallery(query=""):
+        r = client.get(f"/v1/admin/sentinel/pictures?hours=1{query}", headers=ADMIN)
+        assert r.status_code == 200, r.text
+        assert r.json()["counts"] == {"movement": 2, "air": 1, "sensor": 1}, "whatever is shown"
+        return r.json()["pictures"]
+
+    everything = gallery()
+    assert [p["tag"] for p in everything] == ["movement", "air", "movement", "sensor"], "newest first"
+    assert all(p["thumb_url"] and p["image_url"] for p in everything) and "_rid" not in everything[0]
+    assert [p["alert_id"] for p in gallery("&tag=air")] == [f"pm-pm10-{now - 200}"]
+    assert [p["ts"] for p in gallery("&tag=movement&limit=1&offset=1")] == [now - 300]
+    assert client.get("/v1/admin/sentinel/pictures", params={"tag": "cat"}, headers=ADMIN).status_code == 422
+    assert client.get("/v1/admin/sentinel/pictures").status_code == 401
+
+
+@pytest.fixture
+def cloud(sentinel_app, monkeypatch):
+    """The same with Azure as the media storage; `requests`: what it was asked."""
+    client, cosmos, _ = sentinel_app
+    s, answer, requests = client.app.state.settings, cosmos.handler, []
+    monkeypatch.setattr(s, "media_storage", "azure")
+    monkeypatch.setattr(s, "azure_storage_connection_string", f"AccountName=sentinelmedia;AccountKey={AZURE_KEY}")
+
+    def handler(request):
+        if request.url.host != "sentinelmedia.blob.core.windows.net":
+            return answer(request)
+        requests.append((request.method, request.url.path))
+        return httpx.Response(202)
+
+    client.app.state.http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    return client, cosmos, requests
+
+
+def test_the_pi_uploads_a_clip_straight_to_the_storage(cloud, monkeypatch):
+    client, _, requests = cloud
+    url = "/v1/sentinel/alerts/motion-20261227-050000/clip"
+    assert client.post(url).status_code == client.delete(url).status_code == 401
+    assert client.post(url, headers={"X-Device-Key": "secret"}).status_code == 401, "not the API key"
+    for other in ("pm-pm25-1766811600", "report-1"):
+        assert client.post(f"/v1/sentinel/alerts/{other}/clip", headers=DEVICE).status_code == 400, other
+
+    r = client.post(url, params={"device": "attic"}, headers=DEVICE)
+    assert r.status_code == 200, r.text
+    [upload] = r.json()["uploads"]
+    parts, query = urlsplit(upload["url"]), query_of(upload["url"])
+    assert parts.netloc == "sentinelmedia.blob.core.windows.net"
+    assert parts.path == "/sentinel-alerts/attic/alerts/motion-20261227-050000.mp4"
+    assert query["sp"] == "cw" and upload["headers"]["Content-Type"] == "video/mp4"
+    left = datetime.fromisoformat(query["se"]).timestamp() - time.time()
+    assert 29 * 60 < left <= 30 * 60, "only for a while"
+    assert requests == [], "the clip does not pass through here"
+
+    assert client.delete(url, params={"device": "attic"}, headers=DEVICE).status_code == 200
+    assert requests == [("DELETE", "/sentinel-alerts/attic/alerts/motion-20261227-050000.mp4")]
+    monkeypatch.setattr(client.app.state.settings, "azure_storage_connection_string", "")
+    client.app.state.media = None
+    r = client.post(url, headers=DEVICE)
+    assert r.status_code == 503 and "AZURE_STORAGE_CONNECTION_STRING" in r.json()["detail"]
+
+
+def test_a_folder_takes_no_clips(sentinel_app):
+    client, _, _ = sentinel_app
+    r = client.post("/v1/sentinel/alerts/motion-20261227-050000/clip", headers=DEVICE)
+    assert r.status_code == 501 and "MEDIA_STORAGE" in r.json()["detail"]
+
+
+def test_a_movement_in_the_gallery_links_to_its_clip(cloud, monkeypatch):
+    client, cosmos, requests = cloud
+    now = int(time.time())
+    for ago, fields in ((100, {"clip": True, "clip_uploaded": True}), (200, {"clip": True}), (300, {})):
+        alert_id = f"motion-20261227-0{ago}00"
+        cosmos.docs[alert_id] = {"id": alert_id, "type": "motion_alert", "alert_id": alert_id, "ts": now - ago, **fields}
+
+    def gallery():
+        r = client.get("/v1/admin/sentinel/pictures?hours=1", headers=ADMIN)
+        assert r.status_code == 200, r.text
+        return r.json()["pictures"]
+
+    first, still_there, without = gallery()
+    play, save = first["clip_url"], first["clip_download_url"]
+    assert urlsplit(play).path == "/sentinel-alerts/sentinel-pi/alerts/motion-20261227-010000.mp4"
+    assert query_of(play)["sp"] == query_of(save)["sp"] == "r", "a link to read, not to write"
+    assert query_of(save)["rscd"] == 'attachment; filename="sentinel-pi_motion-20261227-010000.mp4"'
+    left = datetime.fromisoformat(query_of(play)["se"]).timestamp() - time.time()
+    assert 3600 - 5 <= left <= 7200, "valid for one to two hours"
+    assert "clip_url" not in still_there and "clip_url" not in without
+    assert requests == []
+
+    monkeypatch.setattr(client.app.state.settings, "azure_storage_connection_string", "")
+    client.app.state.media = None
+    assert "clip_url" not in gallery()[0], "the list is there all the same"
 
 
 def test_alarm_list_includes_ongoing_alarms(sentinel_app):

@@ -1,29 +1,10 @@
-import { ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import type { ViewProps } from "./App";
+import type { ReactNode } from "react";
+import { Access, ViewProps, href } from "./App";
 import { AlarmLightsCard, DayNight, MovementAlerts, useLights, usePiSettings } from "./CameraControls";
-import { AuthError, MotionAlert, PmAlarm, SentinelSettings, SensorAlert, Session, call, callRaw, gatewayUrl } from "./api";
-import { ago, duration, usePoll } from "./hooks";
-
-const RANGES = [{ hours: 24, label: "24 h" }, { hours: 168, label: "7 days" }, { hours: 720, label: "30 days" }];
-// Each request keeps the live view on for LIVE_SECONDS and is renewed every LIVE_RENEW_MS while
-// the tab is open and visible, so a closed tab stops the camera within LIVE_SECONDS.
-const LIVE_SECONDS = 90;
-const LIVE_RENEW_MS = 30000;
-const isoOf = (ts: number) => new Date(ts * 1000).toISOString();
-const PAGE_SIZE = 24;
-/** Midnight of a date field's day ("2026-12-19"), in this browser's time zone, as unix time. */
-const midnight = (day: string, plusDays = 0) => {
-  const [y, m, d] = day.split("-").map(Number);
-  return new Date(y, m - 1, d + plusDays).getTime() / 1000;
-};
-const today = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-};
-const stamp = (ts: number) => new Date(ts * 1000).toLocaleString(undefined,
-  { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit" });
-const shortStamp = (ts: number) => new Date(ts * 1000).toLocaleString(undefined,
-  { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+import Gallery from "./Gallery";
+import type { SentinelSettings } from "./api";
+import { ago, usePoll } from "./hooks";
+import { useLive, useLiveSwitch } from "./useLive";
 
 export default function Camera({ session, onAuthError }: ViewProps) {
   const view = usePoll<SentinelSettings>(session, "/v1/admin/sentinel/settings", 10000, onAuthError);
@@ -40,314 +21,35 @@ export default function Camera({ session, onAuthError }: ViewProps) {
         <AlarmLightsCard pi={pi} lights={lights} />
       </div>
       <Gallery session={session} onAuthError={onAuthError} />
-      <AirAlarmList session={session} onAuthError={onAuthError} />
-      <SensorAlertList session={session} onAuthError={onAuthError} />
     </div>
   );
 }
 
-// ------------------------------------------------------------------------- live view
-
-function Live({ session, onAuthError, online, children }: {
-  session: Session; onAuthError: () => void; online: boolean | null; children: ReactNode;
-}) {
-  const [on, setOn] = useState(false);
-  const [frame, setFrame] = useState<{ url: string; taken: number } | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [startedAt, setStartedAt] = useState(0);
-  const [, setTick] = useState(0);
-  const seq = useRef(0);
-  const shown = useRef<string | null>(null); // object URL on screen, freed when replaced or on leaving
-  const auth = useRef(onAuthError);
-  auth.current = onAuthError;
-
-  const request = useCallback(async (seconds: number) => {
-    try {
-      await call(session, "/v1/admin/sentinel/live", { method: "POST", body: JSON.stringify({ seconds }) });
-      setError(null);
-    } catch (e) {
-      if (e instanceof AuthError) auth.current();
-      else setError((e as Error).message);
-    }
-  }, [session]);
-
-  // Ask the Pi for frames while the live view is on and this page is visible.
-  useEffect(() => {
-    if (!on) return;
-    const renew = () => { if (document.visibilityState === "visible") request(LIVE_SECONDS); };
-    renew();
-    const id = setInterval(renew, LIVE_RENEW_MS);
-    document.addEventListener("visibilitychange", renew);
-    return () => {
-      clearInterval(id);
-      document.removeEventListener("visibilitychange", renew);
-      request(0);
-    };
-  }, [on, request]);
-
-  // Fetch the newest frame about once a second (one request at a time).
-  useEffect(() => {
-    if (!on) return;
-    let alive = true;
-    let timer: number | undefined;
-    const next = async () => {
-      try {
-        const res = await callRaw(session, `/v1/admin/sentinel/live/frame?after=${seq.current}`);
-        if (res.status === 200 && alive) {
-          seq.current = Number(res.headers.get("X-Frame-Seq") || 0);
-          const taken = Number(res.headers.get("X-Frame-Time") || 0);
-          const blob = await res.blob();
-          if (alive) {
-            const url = URL.createObjectURL(blob);
-            if (shown.current) URL.revokeObjectURL(shown.current);
-            shown.current = url;
-            setFrame({ url, taken });
-          }
-        }
-      } catch (e) {
-        if (e instanceof AuthError) { auth.current(); return; }
-      }
-      setTick((t) => t + 1);
-      if (alive) timer = window.setTimeout(next, 1000);
-    };
-    next();
-    return () => { alive = false; window.clearTimeout(timer); };
-  }, [on, session]);
-
-  useEffect(() => () => { if (shown.current) URL.revokeObjectURL(shown.current); }, []);
-
-  const age = frame ? Date.now() / 1000 - frame.taken : null;
-  const fresh = age != null && age < 10 && frame!.taken >= startedAt - 5;
-  let note: string;
-  if (!on) note = frame ? `Stopped. Last frame taken ${ago(isoOf(frame.taken))}.` : "The camera is not streaming.";
-  else if (fresh) note = "Live: a new frame every second.";
+function Live({ session, onAuthError, online, children }: Access & { online: boolean | null; children: ReactNode }) {
+  const { on, toggle, note: stopped } = useLiveSwitch();
+  const { frame, live, late, error } = useLive({ session, onAuthError }, on);
+  let note: ReactNode;
+  if (stopped) note = stopped;
+  else if (!on) note = frame ? `Stopped. Last frame taken ${ago(new Date(frame.taken * 1000).toISOString())}.` : "The camera is not streaming.";
+  else if (live) note = "Live: a new frame every second.";
   else if (online === false) note = "The Pi is offline. The live view starts when it is back.";
+  else if (late) note = <>No picture arrives, although the Pi is online. The <a href={href("Devices", session.device)}>Devices page</a> shows whether its camera works.</>;
   else note = "Waiting for the Pi. It checks for requests every 5 seconds; a gateway or Pi waking from sleep can take a minute.";
 
   return (
     <section className="card">
       <h2>Live view <span className="muted small">only while this tab is open</span></h2>
       <div className="live">
-        {frame ? <img src={frame.url} alt="Live view from the Raspberry Pi camera" className={on && !fresh ? "dim" : ""} />
+        {frame ? <img src={frame.url} alt="Live view from the Raspberry Pi camera" className={on && !live ? "dim" : ""} />
                : <span className="muted small">{on ? "Waiting for the first frame…" : "No live view"}</span>}
         {frame && <span className="stamp">{new Date(frame.taken * 1000).toLocaleTimeString()}</span>}
       </div>
       <div className="row live-actions">
-        {on ? <button className="ghost" onClick={() => setOn(false)}>Stop</button>
-            : <button onClick={() => { setStartedAt(Date.now() / 1000); setOn(true); }}>Show live view</button>}
+        <button className={on ? "ghost" : ""} onClick={toggle}>{on ? "Stop" : "Show live view"}</button>
         <span className="muted small" role="status">{note}</span>
       </div>
       {error && <p className="error small">{error}</p>}
       {children}
     </section>
-  );
-}
-
-// -------------------------------------------------------------------------- gallery
-
-function Gallery({ session, onAuthError }: { session: Session; onAuthError: () => void }) {
-  const [hours, setHours] = useState(168);
-  // Set while searching by date; an empty "to" means that one day.
-  const [dates, setDates] = useState<{ from: string; to: string }>({ from: "", to: "" });
-  const [page, setPage] = useState(0);
-  const last = dates.to || dates.from;
-  const typing = [dates.from, dates.to].some((d) => d && d < "2020");  // the year is half typed
-  const badDates = typing || (!!dates.from && last < dates.from);
-  const period = dates.from ? `start=${midnight(dates.from)}&end=${midnight(last, 1)}` : `hours=${hours}`;
-  const poll = usePoll<{ alerts: MotionAlert[]; total: number }>(session,
-    badDates ? null : `/v1/admin/sentinel/alerts?${period}&limit=${PAGE_SIZE}&offset=${page * PAGE_SIZE}`, 30000, onAuthError);
-  // The open photo is tracked by id, so a new alert arriving does not swap it for another.
-  const [openId, setOpenId] = useState<string | null>(null);
-  const { error, stale } = poll;
-  const alerts = poll.data?.alerts ?? null;
-  const list = alerts ?? [];
-  const open = openId ? list.findIndex((a) => a.alert_id === openId) : -1;
-  const total = poll.data?.total ?? 0;
-  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  useEffect(() => { if (poll.data && !stale && page >= pages) setPage(pages - 1); }, [poll.data, stale, page, pages]);
-
-  const dayName = (day: string) => new Date(midnight(day) * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
-  const label = !dates.from ? `in the last ${RANGES.find((r) => r.hours === hours)!.label}`
-    : last === dates.from ? `on ${dayName(dates.from)}` : `from ${dayName(dates.from)} to ${dayName(last)}`;
-  function choose(next: { hours?: number; from?: string; to?: string }) {
-    if (next.hours) setHours(next.hours);
-    setDates(next.hours ? { from: "", to: "" } : { from: next.from ?? dates.from, to: next.to ?? dates.to });
-    setPage(0);
-    setOpenId(null);
-  }
-
-  return (
-    <section className="card">
-      <h2>Pictures of movements <span className="muted small">{alerts && !stale ? `${total} ${label}` : badDates ? "" : "loading…"}</span></h2>
-      <div className="row ranges gallery-search">
-        <div className="row" role="group" aria-label="Time range">
-          {RANGES.map((r) => (
-            <button key={r.hours} className={!dates.from && r.hours === hours ? "tab active" : "tab"}
-                    onClick={() => choose({ hours: r.hours })}>{r.label}</button>
-          ))}
-        </div>
-        <label>From <input type="date" value={dates.from} max={today()} onChange={(e) => choose(e.target.value ? { from: e.target.value } : { from: "", to: "" })} /></label>
-        <label>To <input type="date" value={dates.to} min={dates.from} max={today()} disabled={!dates.from}
-                         onChange={(e) => choose({ to: e.target.value })} /></label>
-        {dates.from && <button className="ghost" onClick={() => choose({ from: "", to: "" })}>Clear dates</button>}
-      </div>
-      {badDates && !typing && <p className="error">"To" is before "From".</p>}
-      {error && <p className="error">{error}</p>}
-      {alerts && list.length === 0 && <p className="muted">No movement in this period.</p>}
-      <ul className={stale ? "gallery refreshing" : "gallery"}>
-        {list.map((a) => (
-          <li key={a.alert_id}>
-            <button className="shot" onClick={() => setOpenId(a.alert_id)} aria-label={`Open the photo of ${stamp(a.ts)}`}>
-              <Photo src={a.thumb_url ? gatewayUrl(session, a.thumb_url) : null} />
-              <span><strong>{shortStamp(a.ts)}</strong></span>
-              <span className="muted small">{describe(a)}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
-      {total > PAGE_SIZE && (
-        <nav className="row pager" aria-label="Pages of movement alerts">
-          <button className="ghost" disabled={page === 0} onClick={() => setPage(0)}>First</button>
-          <button className="ghost" disabled={page === 0} onClick={() => setPage(page - 1)}>Newer</button>
-          <span className="muted small" role="status">Page {page + 1} of {pages}</span>
-          <button className="ghost" disabled={page >= pages - 1} onClick={() => setPage(page + 1)}>Older</button>
-          <button className="ghost" disabled={page >= pages - 1} onClick={() => setPage(pages - 1)}>Last</button>
-        </nav>
-      )}
-      {open >= 0 && (
-        <Lightbox session={session} alerts={list} index={open} onIndex={(i) => setOpenId(list[i].alert_id)}
-                  onClose={() => setOpenId(null)} />
-      )}
-    </section>
-  );
-}
-
-// ------------------------------------------------------------------------- air alarms
-
-const PM_NAMES: Record<string, string> = { pm25: "PM2.5", pm10: "PM10" };
-const µg = (v: number | null | undefined) => (v == null ? "—" : `${v.toFixed(1)} µg/m³`);
-
-/** The PM alarms, each with the photo the camera took when it started. */
-function AirAlarmList({ session, onAuthError }: { session: Session; onAuthError: () => void }) {
-  const list = usePoll<{ alarms: PmAlarm[] }>(session, "/v1/admin/sentinel/alarms?days=30", 60000, onAuthError);
-  const alarms = list.data?.alarms ?? [];
-  const now = Date.now() / 1000;
-  return (
-    <section className="card">
-      <h2>Air alarms <span className="muted small">{list.data ? `${alarms.length} in the last 30 days` : "loading…"}</span></h2>
-      {list.error && <p className="error">{list.error}</p>}
-      {list.data && alarms.length === 0 && (
-        <p className="muted">No PM alarms in the last 30 days. Set the thresholds in the Air tab.</p>
-      )}
-      <ul className="alarm-list">
-        {alarms.map((a) => {
-          const name = a.label ?? PM_NAMES[a.metric] ?? a.metric;
-          return (
-            <li key={a.id}>
-              {a.image_url
-                ? <a className="alarm-photo" href={gatewayUrl(session, a.image_url)} target="_blank" rel="noopener"
-                     aria-label={`Photo at the start of the ${name} alarm`}>
-                    <Photo src={a.thumb_url ? gatewayUrl(session, a.thumb_url) : null} />
-                  </a>
-                : <span className="alarm-photo"><span className="nophoto">No photo</span></span>}
-              <div>
-                <strong>{name} alarm</strong>{" "}
-                {a.active ? <span className="badge sev high">ongoing, now {µg(a.value)}</span>
-                  : <span className="badge sev good">ended</span>}
-                <div className="small">{stamp(a.start)}{a.end && !a.active ? ` → ${shortStamp(a.end)}` : ""}
-                  {" · "}{duration(((a.active ? now : a.end ?? now) - a.start) / 60)}</div>
-                <div className="muted small">Peak {µg(a.peak)} · alarm at {µg(a.threshold)}
-                  {a.photo_mode ? ` · ${a.photo_mode} photo` : ""}</div>
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-    </section>
-  );
-}
-
-function SensorAlertList({ session, onAuthError }: { session: Session; onAuthError: () => void }) {
-  const list = usePoll<{ alerts: SensorAlert[] }>(session, "/v1/admin/sentinel/sensor-alerts?days=30", 60000, onAuthError);
-  const alerts = list.data?.alerts ?? [];
-  const now = Date.now() / 1000;
-  return (
-    <section className="card">
-      <h2>Air sensor problems <span className="muted small">{list.data ? `${alerts.length} in the last 30 days` : "loading…"}</span></h2>
-      {list.error && <p className="error">{list.error}</p>}
-      {list.data && alerts.length === 0 && <p className="muted">None: not unplugged, swapped or silent.</p>}
-      <ul className="alarm-list">
-        {alerts.map((a) => (
-          <li key={a.id}>
-            {a.image_url
-              ? <a className="alarm-photo" href={gatewayUrl(session, a.image_url)} target="_blank" rel="noopener"
-                   aria-label={`Photo taken when the air sensor was ${a.problem}`}>
-                  <Photo src={a.thumb_url ? gatewayUrl(session, a.thumb_url) : null} />
-                </a>
-              : <span className="alarm-photo"><span className="nophoto">No photo</span></span>}
-            <div>
-              <strong>{a.label}</strong>{" "}
-              {a.active ? <span className="badge sev critical">ongoing</span> : <span className="badge sev good">ended</span>}
-              <div className="small">{stamp(a.start)}{a.end && !a.active ? ` → ${shortStamp(a.end)}` : ""}
-                {" · "}{duration(((a.active ? now : a.end ?? now) - a.start) / 60)}</div>
-              {a.detail && <div className="muted small">{a.detail}</div>}
-            </div>
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
-function describe(a: MotionAlert): string {
-  const bits = [a.mode === "night" ? "night" : "day"];
-  if (a.score != null) bits.push(`${a.score}% of the picture moved`);
-  if (a.duration) bits.push(`${Math.round(a.duration)} s`);
-  return bits.join(" · ");
-}
-
-/** A photo that may not be uploaded yet: the alert reaches Cosmos DB and the photo the gateway separately. */
-function Photo({ src, full = false }: { src: string | null; full?: boolean }) {
-  const [failed, setFailed] = useState<string | null>(null);
-  if (!src || failed === src) {
-    return <span className="nophoto">{src ? "Photo not uploaded yet" : "No photo"}</span>;
-  }
-  return <img src={src} alt={full ? "Photo of the movement" : ""} loading={full ? "eager" : "lazy"}
-              onError={() => setFailed(src)} />;
-}
-
-function Lightbox({ session, alerts, index, onIndex, onClose }: {
-  session: Session; alerts: MotionAlert[]; index: number; onIndex: (i: number) => void; onClose: () => void;
-}) {
-  const a = alerts[index];
-  const closeRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => { closeRef.current?.focus(); }, []);
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-      if (e.key === "ArrowLeft" && index > 0) onIndex(index - 1);
-      if (e.key === "ArrowRight" && index < alerts.length - 1) onIndex(index + 1);
-    };
-    window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
-  }, [index, alerts.length, onClose, onIndex]);
-
-  return (
-    <div className="lightbox" role="dialog" aria-modal="true" aria-label="Movement photo"
-         onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <figure>
-        <Photo src={a.image_url ? gatewayUrl(session, a.image_url) : null} full />
-        <figcaption>
-          <strong>{stamp(a.ts)}</strong>
-          <span>{describe(a)}</span>
-          <span>{a.clip ? "Clip recorded on the Pi (sent to Telegram)" : a.recording ? "Clip being recorded" : ""}</span>
-          <span className="nav">
-            <button className="ghost" disabled={index === 0} onClick={() => onIndex(index - 1)} aria-label="Newer">←</button>
-            <button className="ghost" disabled={index === alerts.length - 1} onClick={() => onIndex(index + 1)} aria-label="Older">→</button>
-            <button ref={closeRef} onClick={onClose}>Close</button>
-          </span>
-        </figcaption>
-      </figure>
-    </div>
   );
 }

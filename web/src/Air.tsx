@@ -1,10 +1,12 @@
 import { useState } from "react";
-import type { ViewProps } from "./App";
+import type { Access, ViewProps } from "./App";
 import {
-  Air as AirData, AirPoint, AuthError, Metric, PiAgent, PiHealth, PmAlarm, Sentinel, SentinelSettings, Session,
+  Air as AirData, AirPoint, AuthError, Metric, PiAgent, PiHealth, PmAlarm, Sentinel, SentinelSettings, SensorAlert, Session,
   gatewayUrl, noReport, saveSentinelSettings,
 } from "./api";
+import { Photo } from "./Gallery";
 import { ago, duration, usePoll } from "./hooks";
+import { shortStamp, stamp } from "./pictures";
 import { FeatureName, sendsAlerts } from "./sensors";
 
 const RANGES = [
@@ -130,6 +132,7 @@ export default function Air({ session, onAuthError }: ViewProps) {
       {d?.filter && <Matches data={d} rangeLabel={rangeLabel} />}
       <Alarms session={session} onAuthError={onAuthError} view={settings.data} error={settings.error}
               reload={settings.reload} />
+      <SensorProblems session={session} onAuthError={onAuthError} />
       <PiStatus data={pi.data} error={pi.error} />
     </div>
   );
@@ -407,6 +410,39 @@ function PiStatus({ data, error }: { data: Sentinel | null; error: string | null
           </ul>
         </>
       )}
+    </section>
+  );
+}
+
+/** When the sensor was unplugged, swapped, silent..., some with a photo of the moment. */
+function SensorProblems({ session, onAuthError }: Access) {
+  const list = usePoll<{ alerts: SensorAlert[] }>(session, "/v1/admin/sentinel/sensor-alerts?days=30", 60000, onAuthError);
+  const alerts = list.data?.alerts ?? [];
+  const now = Date.now() / 1000;
+  return (
+    <section className="card">
+      <h2>Air sensor problems <span className="muted small">{list.data ? `${alerts.length} in the last 30 days` : list.error ? "" : "loading…"}</span></h2>
+      {list.error && <p className="error">{list.error}</p>}
+      {list.data && alerts.length === 0 && <p className="muted">None: not unplugged, swapped or silent.</p>}
+      <ul className="alarm-list">
+        {alerts.map((a) => (
+          <li key={a.id}>
+            {a.image_url
+              ? <a className="alarm-photo" href={gatewayUrl(session, a.image_url)} target="_blank" rel="noopener"
+                   aria-label={`Photo of the moment: ${a.label}`}>
+                  <Photo src={a.thumb_url ? gatewayUrl(session, a.thumb_url) : null} />
+                </a>
+              : <span className="alarm-photo"><span className="nophoto">No photo</span></span>}
+            <div>
+              <strong>{a.label}</strong>{" "}
+              {a.active ? <span className="badge sev critical">ongoing</span> : <span className="badge sev good">ended</span>}
+              <div className="small">{stamp(a.start)}{a.end && !a.active ? ` → ${shortStamp(a.end)}` : ""}
+                {" · "}{duration(((a.active ? now : a.end ?? now) - a.start) / 60)}</div>
+              {a.detail && <div className="muted small">{a.detail}</div>}
+            </div>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }
