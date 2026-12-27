@@ -58,6 +58,8 @@ label { display: grid; gap: .3rem; font-size: .9rem; }
 .icon { flex: none; display: block; }
 .picker { display: flex; flex-wrap: wrap; gap: .5rem; min-width: 0; margin-bottom: 1rem; }
 .stack > .picker { margin: 0; }
+.device-picker { display: flex; align-items: center; gap: .6rem; margin-bottom: 1rem; }
+.device-picker select { min-width: min(100%, 20rem); max-width: 100%; min-height: 2.6rem; font-weight: 600; cursor: pointer; text-overflow: ellipsis; }
 .choice { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .1rem .5rem; padding: .35rem .8rem; border-radius: 999px;
   background: var(--surface-1); border: 1px solid var(--border); color: var(--text-primary); font-size: .9rem; text-decoration: none;
   overflow-wrap: anywhere; }
@@ -449,13 +451,6 @@ code { font-size: .9em; overflow-wrap: anywhere; }
 .remove { display: grid; gap: .6rem; justify-items: start; padding-top: 1rem; border-top: 1px solid var(--border); }
 button.danger { background: var(--critical); }
 details.card > summary + * { margin-top: 1rem; }
-
-/* ---- Pioreactor ---- */
-.bio-filters { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem 1.25rem; }
-.bio-filters label { display: inline-flex; align-items: center; gap: .5rem; min-width: 0; font-size: .9rem; color: var(--text-secondary); }
-.bio-filters select { flex: 1; min-width: 0; max-width: 22rem; }
-.bio-charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
-@media (max-width: 900px) { .bio-charts { grid-template-columns: minmax(0, 1fr); } }
 
 /* ---- Embeddings ---- */
 .entry-search { margin: .9rem 0; align-items: end; }

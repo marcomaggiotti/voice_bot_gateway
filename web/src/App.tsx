@@ -15,7 +15,6 @@ import Temperature from "./Temperature";
 import Network from "./Network";
 import Camera from "./Camera";
 import Devices from "./Devices";
-import Bioreactor from "./Bioreactor";
 import Microphones from "./Microphones";
 import Embeddings from "./Embeddings";
 import { Poll, usePoll } from "./hooks";
@@ -41,7 +40,6 @@ const PAGES = {
   Air: { icon: "air", view: Air, sensor: "air" },
   Temperature: { icon: "temperature", view: Temperature, sensor: "temperature" },
   Network: { icon: "network", view: Network, sensor: "network" },
-  Pioreactor: { icon: "flask", view: Bioreactor, sensor: "bioreactor" },
   Microphones: { icon: "microphone", view: Microphones, sensor: "microphones" },
   Activity: { icon: "activity", view: Activity },
   Ask: { icon: "ask", view: Ask },
@@ -59,7 +57,7 @@ export const sensorPages = (sensors: Sensor[]) =>
 
 const GROUPS: { title: string | null; tabs: Tab[] }[] = [
   { title: null, tabs: ["Overview"] },
-  { title: "Home", tabs: ["Devices", "Camera", "Air", "Temperature", "Network", "Pioreactor", "Microphones"] },
+  { title: "Home", tabs: ["Devices", "Camera", "Air", "Temperature", "Network", "Microphones"] },
   { title: "Assistant", tabs: ["Activity", "Ask", "Transit", "Knowledge", "Embeddings"] },
   { title: null, tabs: ["Settings"] },
 ];

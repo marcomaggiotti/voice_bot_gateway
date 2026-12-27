@@ -7,8 +7,7 @@ What the code does not say. Setup and endpoints are in README.md.
 - **This repo**: FastAPI gateway and React dashboard (`web/`, a separate Render static site).
 - **drago_bot**: the voice assistant, on its own Raspberry Pi. Turns speech into text and speaks the
   answers itself, so it uses `POST /v1/ask` (text), never `/v1/voice`. English only.
-- **sentinel_sensor_gear**: the sentinel, on another Pi (SDS011 air sensor, camera, network), and on the
-  Pi of a Pioreactor. It must not control the LED strips: the gateway decides, Drago's strip obeys.
+- **sentinel_sensor_gear**: the sentinel, on another Pi (SDS011 air sensor, camera, network). It must not control the LED strips: the gateway decides, Drago's strip obeys.
 - **A device is never forgotten because it is silent.** On 26 December 2026 the voice assistant crashed at
   every start; the gateway had only heard of it in memory, restarted, and nobody noticed that a Pi was
   missing. So `app/tools/registry.py` keeps the list of devices and their options in Cosmos DB,
@@ -20,9 +19,9 @@ What the code does not say. Setup and endpoints are in README.md.
   on a Pi) must match those installers. That address needs no key: it must never look anything up or name a stored value.
 - **An option that the user removed is gone**, also when the device still reports it: no problem, no program, no
   strip in the list, no outage. Drago reports an LED strip that was never connected for as long as its config has it on.
-- **A Pioreactor is only read.** The sentinel on its Pi must not start, stop or change anything there, and
-  neither may the dashboard. What it does now comes with the device's status, what it measured from
-  `app/tools/bioreactor.py`.
+- **The Pioreactor is a device like the others** (the user's decision, 27 December 2026): no page, option or readings of
+  its own here. The sentinel still has an agent that reads one; what it stores is not shown. Its activities are never
+  controlled from here.
 - **The device kit is the one template of all dashboards** (README, "One template for all devices"). It is
   written here and copied to `sentinel/devicekit` in sentinel_sensor_gear and `dashboard/devicekit` in
   drago_bot: after `npm run kit -- <both folders>` commit all three. Never edit a copy. The kit knows no

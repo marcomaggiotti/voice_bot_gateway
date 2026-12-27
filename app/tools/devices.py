@@ -50,7 +50,7 @@ REFUSED_SECONDS = 900  # how long a refused key is shown
 RESEND_SECONDS = 600  # a sentinel that does not have the chosen options yet gets them again
 # These write their state every minute, by the Pi's own clock: when it is older, the program hangs.
 # The others can be busy for longer, for example with a network scan.
-HANGS_AFTER = {"camera": 300, "temperature": 600, "bioreactor": 600}
+HANGS_AFTER = {"camera": 300, "temperature": 600}
 STARTING = "still starting"
 SERVES = {"alarm_lights": "ledstrip"}  # programs that are there for an option only, but have another name
 # What a name can be: it is part of Cosmos DB ids, which exclude / \ ? #, and of photo paths.

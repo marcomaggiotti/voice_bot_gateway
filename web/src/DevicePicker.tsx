@@ -10,25 +10,19 @@ export function presence(d: Device): { dot: string; text: string } {
   return { dot: d.online ? "good" : cls === "critical" ? cls : "", text: `${d.online ? "Online" : text}${!d.online && d.ts ? `, last seen ${when(d.ts)}` : ""}` };
 }
 
-/** Which device's data a page shows. Each choice is a link, so it has its own address. `all`: the page can show them together. */
+/** Which device's data a page shows, as a list to choose from. Each has its own address. `all`: the page can show them together. */
 export default function DevicePicker({ tab, devices, current, all }: { tab: Tab; devices: Device[]; current: string | null; all?: string }) {
   const together = current === ALL_DEVICES;
-  const unlisted = current && !together && !devices.some((d) => d.name === current); // not loaded yet, or an old bookmark
+  const chosen = devices.find((d) => d.name === current);
+  if (!devices.length && !current) return null;
   return (
-    <nav className="picker" aria-label="Device">
-      {all && (devices.length > 0 || together) && (
-        <a href={href(tab, ALL_DEVICES)} className={together ? "choice active" : "choice"} aria-current={together ? "true" : undefined}>{all}</a>
-      )}
-      {devices.map((d) => {
-        const { dot, text } = presence(d);
-        return (
-          <a key={d.name} href={href(tab, d.name)} className={d.name === current ? "choice active" : "choice"}
-             aria-current={d.name === current ? "true" : undefined}>
-            <span className={`dot ${dot}`} />{d.name}<span className="muted small">{text.toLowerCase()}</span>
-          </a>
-        );
-      })}
-      {unlisted && <a href={href(tab, current)} className="choice active" aria-current="true"><span className="dot" />{current}</a>}
-    </nav>
+    <div className="device-picker">
+      {!together && <span className={`dot ${chosen ? presence(chosen).dot : ""}`} />}
+      <select aria-label={tab === "Camera" ? "Camera" : "Device"} value={current ?? ""} onChange={(e) => { location.hash = href(tab, e.target.value); }}>
+        {all && <option value={ALL_DEVICES}>{all}</option>}
+        {devices.map((d) => <option key={d.name} value={d.name}>{d.name} · {presence(d).text.toLowerCase()}</option>)}
+        {!chosen && !together && <option value={current ?? ""}>{current ?? "Choose"}</option>}{/* not loaded yet, or an old bookmark */}
+      </select>
+    </div>
   );
 }
