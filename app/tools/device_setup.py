@@ -27,8 +27,8 @@ NAMES = {"sentinel": "sentinel", "assistant": "voice assistant"}
 # As GitHub publishes it, for the question that ssh asks the first time.
 GITHUB_KEY = "SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU"
 HARDWARE = {
-    "sentinel": "Install Raspberry Pi OS (Bookworm or later) and connect the Pi to your network.",
-    "assistant": "Install Raspberry Pi OS and connect the Pi to your network.",
+    "sentinel": "Install Raspberry Pi OS (Bookworm or later), unless the Pi came with a system of its own, and connect it to your network.",
+    "assistant": "Install Raspberry Pi OS, unless the Pi came with a system of its own, and connect it to your network.",
 }
 CONNECT = {
     "camera": "With the Pi switched off, put the camera's flat cable into the camera port.",
@@ -99,14 +99,6 @@ def steps(name: str, features: list[str], software: str, gateway: str, cosmos: s
 
 def _prepare(features: list[str], software: str, second: bool | None) -> dict:
     connect = "".join(f" {CONNECT[f]}" for f in features if f in CONNECT)
-    if "bioreactor" in features:
-        return step("prepare", "Log in to the Pioreactor", text(
-            "It has a Raspberry Pi of its own: leave its SD card and its software as they are. The sentinel only reads what the "
-            f"Pioreactor measures. Installing keeps the Pi busy for some minutes, so do it between two experiments.{connect}"),
-            command("ssh pioreactor@pioreactor.local"),
-            text("If you open the Pioreactor's own page at another address, use that one after the @. The password is `raspberry`, "
-                 "unless you chose another one."),
-            text("Then run the commands below there, one after the other."))
     other = NAMES["assistant" if software == "sentinel" else "sentinel"]
     first = f"Use the same Pi as for the {other}." if second else HARDWARE[software]
     return step("prepare", "Prepare the hardware" if second else "Prepare the Raspberry Pi",
@@ -134,11 +126,10 @@ def _options(name: str, features: list[str], gateway: str) -> str:
 
 def _install_sentinel(name: str, features: list[str], gateway: str, cosmos: str | None, second: bool | None) -> list[dict]:
     more = f" --cosmos {shlex.quote(cosmos)}" if cosmos else ""
-    asked = ["the primary key of Cosmos DB: Azure portal, your Cosmos DB account, Keys"]
+    asked = ["the primary key of Cosmos DB: Azure portal, your Cosmos DB account, Keys",
+             "the gateway's key for the sentinels: `SENTINEL_DEVICE_KEY` in Render, on the gateway's Environment page"]
     if not cosmos:
         asked.insert(0, "the address of Cosmos DB: the URI on the same page as its key")
-    if features != ["bioreactor"]:  # it has no pictures to send to the gateway
-        asked.append("the gateway's key for the sentinels: `SENTINEL_DEVICE_KEY` in Render, on the gateway's Environment page")
     found = [step("install", "Install it",
                   command(f"cd ~/{REPOS['sentinel']} && sudo ./deploy/install.sh {_options(name, features, gateway)}{more}"),
                   text("It asks for this, and does not show a key while you type:"), {"list": asked})]

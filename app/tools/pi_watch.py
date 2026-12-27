@@ -47,7 +47,7 @@ NEARBY_SECONDS = 3600  # devices that went silent together: something at home; l
 # strip is often switched off on purpose: the dashboard shows those.
 PARTS = {
     "camera": "the camera", "temperature": "the temperature sensor", "network": "the network monitor",
-    "bioreactor": "the Pioreactor", "microphones": "the microphones", "assistant": "the voice assistant", "sentinel": "the sentinel program",
+    "microphones": "the microphones", "assistant": "the voice assistant", "sentinel": "the sentinel program",
 }
 CAUSES = {
     "restarted": "It had restarted, so it was switched off, without power or frozen.",

@@ -281,6 +281,22 @@ def test_changing_and_removing_a_device(home):
     assert listing(c)[1]["hall_pi"]["watch"], "switched on again: it is back"
 
 
+def test_an_option_that_there_is_no_longer(home):
+    """The Pioreactor had one. A device that was added with it is still there, and can get others."""
+    c, backend, now = home
+    add(c, "lab", "camera")
+    add(c, "tank", "air")
+    stored = backend.docs["device-registry"]["devices"]
+    stored["lab"]["features"], stored["tank"]["features"] = ["camera", "bioreactor"], ["bioreactor"]
+    restart(c, now)
+    backend.docs["a"] = pi("lab", NOW, {"agent": "camera", "state": "running"}, {"agent": "bioreactor", "state": "running"})
+    found = listing(c)[1]
+    assert found["lab"]["features"] == found["lab"]["sensors"] == ["camera"] and found["lab"]["problems"] == []
+    assert found["tank"]["features"] == found["tank"]["software"] == []
+    r = c.put("/v1/admin/devices/tank", json={"features": ["temperature"]}, headers=ADMIN)
+    assert {d["name"]: d["features"] for d in r.json()["devices"]}["tank"] == ["temperature"]
+
+
 def test_a_removed_led_strip_is_gone_although_the_device_goes_on_about_it(home):
     c, backend, now = home
     away = [*WORKING[:2], {"agent": "ledstrip", "state": "error", "last_error": "not found"},

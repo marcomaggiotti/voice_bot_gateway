@@ -25,7 +25,7 @@ It asks for the gateway URL and the `ADMIN_API_KEY` when it opens, and keeps the
 The menu, the frame and the colours are those of the [device kit](#one-template-for-all-devices), which also draws the pages that the
 Pis show at home.
 
-Camera, Air, Temperature, Network, Pioreactor and Microphones show one device at a time, chosen at the top of the page
+Camera, Air, Temperature, Network and Microphones show one device at a time, chosen at the top of the page
 among the devices that have that sensor. The choice is part of the page's address (`#camera/sentinel-pi`), and the other
 pages open with it too if that device has their sensor. **All cameras** shows the live views together.
 
@@ -69,11 +69,6 @@ pages open with it too if that device has their sensor. **All cameras** shows th
   findings for each (risky services, known advisories such as the 2026 Tapo camera flaws), and the
   last 7 days of events: new devices, ports that opened, devices scanning the network, ARP spoofing.
   Only networks the Pi has cloud sync turned on for appear here (`sentinel-net cloud on` on the Pi).
-- **Pioreactor:** what a [Pioreactor](https://pioreactor.com) (a small bioreactor on a Raspberry Pi of its own) does and
-  measures. Now: the experiment, each activity (stirring, optical density, growth rate, temperature control, dosing) and whether it
-  runs, is paused or crashed, with the commands to run then. Over 24 h, 7 or 30 days, one experiment at a time: optical density by
-  light sensor, growth rate, density compared with the start, temperature and stirring. It is only read: the experiment is
-  controlled on the Pioreactor's own page.
 - **Microphones:** what a device's microphones do, such as the voice assistant's. Status: the level of
   each microphone, faulty ones, beamforming, alert mode. Activity: the commands and alerts, newest
   first. Statistics over 24 h, 7 or 30 days: commands understood or not, by kind and time of day, how
@@ -180,14 +175,11 @@ Click a device to see its options. The ✕ removes one, and **Add an option** ad
 
 | Option | Program | Change it later |
 |---|---|---|
-| Camera, air sensor, temperature sensor, network monitor, Pioreactor | the sentinel ([sentinel_sensor_gear](https://github.com/marcomaggiotti/sentinel_sensor_gear)) | on the Devices page: the Pi starts or stops that part within seconds |
+| Camera, air sensor, temperature sensor, network monitor | the sentinel ([sentinel_sensor_gear](https://github.com/marcomaggiotti/sentinel_sensor_gear)) | on the Devices page: the Pi starts or stops that part within seconds |
 | Microphones, LED strip | the voice assistant ([drago_bot](https://github.com/marcomaggiotti/drago_bot)) | on the Pi. Here the options only say what it should have |
 
 A removed option is no longer shown, checked or announced, whatever the device still reports about it. The voice assistant
 goes on looking for a removed LED strip until you switch the strip off on its own Lights page.
-
-The option **Pioreactor** is for the Pi that came with a Pioreactor: the sentinel is installed next to the Pioreactor's
-own software, which stays as it is, and reads from it.
 
 One Pi can have both programs. The list is kept in Cosmos DB, so it survives a restart of the gateway.
 A device stays on it until you remove it, which is possible once it no longer reports. Its readings and
@@ -267,7 +259,7 @@ device on the list, and notices what lasts for `PI_OFFLINE_MINUTES` (10):
 
 - **Nothing arrives:** the device is offline.
 - **It reports, but a part of it does not work:** the voice assistant crashes, the camera fails, the
-  temperature sensor is gone, an activity of a Pioreactor crashed or was ended by a power cut. The sentinel itself sends the alerts about the air sensor, and an LED strip
+  temperature sensor is gone. The sentinel itself sends the alerts about the air sensor, and an LED strip
   that is not connected is only shown on the dashboard.
 
 It then records that and sends a Telegram message, and another when all is well again. For a device that
@@ -415,8 +407,7 @@ The `/v1/admin/*` endpoints used by the dashboard accept only `ADMIN_API_KEY`.
 | GET | `/v1/admin/devices/outages?days=90` | none | when a device was offline, or which `parts` of it did not work: start, end, cause (admin key) |
 | POST | `/v1/admin/devices/outages/test` | none | sends a Telegram test message (admin key) |
 | GET | `/v1/admin/temperature?hours=24` | none | temperature, humidity and air pressure: `latest`, `summary`, `points` (admin key) |
-| GET | `/v1/admin/bioreactor?hours=24` | none | what a Pioreactor measured: `latest`, `experiments`, `points`, and the `angles` of its light sensors (admin key) |
-| GET | `/v1/admin/sentinel` | none | the Pi's status, network summaries and events (admin key). This and the ones below about a sentinel, the temperature, the Pioreactor and `/v1/air` are about `AIR_DEVICE_ID` unless `?device=<name>` names another Pi |
+| GET | `/v1/admin/sentinel` | none | the Pi's status, network summaries and events (admin key). This and the ones below about a sentinel, the temperature and `/v1/air` are about `AIR_DEVICE_ID` unless `?device=<name>` names another Pi |
 | GET | `/v1/admin/sentinel/pictures?hours=168` | none | all pictures of the camera, newest first, each with its `tag`: `movement`, `air` or `sensor` (`&tag=` for one of them), and the `counts` of each. A movement whose clip is in the media storage has a signed `clip_url` and `clip_download_url`. The rest as the next one (admin key) |
 | GET | `/v1/admin/sentinel/alerts?hours=168` | none | movement alerts, newest first, with signed `thumb_url` / `image_url`, and their `total`. `start`/`end` (unix time) instead of `hours`; `limit` and `offset` for pages (admin key) |
 | GET | `/v1/admin/sentinel/alarms?days=30` | none | PM2.5 / PM10 alarms: start, end, peak (admin key) |

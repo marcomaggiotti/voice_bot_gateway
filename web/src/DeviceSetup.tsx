@@ -136,7 +136,7 @@ function Words({ text }: { text: string }) {
 // The service that does the work of a part: its log says why the part does not work.
 const SERVICE: Record<string, string> = {
   camera: "sentinel-camera", air: "sentinel-air", temperature: "sentinel-temperature", network: "sentinel-net", net: "sentinel-net",
-  bioreactor: "sentinel-bioreactor", sentinel: "sentinel-alerts", alerts: "sentinel-alerts", update: "drago-update",
+  sentinel: "sentinel-alerts", alerts: "sentinel-alerts", update: "drago-update",
 };
 const REPORTS: Record<Software, string> = { sentinel: "sentinel-alerts", assistant: "drago-dashboard" };
 const logOf = (services: string[]) => `journalctl ${services.map((s) => `-u ${s}`).join(" ")} -n 20 --no-pager`;

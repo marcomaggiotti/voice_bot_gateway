@@ -334,7 +334,7 @@ function every(seconds: number) {
 
 export const STATE_CLS: Record<string, string> = { running: "good", error: "critical", stopped: "medium", starting: "medium", off: "info" };
 export const AGENT_NAMES: Record<string, string> = {
-  air: "Air quality (SDS011)", camera: "Camera", temperature: "Temperature", net: "Network sentinel", bioreactor: "Pioreactor",
+  air: "Air quality (SDS011)", camera: "Camera", temperature: "Temperature", net: "Network sentinel",
   alerts: "Alerts (Telegram, gateway)",
 };
 
@@ -348,8 +348,7 @@ export function agentDetail(a: PiAgent, features?: FeatureName[]): string {
     if (a.sensor) bits.push(String(a.sensor));
     if (latest?.temperature != null) bits.push(`${latest.temperature.toFixed(1)} °C`);
   }
-  if (a.agent === "bioreactor" && a.state === "running") bits.push(a.experiment ? String(a.experiment) : "nothing runs on it");
-  if (["air", "temperature", "bioreactor"].includes(a.agent)) {
+  if (["air", "temperature"].includes(a.agent)) {
     if (a.cosmos) bits.push(`Cosmos DB: ${a.cosmos}`);
     if (a.outbox) bits.push(`${a.outbox} readings waiting to upload`);
   }

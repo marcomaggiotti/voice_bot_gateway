@@ -34,7 +34,6 @@ Dashboard endpoints (X-API-Key: ADMIN_API_KEY)
   PUT  /v1/devices/{name}/microphones  and what its microphones do: loudness, commands, alerts
   GET  /v1/admin/microphones?device=&hours=&tz=  their state, activity and statistics
   GET  /v1/admin/temperature?device=&hours=  the readings of a sentinel's temperature sensor
-  GET  /v1/admin/bioreactor?device=&hours=   what a Pioreactor measured, by experiment
 Everything below about a sentinel, /v1/air included, takes ?device=<name>; without it, it is
 about AIR_DEVICE_ID.
   GET  /v1/admin/sentinel        the Raspberry Pi sentinel: agents, collection frequency,
@@ -106,7 +105,7 @@ from app.config import Settings, get_settings
 from app.memory import ConversationMemory
 from app.runtime import RuntimeSettings
 from app.tools import (
-    air, alarm_lights, bioreactor, device_setup, devices, knowledge, live, microphones, music, pi_watch, registry, sentinel, temperature, transit,
+    air, alarm_lights, device_setup, devices, knowledge, live, microphones, music, pi_watch, registry, sentinel, temperature, transit,
 )
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -135,7 +134,6 @@ async def lifespan(app: FastAPI):
     app.state.live = live.LiveFrames()
     app.state.microphones = microphones.Microphones()
     app.state.temperatures = temperature.Temperatures()
-    app.state.bioreactors = bioreactor.Bioreactors()
     app.state.media = None
     app.state.music = music.NowPlaying()
     app.state.music_styles = music.Classifier()
@@ -773,7 +771,7 @@ async def microphones_view(
         raise _cosmos_error(exc) from exc
 
 
-# ---------------------------------------------------------------- temperature sensor, Pioreactor
+# ---------------------------------------------------------------- temperature sensor
 
 LastHours = Annotated[int, Query(ge=1, le=24 * 31)]
 
@@ -781,11 +779,6 @@ LastHours = Annotated[int, Query(ge=1, le=24 * 31)]
 @app.get("/v1/admin/temperature", dependencies=[Admin])
 async def temperature_view(request: Request, s: OfDevice, hours: LastHours = 24) -> dict:
     return await _history(request, s, request.app.state.temperatures, hours)
-
-
-@app.get("/v1/admin/bioreactor", dependencies=[Admin])
-async def bioreactor_view(request: Request, s: OfDevice, hours: LastHours = 24) -> dict:
-    return await _history(request, s, request.app.state.bioreactors, hours)
 
 
 async def _history(request: Request, s, source, hours: int) -> dict:

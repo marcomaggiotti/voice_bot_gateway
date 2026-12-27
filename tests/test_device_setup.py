@@ -65,7 +65,7 @@ def test_the_steps_of_each_program(home):  # noqa: F811
         f"sudo ~/drago_bot/deploy/install.sh --name study --with microphones,ledstrip --gateway {GATEWAY}"]
 
 
-@pytest.mark.parametrize("features", [["camera", "air", "temperature", "network"], ["bioreactor"], ["microphones", "ledstrip"]])
+@pytest.mark.parametrize("features", [["camera", "air", "temperature", "network"], ["microphones", "ledstrip"]])
 def test_a_pi_reads_the_same_steps(home, features):  # noqa: F811
     c, *_ = home
     add(c, "attic", *features)

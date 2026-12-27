@@ -452,13 +452,6 @@ code { font-size: .9em; overflow-wrap: anywhere; }
 button.danger { background: var(--critical); }
 details.card > summary + * { margin-top: 1rem; }
 
-/* ---- Pioreactor ---- */
-.bio-filters { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem 1.25rem; }
-.bio-filters label { display: inline-flex; align-items: center; gap: .5rem; min-width: 0; font-size: .9rem; color: var(--text-secondary); }
-.bio-filters select { flex: 1; min-width: 0; max-width: 22rem; }
-.bio-charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
-@media (max-width: 900px) { .bio-charts { grid-template-columns: minmax(0, 1fr); } }
-
 /* ---- Embeddings ---- */
 .entry-search { margin: .9rem 0; align-items: end; }
 .entry-search select { max-width: 260px; }

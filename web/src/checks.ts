@@ -18,7 +18,7 @@ export const METRIC = { pm25: "PM2.5", pm10: "PM10" };
 const ORDER: Level[] = ["critical", "high", "medium"];
 /** Where a feature that works is shown. One that does not is explained on the Devices page. */
 const PAGE: Record<FeatureName, Tab> = {
-  camera: "Camera", air: "Air", temperature: "Temperature", network: "Network", bioreactor: "Pioreactor", microphones: "Microphones",
+  camera: "Camera", air: "Air", temperature: "Temperature", network: "Network", microphones: "Microphones",
   ledstrip: "Camera",
 };
 /** Often switched off on purpose, or not urgent. */

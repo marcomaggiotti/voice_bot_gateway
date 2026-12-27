@@ -286,14 +286,6 @@ async def test_parts_that_stop_working(world):
     assert [bool(o["parts"]) for o in world.outages()] == [True, False] and not any(o["active"] for o in world.outages())
 
 
-@pytest.mark.anyio
-async def test_an_activity_of_a_pioreactor_that_crashed(world):
-    text = "stirring crashed. Run pio jobs purge --job-name stirring on this Pi, then start it again on the Pioreactor's page"
-    await world.minutes(12, lambda: _reports(world, {"agent": "bioreactor", "state": "error", "last_error": text}))
-    [message] = world.messages
-    assert f"{HOME} is on, but the Pioreactor has not worked since" in message and message.endswith(f"Pioreactor: {text}.")
-
-
 async def _reports(world, *agents):
     world.report(HOME, *agents)
 

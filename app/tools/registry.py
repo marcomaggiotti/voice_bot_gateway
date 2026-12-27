@@ -41,7 +41,6 @@ FEATURES = {
     "air": Feature("sentinel", "air"),
     "temperature": Feature("sentinel", "temperature"),
     "network": Feature("sentinel", "net"),
-    "bioreactor": Feature("sentinel", "bioreactor"),
     "microphones": Feature("assistant", "microphones"),
     "ledstrip": Feature("assistant", "ledstrip"),
 }
@@ -73,6 +72,8 @@ class Registry:
             if cosmos_ready(settings):
                 doc = await read_doc(http, settings.for_device(PARTITION), DOCUMENT) or {}
                 self.devices.update(doc.get("devices") or {})  # some may have reported before this worked
+                for entry in self.devices.values():  # an option that there is no longer
+                    entry["features"] = in_order(entry["features"])
                 self.removed = {n: t for n, t in (doc.get("removed") or {}).items() if n not in self.devices}
                 for name, entry in list(self.devices.items()):
                     self._forget_strip(entry["strip"], name)
