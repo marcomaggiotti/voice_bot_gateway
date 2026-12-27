@@ -163,13 +163,28 @@ without anybody at the page.
 
 ## Devices and their options
 
-**Add a device** on the Devices page asks for a name and what the new Raspberry Pi should have, and then
-shows every command that sets it up. As soon as the Pi reports, its pages fill.
+**Add a device** on the Devices page asks for a name and what the new Raspberry Pi should have. **How to set
+up…** then opens every command that sets it up. As soon as the Pi reports, its pages fill.
+
+The Pi can also print these steps itself. That needs no key and nothing installed:
+
+```bash
+curl https://<your gateway>/setup/attic_pi/camera,air
+```
+
+`/setup` alone lists what a Pi can have. If the sentinel or the voice assistant already runs on the Pi and you add
+the other one, put `/second` at the end. The text is made from the address alone, so it tells nobody which devices you
+have. The address of Cosmos DB is left out: the installer asks for it.
+
+Click a device to see its options. The ✕ removes one, and **Add an option** adds one:
 
 | Option | Program | Change it later |
 |---|---|---|
 | Camera, air sensor, temperature sensor, network monitor, Pioreactor | the sentinel ([sentinel_sensor_gear](https://github.com/marcomaggiotti/sentinel_sensor_gear)) | on the Devices page: the Pi starts or stops that part within seconds |
 | Microphones, LED strip | the voice assistant ([drago_bot](https://github.com/marcomaggiotti/drago_bot)) | on the Pi. Here the options only say what it should have |
+
+A removed option is no longer shown, checked or announced, whatever the device still reports about it. The voice assistant
+goes on looking for a removed LED strip until you switch the strip off on its own Lights page.
 
 The option **Pioreactor** is for the Pi that came with a Pioreactor: the sentinel is installed next to the Pioreactor's
 own software, which stays as it is, and reads from it.
@@ -393,6 +408,8 @@ The `/v1/admin/*` endpoints used by the dashboard accept only `ADMIN_API_KEY`.
 | PUT | `/v1/devices/<name>/status` | `{"health": {...}, "agents": [{"agent": "microphones", "state": "running"}], "strip": "drago"}` | a device's own report, every minute, and every five with a `view`: a copy of its [own pages](#one-template-for-all-devices). Sentinels write both to Cosmos DB instead |
 | GET | `/v1/admin/devices` | none | every device: whether it is online, its health and programs, `features` (its options) and `problems` (admin key) |
 | POST | `/v1/admin/devices` | `{"name": "attic_pi", "features": ["camera", "temperature"], "watch": true}` | adds a device. Like the next one, it returns the new list (admin key) |
+| GET | `/v1/admin/devices/<name>/setup` | none | the steps that set up each of its programs (admin key) |
+| GET | `/setup/<name>/<options>` | none | the same steps as text, for the Pi's terminal, e.g. `/setup/attic_pi/camera,air` (no key) |
 | PUT, DELETE | `/v1/admin/devices/<name>` | PUT: `{"features": [...], "watch": false}`, one or both | changes or removes a device (admin key) |
 | GET | `/v1/admin/devices/<name>/view` | none | the pages that the device describes itself: `views`, one for each of its programs, with `ts`, `port` and `pages` (admin key) |
 | GET | `/v1/admin/devices/outages?days=90` | none | when a device was offline, or which `parts` of it did not work: start, end, cause (admin key) |

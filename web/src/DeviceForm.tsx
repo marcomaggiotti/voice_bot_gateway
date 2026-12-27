@@ -1,10 +1,10 @@
 // Adding a device, and changing or removing one: what it should have, and whether to watch it.
-import { FormEvent, useRef, useState } from "react";
+import { FormEvent, ReactNode, useRef, useState } from "react";
 import { Access, href } from "./App";
 import { AuthError, Device, DeviceList, call } from "./api";
 import { sentence } from "./checks";
 import { Switch } from "./controls";
-import { Command } from "./DeviceSetup";
+import { Command, NAMES } from "./DeviceSetup";
 import Icon from "./Icon";
 import { FEATURES, FEATURE_NAMES, FeatureName } from "./sensors";
 
@@ -35,21 +35,18 @@ function useSave({ onAuthError }: Access) {
   return { busy, error, save };
 }
 
-/** One tile for each option. `note`: how it is doing. */
-function FeatureTiles({ on, label, note, onToggle }: {
-  on: FeatureName[]; label: string; note?: (f: FeatureName) => { cls: string; text: string }; onToggle: (f: FeatureName) => void;
-}) {
+/** One tile for each option there is, to choose some. */
+function FeatureTiles({ on, label, onToggle }: { on: FeatureName[]; label: string; onToggle: (f: FeatureName) => void }) {
   return (
     <div className="feature-options" role="group" aria-label={label}>
       {FEATURE_NAMES.map((f) => {
-        const { name, what, icon } = FEATURES[f], state = note?.(f);
+        const { name, what, icon } = FEATURES[f];
         return (
           <button type="button" key={f} role="switch" aria-checked={on.includes(f)} className="feature-option" onClick={() => onToggle(f)}>
             <span className="feature-icon"><Icon name={icon} /></span>
             <span className="feature-option-text">
               <strong>{name}</strong>
               <span className="muted small">{what}</span>
-              {state && <span className={`badge sev ${state.cls}`}>{state.text}</span>}
             </span>
             <span className="tick" aria-hidden="true">{on.includes(f) ? "✓" : ""}</span>
           </button>
@@ -102,7 +99,7 @@ export function AddDevice({ list, reload, ...access }: Access & Reload & { list:
       <div className="row pager-start">
         <button type="submit" disabled={busy || !wanted || badName || !!same || !features.length}>{busy ? "Adding…" : "Add device"}</button>
         <a href={href("Devices")}>Cancel</a>
-        <span className="muted small">Next you get the commands that set it up.</span>
+        <span className="muted small">You can then open the steps that set it up.</span>
       </div>
     </form>
   );
@@ -113,8 +110,14 @@ export function AddDevice({ list, reload, ...access }: Access & Reload & { list:
 export function DeviceOptions({ device: d, reload, ...access }: Access & Reload & { device: Device }) {
   const { busy, error, save } = useSave(access);
   const [draft, setDraft] = useState<FeatureName[] | null>(null); // until the gateway has answered
-  const [hint, setHint] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [asking, setAsking] = useState<FeatureName | null>(null); // the one to remove, if the user is sure
+  const cards = useRef<HTMLDivElement>(null);
   const on = draft ?? d.features;
+  // Removed here, but still running on the Pi.
+  const stopping = FEATURE_NAMES.filter((f) => !on.includes(f) && d.chosen && d.applied?.includes(f));
+  const missing = FEATURE_NAMES.filter((f) => !on.includes(f) && !stopping.includes(f));
+
   const change = (changes: { features?: FeatureName[]; watch?: boolean }) => save(async () => {
     try {
       await call(access.session, `${PATH}/${encodeURIComponent(d.name)}`, { method: "PUT", body: JSON.stringify(changes) });
@@ -124,28 +127,55 @@ export function DeviceOptions({ device: d, reload, ...access }: Access & Reload 
     }
   });
   function toggle(f: FeatureName) {
+    if (busy) return;
     const next = toggled(on, f);
-    setHint(next.length ? null : "A device needs at least one option. If it is no longer used, remove it.");
-    if (!next.length || busy) return;
     setDraft(next);
+    setAdding(false);
+    setAsking(null);
+    cards.current?.focus(); // the button that was pressed is gone
     void change({ features: next });
   }
   const tooOld = d.clock != null && d.applied == null;
-  const ofAssistant = d.software.includes("assistant");
   return (
     <section className="card panel">
       <h2>Options <span className="muted small" role="status">{busy ? "Saving…" : "saved as you change them"}</span></h2>
-      <FeatureTiles label="Options" on={on} note={(f) => noteOf(d, f, on.includes(f))} onToggle={toggle} />
-      {(error || hint) && <p className="error small" role="alert">{error ?? hint}</p>}
+      <div className="feature-options" role="group" aria-label={`Options of ${d.name}`} tabIndex={-1} ref={cards}>
+        {FEATURE_NAMES.filter((f) => on.includes(f) || stopping.includes(f)).map((f) => (
+          <OptionCard key={f} feature={f} note={noteOf(d, f, on.includes(f))}>
+            {stopping.includes(f) ? <button type="button" className="ghost small" disabled={busy} onClick={() => toggle(f)}>Keep it</button>
+              : asking !== f && (
+                <button type="button" className="remove-option" aria-label={`Remove ${FEATURES[f].name}`} title="Remove this option"
+                        disabled={busy} onClick={() => setAsking(f)}><Icon name="close" /></button>
+              )}
+            {asking === f && (
+              <Sure feature={f} last={on.length === 1} busy={busy} onRemove={() => toggle(f)} onKeep={() => { setAsking(null); cards.current?.focus(); }} />
+            )}
+          </OptionCard>
+        ))}
+        {missing.length > 0 && (
+          <button type="button" className="feature-option add-option" aria-expanded={adding} onClick={() => { setAdding(!adding); setAsking(null); }}>
+            <span className="feature-icon"><Icon name="add" /></span>
+            <span className="feature-option-text">
+              <strong>Add an option</strong>
+              <span className="muted small">{adding ? "Choose it below" : "What else is connected to this Pi?"}</span>
+            </span>
+          </button>
+        )}
+      </div>
+      {adding && missing.length > 0 && (
+        <div className="setting">
+          <span className="label">What do you want to add?</span>
+          <div className="feature-options" role="group" aria-label="Options to add">
+            {missing.map((f) => <AddOption key={f} feature={f} device={d} disabled={busy} onAdd={() => toggle(f)} />)}
+          </div>
+        </div>
+      )}
+      {error && <p className="error small" role="alert">{error}</p>}
       {tooOld && (
         <div className="notice">
           <p>The program on this Pi is too old to switch its options. Update it, on the Pi:</p>
           <Command>cd ~/sentinel_sensor_gear && git pull && sudo ./deploy/install.sh</Command>
         </div>
-      )}
-      {ofAssistant && (
-        <p className="muted small">The voice assistant's parts are not switched from here: these options say what it should have, and you are
-          told when one does not work. Its LED strip is switched on and off on the Pi's own Lights page.</p>
       )}
       <Switch label="Tell me when it is offline or a part stops working" on={d.watch} disabled={busy} onChange={(watch) => void change({ watch })} />
       <Remove device={d} reload={reload} {...access} />
@@ -153,15 +183,64 @@ export function DeviceOptions({ device: d, reload, ...access }: Access & Reload 
   );
 }
 
+function OptionCard({ feature: f, note, children }: { feature: FeatureName; note: { cls: string; text: string }; children: ReactNode }) {
+  const { name, what, icon } = FEATURES[f];
+  return (
+    <div className="feature-option has" role="group" aria-label={name}>
+      <span className="feature-icon"><Icon name={icon} /></span>
+      <span className="feature-option-text">
+        <strong>{name}</strong>
+        <span className="muted small">{what}</span>
+        <span className={`badge sev ${note.cls}`}>{note.text}</span>
+      </span>
+      {children}
+    </div>
+  );
+}
+
+/** Asked before an option is removed: what that does. */
+function Sure({ feature: f, last, busy, onRemove, onKeep }: { feature: FeatureName; last: boolean; busy: boolean; onRemove: () => void; onKeep: () => void }) {
+  const keep = <button type="button" className="ghost small" autoFocus onClick={onKeep}>{last ? "OK" : "Keep it"}</button>;
+  if (last) return <div className="sure" role="alert"><span className="small">A device needs at least one option. Add another one first, or remove the device.</span>{keep}</div>;
+  return (
+    <div className="sure">
+      <span className="small">{FEATURES[f].software === "sentinel" ? "The Pi stops this part. What it has stored stays." : REMOVES[f]}</span>
+      <span className="row">
+        <button type="button" className="danger small" disabled={busy} onClick={onRemove}>Remove</button>
+        {keep}
+      </span>
+    </div>
+  );
+}
+// The voice assistant's parts are not switched from here.
+const REMOVES: Partial<Record<FeatureName, string>> = {
+  ledstrip: "It is no longer shown or checked here. If the voice assistant uses a strip, switch that off on the Pi's own Lights page.",
+  microphones: "They are no longer shown or checked here. The voice assistant itself goes on.",
+};
+
+function AddOption({ feature: f, device: d, disabled, onAdd }: { feature: FeatureName; device: Device; disabled: boolean; onAdd: () => void }) {
+  const { name, what, icon, software } = FEATURES[f];
+  return (
+    <button type="button" className="feature-option" disabled={disabled} onClick={onAdd}>
+      <span className="feature-icon"><Icon name={icon} /></span>
+      <span className="feature-option-text">
+        <strong>{name}</strong>
+        <span className="muted small">{what}</span>
+        {!d.software.includes(software) && <span className="badge sev info">Needs the {NAMES[software]} on this Pi</span>}
+      </span>
+      <Icon name="add" />
+    </button>
+  );
+}
+
 /** An option in a few words. A sentinel switches its own programs, so there it can take a moment. */
 function noteOf(d: Device, f: FeatureName, on: boolean): { cls: string; text: string } {
   const problem = d.problems.find((p) => p.part === f);
   const running = FEATURES[f].software === "sentinel" ? d.applied?.includes(f) : undefined;
-  if (running !== undefined && running !== on) return { cls: "medium", text: `${on ? "On" : "Off"} as soon as the Pi ${d.online ? "has it" : "is back"}` };
-  if (!on) return { cls: "info", text: "Off" };
+  if (running !== undefined && running !== on) return { cls: "medium", text: `${on ? "Starts" : "Stops"} as soon as the Pi ${d.online ? "has it" : "is back"}` };
   if (problem) return problem.kind === "fault" ? { cls: "high", text: "Does not work" } : { cls: "info", text: sentence(problem.text) };
   const program = d.problems.find((p) => p.part === FEATURES[f].software);
-  if (!d.ts && !d.strip) return { cls: "info", text: "Not set up yet" };
+  if ((!d.ts && !d.strip) || program?.kind === "setup") return { cls: "info", text: "Not set up yet" };
   return program || !d.online ? { cls: "info", text: "Not known now" } : { cls: "good", text: "Works" };
 }
 

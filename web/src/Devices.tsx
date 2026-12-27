@@ -6,13 +6,14 @@ import { Device, DeviceList } from "./api";
 import { healthIssues, sentence, stateOf } from "./checks";
 import { AddDevice, DeviceOptions } from "./DeviceForm";
 import { DeviceTabs, OwnAddresses, OwnPageView, useOwnPages } from "./DevicePages";
-import { NAMES, NotThereYet, SetupSteps, TemperatureSensor, WhyNot, needsProgram } from "./DeviceSetup";
+import { NAMES, SetupCards, WhyNot, needsProgram } from "./DeviceSetup";
 import { ago, duration } from "./hooks";
 import Icon from "./Icon";
 import Outages from "./Outages";
-import { NEW_DEVICE, partName } from "./sensors";
+import { FEATURES, FeatureName, NEW_DEVICE, partName } from "./sensors";
 
 const isoOf = (ts: number) => new Date(ts * 1000).toISOString();
+const namesOf = (features: FeatureName[]) => features.map((f) => partName(f).toLowerCase().replace(/^led/, "LED")).join(", ");
 const KIND = { sentinel: "Sentinel", assistant: "Voice assistant" };
 
 /** Every Raspberry Pi at home; choosing one shows how it is doing, and what it should have. */
@@ -38,7 +39,7 @@ export default function Devices({ session, onAuthError, devices: { data, error, 
                  aria-current={d === device ? "true" : undefined}>
                 <Raspberry off={!d.online} />
                 <strong>{d.name}</strong>
-                <span className="muted small">{d.features.length ? sentence(d.features.map((f) => partName(f).toLowerCase().replace(/^led/, "LED")).join(", ")) : KIND[d.kind]}</span>
+                <span className="muted small">{d.features.length ? sentence(namesOf(d.features)) : KIND[d.kind]}</span>
                 <span className={`badge sev ${s.cls}`}>{s.text}</span>
               </a>
             );
@@ -56,7 +57,7 @@ export default function Devices({ session, onAuthError, devices: { data, error, 
         {data && <NameCheck data={data} />}
       </section>
       {adding && <AddDevice {...access} list={data} reload={reload} />}
-      {device && <Chosen key={device.name} {...access} device={device} page={page} cosmos={data?.cosmos_endpoint} reload={reload} />}
+      {device && <Chosen key={device.name} {...access} device={device} page={page} reload={reload} />}
       {!adding && !page && <Outages {...access} device={device?.name} />}
     </div>
   );
@@ -77,43 +78,22 @@ function NameCheck({ data }: { data: DeviceList }) {
 }
 
 /** One device: how it is doing, what to do for it and its options; or a page that it describes itself. */
-function Chosen({ device: d, page, cosmos, reload, ...access }: Access & { device: Device; page: string | null; cosmos?: string; reload: () => Promise<void> }) {
+function Chosen({ device: d, page, reload, ...access }: Access & { device: Device; page: string | null; reload: () => Promise<void> }) {
   const own = useOwnPages(access, d);
   return (
     <>
       <DeviceTabs device={d} own={own.pages} current={page} />
-      {page ? <OwnPageView device={d} id={page} own={own} /> : <About {...access} device={d} cosmos={cosmos} reload={reload} addresses={own.addresses} />}
+      {page ? <OwnPageView device={d} id={page} own={own} /> : <About {...access} device={d} reload={reload} addresses={own.addresses} />}
     </>
   );
 }
 
-function About({ device: d, cosmos, reload, addresses, ...access }: Access & { device: Device; cosmos?: string; reload: () => Promise<void>; addresses: string[] }) {
-  const missing = needsProgram(d);
-  const to = { gateway: access.session.url, cosmos };
-  const thermometer = d.problems.find((p) => p.part === "temperature" && p.kind === "fault");
+function About({ device, reload, addresses, ...access }: Access & { device: Device; reload: () => Promise<void>; addresses: string[] }) {
   return (
     <>
-      <Status device={d} addresses={addresses} />
-      {missing.map((software) => (
-        <section className="card" key={software}>
-          <h2>Set up the {NAMES[software]} on {d.name}</h2>
-          <SetupSteps device={d} software={software} to={to} />
-          <NotThereYet software={software} />
-        </section>
-      ))}
-      {thermometer && (
-        <section className="card">
-          <h2>Connect the temperature sensor</h2>
-          <TemperatureSensor />
-        </section>
-      )}
-      <DeviceOptions {...access} device={d} reload={reload} />
-      {!missing.length && d.software.map((software) => (
-        <details className="card" key={software}>
-          <summary>Set up the {NAMES[software]} on this Pi again, for example with a new SD card</summary>
-          <SetupSteps device={d} software={software} to={to} />
-        </details>
-      ))}
+      <Status device={device} addresses={addresses} />
+      <DeviceOptions {...access} device={device} reload={reload} />
+      <SetupCards {...access} device={device} />
     </>
   );
 }
@@ -152,6 +132,9 @@ function Status({ device: d, addresses }: { device: Device; addresses: string[] 
       )}
       {!d.online && d.ts != null && <p className="muted small">Below is what it last said, {ago(isoOf(d.ts))}.</p>}
       {!d.ts && !d.strip && !d.refused && <p className="muted">Waiting for its first report. Until then, nothing is missing.</p>}
+      {(d.ts || d.strip) && needsProgram(d).map((software) => (
+        <p key={software} className="muted">The {NAMES[software]} is not set up on this Pi yet. It is needed for: {namesOf(d.features.filter((f) => FEATURES[f]?.software === software))}.</p>
+      ))}
       {(faults.length > 0 || (d.online && healthIssues(d).length > 0)) && (
         <ul className="problems">
           {faults.map((p) => <li key={p.part}><span className="badge sev high">{partName(p.part)}</span> {sentence(p.text)}</li>)}
@@ -161,11 +144,11 @@ function Status({ device: d, addresses }: { device: Device; addresses: string[] 
       {!d.refused && <WhyNot device={d} />}
       {starting.map((p) => <p key={p.part} className="muted small">{partName(p.part)}: {p.text}.</p>)}
       {known.length > 0 && <dl className="facts">{known.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>}
-      {d.agents.length > 0 && (
+      {d.agents.some((a) => a.state !== "off") && (
         <>
           <h3>Programs</h3>
           <ul className="agents">
-            {d.agents.map((a) => (
+            {d.agents.filter((a) => a.state !== "off").map((a) => (
               <li key={a.agent}>
                 <strong>{AGENT_NAMES[a.agent] ?? partName(a.agent)}</strong>
                 <span className={`badge sev ${(d.online && STATE_CLS[a.state]) || "info"}`}>{a.state}</span>
