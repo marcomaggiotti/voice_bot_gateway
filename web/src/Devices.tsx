@@ -6,7 +6,7 @@ import { Device, DeviceList } from "./api";
 import { healthIssues, sentence, stateOf } from "./checks";
 import { AddDevice, DeviceOptions } from "./DeviceForm";
 import { DeviceTabs, OwnAddresses, OwnPageView, useOwnPages } from "./DevicePages";
-import { NAMES, SetupCards, WhyNot, needsProgram } from "./DeviceSetup";
+import { Faq, NAMES, SetupCards, WhyNot, needsProgram } from "./DeviceSetup";
 import { ago, duration } from "./hooks";
 import Icon from "./Icon";
 import Outages from "./Outages";
@@ -59,6 +59,7 @@ export default function Devices({ session, onAuthError, devices: { data, error, 
       {adding && <AddDevice {...access} list={data} reload={reload} />}
       {device && <Chosen key={device.name} {...access} device={device} page={page} reload={reload} />}
       {!adding && !page && <Outages {...access} device={device?.name} />}
+      {device && !page && <Faq key={`faq ${device.name}`} {...access} device={device} />}
     </div>
   );
 }
@@ -92,8 +93,8 @@ function About({ device, reload, addresses, ...access }: Access & { device: Devi
   return (
     <>
       <Status device={device} addresses={addresses} />
-      <DeviceOptions {...access} device={device} reload={reload} />
       <SetupCards {...access} device={device} />
+      <DeviceOptions {...access} device={device} reload={reload} />
     </>
   );
 }

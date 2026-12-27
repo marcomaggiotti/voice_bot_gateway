@@ -16,43 +16,57 @@ export const NAMES: Record<Software, string> = { sentinel: "sentinel", assistant
 export const needsProgram = (d: Device): Software[] =>
   d.ts || d.strip ? d.problems.filter((p) => p.kind === "setup").map((p) => p.part as Software) : d.software;
 
-/** For each program of a device, a card that opens. Its steps are loaded then. */
+/** For a device that was just added, or got an option that needs another program: cards that open. */
 export function SetupCards({ device: d, ...access }: Access & { device: Device }) {
-  const missing = needsProgram(d);
   const thermometer = d.problems.some((p) => p.part === "temperature" && p.kind === "fault");
   return (
     <>
+      {needsProgram(d).map((software) => (
+        <Opens key={software} card title={`How to set up the ${NAMES[software]} on ${d.name}`} badge="Not set up yet">
+          <StepsOf software={software} isNew device={d} {...access} />
+        </Opens>
+      ))}
       {thermometer && (
-        <Opens title="How to connect the temperature sensor">
+        <Opens card title="How to connect the temperature sensor">
           <Loaded device={d} {...access}>{(programs) => (
             programs.flatMap((p) => p.steps).filter((s) => s.id === "temperature").map((s) => <Blocks key={s.id} blocks={s.blocks} />)
           )}</Loaded>
         </Opens>
       )}
-      {[...d.software].sort((a, b) => Number(missing.includes(b)) - Number(missing.includes(a))).map((software) => {
-        const isNew = missing.includes(software);
-        return (
-          <Opens key={software} title={isNew ? `How to set up the ${NAMES[software]} on ${d.name}`
-                                             : `How to set up the ${NAMES[software]} on this Pi again, for example with a new SD card`}
-                 badge={isNew ? "Not set up yet" : undefined}>
-            <Loaded device={d} {...access}>{(programs) => (
-              programs.filter((p) => p.software === software).map((p) => <Steps key={software} program={p} isNew={isNew} />)
-            )}</Loaded>
-          </Opens>
-        );
-      })}
     </>
   );
 }
 
-function Opens({ title, badge, children }: { title: string; badge?: string; children: ReactNode }) {
+/** At the end of the page: what is seldom needed for a device that works. */
+export function Faq({ device: d, ...access }: Access & { device: Device }) {
+  const missing = needsProgram(d);
+  const installed = d.software.filter((s) => !missing.includes(s));
+  if (!installed.length) return null;
+  return (
+    <section className="card faq">
+      <h2>FAQ</h2>
+      {installed.map((software) => (
+        <Opens key={software} title={`How to set up the ${NAMES[software]} on this Pi again, for example with a new SD card`}>
+          <StepsOf software={software} device={d} {...access} />
+        </Opens>
+      ))}
+    </section>
+  );
+}
+
+/** Its content is made once it is opened. */
+function Opens({ title, badge, card = false, children }: { title: string; badge?: string; card?: boolean; children: ReactNode }) {
   const [opened, setOpened] = useState(false);
   return (
-    <details className="card" onToggle={(e) => { if (e.currentTarget.open) setOpened(true); }}>
+    <details className={card ? "card" : undefined} onToggle={(e) => { if (e.currentTarget.open) setOpened(true); }}>
       <summary>{title}{badge && <> <span className="badge sev info">{badge}</span></>}</summary>
       <div>{opened && children}</div>
     </details>
   );
+}
+
+function StepsOf({ software, isNew = false, ...of }: Access & { device: Device; software: Software; isNew?: boolean }) {
+  return <Loaded {...of}>{(programs) => programs.filter((p) => p.software === software).map((p) => <Steps key={software} program={p} isNew={isNew} />)}</Loaded>;
 }
 
 /** The steps for the options that the device has now. */
