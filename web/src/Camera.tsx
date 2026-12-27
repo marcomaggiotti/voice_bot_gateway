@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { Access, ViewProps } from "./App";
+import { Access, ViewProps, href } from "./App";
 import { AlarmLightsCard, DayNight, MovementAlerts, useLights, usePiSettings } from "./CameraControls";
 import Gallery from "./Gallery";
 import type { SentinelSettings } from "./api";
@@ -27,12 +27,13 @@ export default function Camera({ session, onAuthError }: ViewProps) {
 
 function Live({ session, onAuthError, online, children }: Access & { online: boolean | null; children: ReactNode }) {
   const { on, toggle, note: stopped } = useLiveSwitch();
-  const { frame, live, error } = useLive({ session, onAuthError }, on);
-  let note: string;
+  const { frame, live, late, error } = useLive({ session, onAuthError }, on);
+  let note: ReactNode;
   if (stopped) note = stopped;
   else if (!on) note = frame ? `Stopped. Last frame taken ${ago(new Date(frame.taken * 1000).toISOString())}.` : "The camera is not streaming.";
   else if (live) note = "Live: a new frame every second.";
   else if (online === false) note = "The Pi is offline. The live view starts when it is back.";
+  else if (late) note = <>No picture arrives, although the Pi is online. The <a href={href("Devices", session.device)}>Devices page</a> shows whether its camera works.</>;
   else note = "Waiting for the Pi. It checks for requests every 5 seconds; a gateway or Pi waking from sleep can take a minute.";
 
   return (

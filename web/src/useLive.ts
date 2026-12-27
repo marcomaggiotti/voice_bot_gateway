@@ -7,7 +7,7 @@ import { AuthError, call, callRaw } from "./api";
 // Each request keeps the live view on for LIVE_SECONDS and is renewed every LIVE_RENEW_MS while the page
 // is open and visible, so a closed page stops the camera within LIVE_SECONDS.
 const LIVE_SECONDS = 90, LIVE_RENEW_MS = 30_000;
-const FRESH_MS = 10_000;
+const FRESH_MS = 10_000, LATE_MS = 60_000; // a gateway or a Pi can take that long to wake up
 
 const LEFT_MS = 15 * 60_000;
 const SIGNS = ["pointermove", "pointerdown", "wheel", "keydown", "visibilitychange"]; // of somebody at the page
@@ -35,12 +35,13 @@ export function useLiveSwitch(initially = false) {
            note: state === "left" ? `Stopped: nobody was here for ${LEFT_MS / 60_000} minutes, and it uses the gateway's monthly traffic.` : null };
 }
 
-/** `live`: pictures are arriving now. If not, `frame` is the last one there was. */
+/** `live`: pictures are arriving now. If not, `frame` is the last one there was. `late`: they should be, for a while. */
 export function useLive({ session, onAuthError }: Access, on: boolean, everyMs = 1000) {
   const [frame, setFrame] = useState<{ url: string; taken: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [, setTick] = useState(0);
   const seq = useRef(0);
+  const asked = useRef(0); // when it was switched on, or the page shown again
   const arrived = useRef({ count: 0, at: 0 }); // since it was switched on
   const shown = useRef<string | null>(null); // object URL on screen, freed when replaced or on leaving
   const auth = useRef(onAuthError);
@@ -60,12 +61,13 @@ export function useLive({ session, onAuthError }: Access, on: boolean, everyMs =
   useEffect(() => {
     if (!on) return;
     const renew = () => { if (document.visibilityState === "visible") request(LIVE_SECONDS); };
-    renew();
+    const begin = () => { asked.current = Date.now(); renew(); };
+    begin();
     const id = setInterval(renew, LIVE_RENEW_MS);
-    document.addEventListener("visibilitychange", renew);
+    document.addEventListener("visibilitychange", begin);
     return () => {
       clearInterval(id);
-      document.removeEventListener("visibilitychange", renew);
+      document.removeEventListener("visibilitychange", begin);
       request(0);
     };
   }, [on, request]);
@@ -107,7 +109,8 @@ export function useLive({ session, onAuthError }: Access, on: boolean, everyMs =
 
   // The first one can be left over from the last time: then its age tells. A second one is new in any case,
   // also when the clock of the Pi or of this computer is wrong.
-  const { count, at } = arrived.current;
-  const recent = frame != null && Math.abs(Date.now() - frame.taken * 1000) < FRESH_MS;
-  return { frame, error, live: on && Date.now() - at < FRESH_MS && (count > 1 || recent) };
+  const { count, at } = arrived.current, now = Date.now();
+  const recent = frame != null && Math.abs(now - frame.taken * 1000) < FRESH_MS;
+  const live = on && now - at < FRESH_MS && (count > 1 || recent);
+  return { frame, error, live, late: on && !live && now - Math.max(at, asked.current) > LATE_MS };
 }

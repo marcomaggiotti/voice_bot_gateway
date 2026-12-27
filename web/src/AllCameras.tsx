@@ -69,8 +69,8 @@ export default function AllCameras({ session, onAuthError, devices }: ViewProps)
 function Tile({ session, onAuthError, camera, on, everyMs }: Access & { camera: Device; on: boolean; everyMs: number }) {
   const { name, online } = camera, device = presence(camera);
   const scoped = useMemo(() => ({ ...session, device: name }), [session, name]);
-  const { frame, live, error } = useLive({ session: scoped, onAuthError }, on, everyMs);
-  const state = live ? "Live" : !online ? device.text : on ? "Waiting for the camera…" : "Stopped";
+  const { frame, live, late, error } = useLive({ session: scoped, onAuthError }, on, everyMs);
+  const state = live ? "Live" : !online ? device.text : !on ? "Stopped" : late ? "No picture arrives" : "Waiting for the camera…";
   return (
     <li>
       <a className="live" href={href("Camera", name)} title={`Open ${name}: its pictures and settings`}>
