@@ -77,7 +77,7 @@ export default function Connection({ devices, reload, session, onAuthError }: Ac
   return (
     <div className="connection">
       <button type="button" className="ghost" onClick={check} disabled={busy}>{busy ? "Checking…" : "Refresh"}</button>
-      <label>Check the connection every{" "}
+      <label>Check the connection every
         <select value={every} onChange={(e) => choose(Number(e.target.value))}>
           {PERIODS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
         </select>

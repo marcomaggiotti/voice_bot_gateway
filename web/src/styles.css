@@ -61,7 +61,7 @@ label { display: grid; gap: .3rem; font-size: .9rem; }
 .device-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1.25rem; margin-bottom: 1rem; }
 .device-picker { display: flex; align-items: center; gap: .6rem; min-width: 0; }
 .connection { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .9rem; min-width: 0; }
-.connection label { font-size: .9rem; color: var(--text-secondary); }
+.connection label { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .3rem .5rem; margin: 0; font-size: .9rem; color: var(--text-secondary); }
 .device-picker select { min-width: min(100%, 20rem); max-width: 100%; min-height: 2.6rem; font-weight: 600; cursor: pointer; text-overflow: ellipsis; }
 .choice { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .1rem .5rem; padding: .35rem .8rem; border-radius: 999px;
   background: var(--surface-1); border: 1px solid var(--border); color: var(--text-primary); font-size: .9rem; text-decoration: none;
