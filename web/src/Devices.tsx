@@ -18,7 +18,7 @@ const namesOf = (features: FeatureName[]) => features.map((f) => partName(f).toL
 const KIND = { sentinel: "Sentinel", assistant: "Voice assistant" };
 
 /** Every Raspberry Pi at home; choosing one shows how it is doing, and what it should have. */
-export default function Devices({ session, onAuthError, devices: { data, error, loading, reload }, device: chosen, page }: ViewProps) {
+export default function Devices({ session, onAuthError, devices: { data, error, reload }, device: chosen, page }: ViewProps) {
   const devices = data?.devices ?? [];
   const adding = chosen === NEW_DEVICE;
   const device = adding ? undefined : devices.find((d) => d.name === chosen);
@@ -27,7 +27,7 @@ export default function Devices({ session, onAuthError, devices: { data, error, 
   return (
     <div className="stack">
       <section className="card">
-        <h2>Raspberry Pis <button className="ghost small" onClick={reload} disabled={loading}>{loading ? "…" : "Refresh"}</button></h2>
+        <h2>Raspberry Pis</h2>
         {error && <p className="error">{error}</p>}
         {data?.error && <p className="error small">{data.error}</p>}
         {data?.list_error && <p className="error small">{data.list_error}</p>}
@@ -93,7 +93,7 @@ function Chosen({ device: d, page, reload, ...access }: Access & { device: Devic
 function About({ device, reload, addresses, ...access }: Access & { device: Device; reload: () => Promise<void>; addresses: string[] }) {
   return (
     <>
-      {device.ts && <Connection {...access} devices={[device]} reload={reload} />}
+      {device.ts && <Connection {...access} device={device} reload={reload} />}
       <Status device={device} addresses={addresses} />
       <SetupCards {...access} device={device} />
       <DeviceOptions {...access} device={device} reload={reload} />

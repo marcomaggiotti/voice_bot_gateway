@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { DeviceList, Session, complete as completed, loadSession, saveSession } from "./api";
-import Connection, { useCheckSeconds } from "./Connection";
+import { useCheckSeconds } from "./Connection";
 import DevicePicker from "./DevicePicker";
 import Icon, { IconName } from "./Icon";
 import Login from "./Login";
@@ -155,10 +155,6 @@ function SensorPage({ tab, sensor, view: View, all, complete, ...props }: ViewPr
     <>
       <div className="device-bar">
         <DevicePicker tab={tab} devices={options ?? []} current={device} all={all?.name} />
-        {(chosen?.ts || device === ALL_DEVICES) && (
-          <Connection key={device} session={session} onAuthError={props.onAuthError} reload={devices.reload}
-                      devices={chosen ? [chosen] : (options ?? []).filter((d) => !d.retired)} />
-        )}
       </div>
       {all && device === ALL_DEVICES ? <all.view {...props} />
         : loading ? <p className="muted">Loading…</p>

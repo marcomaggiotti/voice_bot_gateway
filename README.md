@@ -258,7 +258,7 @@ then every five minutes also its pages:
 
 ## When a device is offline, or a part of it does not work
 
-**Refresh**, next to the choice of the device, asks it to report now: a sentinel answers within seconds, the voice
+**Refresh**, on the page of a device under Devices, asks it to report now: a sentinel answers within seconds, the voice
 assistant reports every minute anyway. **Check the connection every** 15 seconds to 5 minutes does the same by itself
 while the page is open; the browser keeps that choice. Pictures that arrive show that a Pi is on, too.
 
