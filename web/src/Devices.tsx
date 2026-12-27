@@ -1,10 +1,11 @@
-import { Fragment } from "react";
+import type { ReactNode } from "react";
 import type { Access, ViewProps } from "./App";
-import { href, sensorTab } from "./App";
+import { href } from "./App";
 import { AGENT_NAMES, STATE_CLS, agentDetail } from "./Air";
 import { Device, DeviceList } from "./api";
 import { healthIssues, sentence, stateOf } from "./checks";
 import { AddDevice, DeviceOptions } from "./DeviceForm";
+import { DeviceTabs, OwnAddresses, OwnPageView, useOwnPages } from "./DevicePages";
 import { NAMES, NotThereYet, SetupSteps, TemperatureSensor, WhyNot, needsProgram } from "./DeviceSetup";
 import { ago, duration } from "./hooks";
 import Icon from "./Icon";
@@ -15,7 +16,7 @@ const isoOf = (ts: number) => new Date(ts * 1000).toISOString();
 const KIND = { sentinel: "Sentinel", assistant: "Voice assistant" };
 
 /** Every Raspberry Pi at home; choosing one shows how it is doing, and what it should have. */
-export default function Devices({ session, onAuthError, devices: { data, error, loading, reload }, device: chosen }: ViewProps) {
+export default function Devices({ session, onAuthError, devices: { data, error, loading, reload }, device: chosen, page }: ViewProps) {
   const devices = data?.devices ?? [];
   const adding = chosen === NEW_DEVICE;
   const device = adding ? undefined : devices.find((d) => d.name === chosen);
@@ -55,8 +56,8 @@ export default function Devices({ session, onAuthError, devices: { data, error, 
         {data && <NameCheck data={data} />}
       </section>
       {adding && <AddDevice {...access} list={data} reload={reload} />}
-      {device && <Chosen key={device.name} {...access} device={device} cosmos={data?.cosmos_endpoint} reload={reload} />}
-      {!adding && <Outages {...access} device={device?.name} />}
+      {device && <Chosen key={device.name} {...access} device={device} page={page} cosmos={data?.cosmos_endpoint} reload={reload} />}
+      {!adding && !page && <Outages {...access} device={device?.name} />}
     </div>
   );
 }
@@ -75,14 +76,24 @@ function NameCheck({ data }: { data: DeviceList }) {
   );
 }
 
-/** One device: what to do for it, how it is doing, and its options. */
-function Chosen({ device: d, cosmos, reload, ...access }: Access & { device: Device; cosmos?: string; reload: () => Promise<void> }) {
+/** One device: how it is doing, what to do for it and its options; or a page that it describes itself. */
+function Chosen({ device: d, page, cosmos, reload, ...access }: Access & { device: Device; page: string | null; cosmos?: string; reload: () => Promise<void> }) {
+  const own = useOwnPages(access, d);
+  return (
+    <>
+      <DeviceTabs device={d} own={own.pages} current={page} />
+      {page ? <OwnPageView device={d} id={page} own={own} /> : <About {...access} device={d} cosmos={cosmos} reload={reload} addresses={own.addresses} />}
+    </>
+  );
+}
+
+function About({ device: d, cosmos, reload, addresses, ...access }: Access & { device: Device; cosmos?: string; reload: () => Promise<void>; addresses: string[] }) {
   const missing = needsProgram(d);
   const to = { gateway: access.session.url, cosmos };
   const thermometer = d.problems.find((p) => p.part === "temperature" && p.kind === "fault");
   return (
     <>
-      <Status device={d} />
+      <Status device={d} addresses={addresses} />
       {missing.map((software) => (
         <section className="card" key={software}>
           <h2>Set up the {NAMES[software]} on {d.name}</h2>
@@ -107,19 +118,12 @@ function Chosen({ device: d, cosmos, reload, ...access }: Access & { device: Dev
   );
 }
 
-/** The features of a device, each a link to its data if the dashboard has a page for it. */
-function Pages({ device: d }: { device: Device }) {
-  const pages = d.sensors.flatMap((s) => (sensorTab(s) ? [{ s, tab: sensorTab(s)! }] : []));
-  if (!d.ts || !pages.length) return null;
-  return <p>See its data: {pages.map(({ s, tab }, i) => <Fragment key={s}>{i > 0 && " · "}<a href={href(tab, d.name)}>{tab}</a></Fragment>)}</p>;
-}
-
-function Status({ device: d }: { device: Device }) {
+function Status({ device: d, addresses }: { device: Device; addresses: string[] }) {
   const h = d.health;
   const s = stateOf(d);
   const waiting = d.agents.filter((a) => a.outbox != null).reduce<number | null>((sum, a) => (sum ?? 0) + Number(a.outbox), null);
   const limits = d.settings;
-  const facts: [string, string | null][] = [
+  const facts: [string, ReactNode][] = [
     ["Last report", d.ts ? ago(isoOf(d.ts)) : null],
     ["On for", d.online && h?.boot ? duration((Date.now() / 1000 - h.boot) / 60) : null],
     ["Temperature of the Pi", h?.temperature != null ? `${h.temperature} °C${h.temperature >= 80 ? ", too hot" : ""}` : null],
@@ -128,6 +132,7 @@ function Status({ device: d }: { device: Device }) {
     ["Memory", h?.memory_percent != null ? `${h.memory_percent}% in use` : null],
     ["Wi-Fi", h?.wifi_dbm != null ? `${h.wifi_dbm} dBm, ${h.wifi_dbm < -75 ? "weak" : "good"}` : null],
     ["Address at home", h?.ip ? `${h.ip}${h.hostname ? ` (${h.hostname})` : ""}` : h?.hostname ?? null],
+    ["Its own page, at home", addresses.length ? <OwnAddresses addresses={addresses} /> : null],
     ["Board", h?.model ?? null],
     ["Readings waiting to upload", waiting == null ? null : waiting ? String(waiting) : "none"],
     ["Air alarm at", limits && d.features.includes("air") ? `PM2.5 ${limits.pm25_alarm ?? "off"} · PM10 ${limits.pm10_alarm ?? "off"} µg/m³` : null],
@@ -135,7 +140,7 @@ function Status({ device: d }: { device: Device }) {
       : limits.motion_every_minutes ? `at most one every ${limits.motion_every_minutes} min` : "on"],
     ["LED strip", d.strip ? `${d.strip.away ? "last asked" : "asked"} the gateway ${ago(d.strip.seen)}` : null],
   ];
-  const known = facts.filter((f): f is [string, string] => f[1] != null);
+  const known = facts.filter(([, value]) => value != null);
   const faults = d.problems.filter((p) => p.kind === "fault");
   const starting = d.problems.filter((p) => p.kind === "starting");
   return (
@@ -155,7 +160,6 @@ function Status({ device: d }: { device: Device }) {
       )}
       {!d.refused && <WhyNot device={d} />}
       {starting.map((p) => <p key={p.part} className="muted small">{partName(p.part)}: {p.text}.</p>)}
-      <Pages device={d} />
       {known.length > 0 && <dl className="facts">{known.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>}
       {d.agents.length > 0 && (
         <>

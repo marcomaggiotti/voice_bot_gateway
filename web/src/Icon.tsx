@@ -22,11 +22,7 @@ const PATHS = {
 } as const;
 export type IconName = keyof typeof PATHS;
 
+export type { IconName };
 export default function Icon({ name }: { name: IconName }) {
-  return (
-    <svg className="icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
-         strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d={PATHS[name]} />
-    </svg>
-  );
+  return <KitIcon name={name} className="icon" />;
 }

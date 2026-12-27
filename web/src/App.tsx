@@ -27,6 +27,7 @@ export type Access = { session: Session; onAuthError: () => void };
 export type ViewProps = Access & {
   devices: Poll<DeviceList>;
   device: string | null; // the one named in the address
+  page: string | null; // one of that device's own, named after it (DevicePages.tsx)
 };
 type View = (props: ViewProps) => React.ReactNode;
 /** `sensor`: the page is about one device that has it, chosen above the page. `all`: or about all of them together. */
@@ -51,7 +52,9 @@ const PAGES = {
 export type Tab = keyof typeof PAGES;
 const TABS = Object.keys(PAGES) as Tab[];
 const pageOf = (tab: Tab): Page => PAGES[tab];
-export const sensorTab = (sensor: Sensor) => TABS.find((t) => pageOf(t).sensor === sensor);
+/** The pages about these sensors, in the order of the menu. */
+export const sensorPages = (sensors: Sensor[]) =>
+  TABS.flatMap((tab) => { const { sensor, icon } = pageOf(tab); return sensor && sensors.includes(sensor) ? [{ tab, icon }] : []; });
 
 const GROUPS: { title: string | null; tabs: Tab[] }[] = [
   { title: null, tabs: ["Overview"] },
@@ -59,12 +62,15 @@ const GROUPS: { title: string | null; tabs: Tab[] }[] = [
   { title: "Assistant", tabs: ["Activity", "Ask", "Transit", "Knowledge", "Embeddings"] },
   { title: null, tabs: ["Settings"] },
 ];
+/** In the bar at the bottom of a phone; the others are behind "More". */
+const QUICK: Tab[] = ["Overview", "Camera", "Air", "Ask"];
 
-/** Each page has its own address (#camera/<device>), so refresh, bookmarks and the back button work. */
-export const href = (tab: Tab, device?: string | null) =>
-  `#${tab.toLowerCase()}${device ? `/${encodeURIComponent(device)}` : ""}`;
+/** Each page has its own address (#camera/<device>, #devices/<device>/<page>), so refresh, bookmarks and the
+ * back button work. */
+export const href = (tab: Tab, device?: string | null, page?: string) =>
+  `#${[tab.toLowerCase(), device, device && page].filter((part) => part).map((part) => encodeURIComponent(part!)).join("/")}`;
 
-type Route = { tab: Tab; device: string | null };
+type Route = { tab: Tab; device: string | null; page?: string | null };
 
 function routeOf(hash: string): Route {
   const [page, ...rest] = hash.slice(1).split("/");
@@ -113,7 +119,10 @@ function Dashboard({ session, logout }: { session: Session; logout: () => void }
   const poll = usePoll<DeviceList>(session, listed ? "/v1/admin/devices" : null, 30_000, logout);
   const list = useMemo(() => poll.data && completed(poll.data), [poll.data]);
   const devices = { ...poll, data: list };
-  const props: ViewProps = { session, onAuthError: logout, devices, device };
+  const props: ViewProps = { session, onAuthError: logout, devices, device, page };
+  const groups = GROUPS.map((g) => ({
+    title: g.title, links: g.tabs.map((t) => ({ id: t, title: t, icon: PAGES[t].icon, href: href(t, t === tab ? device : null), quick: QUICK.includes(t) })),
+  }));
 
   return (
     <div className="app">

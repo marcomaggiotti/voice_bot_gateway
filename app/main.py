@@ -26,6 +26,7 @@ Dashboard endpoints (X-API-Key: ADMIN_API_KEY)
   GET  /v1/admin/devices         the Raspberry Pis, the options of each and how it is doing
   POST /v1/admin/devices         {"name", "features": ["camera", "air", ...]} add a device
   PUT/DELETE /v1/admin/devices/{name}   change its options, or whether it is watched; remove it
+  GET  /v1/admin/devices/{name}/view     the pages that it describes itself (app/devicekit)
   GET  /v1/admin/devices/outages when devices were offline or a part of them did not work, and
                                  whether Telegram is set up; POST .../outages/test sends a message
   PUT  /v1/devices/{name}/status a Pi reports how it is doing
@@ -85,7 +86,7 @@ from collections import OrderedDict
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
@@ -508,6 +509,7 @@ class DeviceStatus(BaseModel):
     health: DeviceHealth
     agents: list[DevicePart] = Field(default=[], max_length=10)
     strip: str | None = Field(default=None, max_length=64, description="the name its LED strip checks in with")
+    view: Any = Field(default=None, description="now and then: a copy of its own pages, see app/tools/device_views.py")
 
 
 # Also part of Cosmos DB ids and of the addresses that a device reports to.
@@ -531,7 +533,9 @@ async def report_device(request: Request, body: DeviceStatus, name: DeviceName) 
     """A Pi at home says how it is doing: that of the voice assistant does every minute, also when the
     assistant itself does not run."""
     state = request.app.state
-    await state.devices.report(state.http, state.settings, name, body.model_dump())
+    await state.devices.report(state.http, state.settings, name, body.model_dump(exclude={"view"}))
+    if body.view is not None:
+        await state.devices.views.keep(state.http, state.settings, name, body.view)
     return {"ok": True}
 
 
@@ -573,6 +577,18 @@ async def change_device(request: Request, body: DeviceChange, name: str = PathPa
 async def remove_device(request: Request, name: str = PathParam(max_length=100)) -> dict:
     """What it stored (readings, photos) stays."""
     return await _change_devices(request, request.app.state.devices.remove, name)
+
+
+@app.get("/v1/admin/devices/{name}/view", dependencies=[Admin])
+async def device_view(request: Request, name: str = PathParam(max_length=100)) -> dict:
+    """The pages that the device describes itself, as it sent them last."""
+    state = request.app.state
+    if not devices.valid_name(name):
+        raise HTTPException(422, "not a device name")
+    try:
+        return {"views": await state.devices.views.of(state.http, state.settings, name)}
+    except httpx.HTTPError as exc:
+        raise _cosmos_error(exc) from exc
 
 
 async def _change_devices(request: Request, change, name: str, *args) -> dict:
