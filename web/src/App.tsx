@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { DeviceList, Session, complete as completed, loadSession, saveSession } from "./api";
+import Connection, { useCheckSeconds } from "./Connection";
 import DevicePicker from "./DevicePicker";
 import Icon, { IconName } from "./Icon";
 import Login from "./Login";
@@ -116,7 +117,7 @@ function Dashboard({ session, logout }: { session: Session; logout: () => void }
   const { tab, device, page = null } = route;
   const { view: View, sensor, all } = pageOf(tab);
   const listed = sensor || tab === "Overview" || tab === "Devices";
-  const poll = usePoll<DeviceList>(session, listed ? "/v1/admin/devices" : null, 30_000, logout);
+  const poll = usePoll<DeviceList>(session, listed ? "/v1/admin/devices" : null, useCheckSeconds() * 1000, logout);
   const list = useMemo(() => poll.data && completed(poll.data), [poll.data]);
   const devices = { ...poll, data: list };
   const props: ViewProps = { session, onAuthError: logout, devices, device, page };
@@ -150,7 +151,13 @@ function SensorPage({ tab, sensor, view: View, all, complete, ...props }: ViewPr
   const chosen = options?.find((d) => d.name === device);
   return (
     <>
-      <DevicePicker tab={tab} devices={options ?? []} current={device} all={all?.name} />
+      <div className="device-bar">
+        <DevicePicker tab={tab} devices={options ?? []} current={device} all={all?.name} />
+        {(chosen?.ts || device === ALL_DEVICES) && (
+          <Connection key={device} session={session} onAuthError={props.onAuthError} reload={devices.reload}
+                      devices={chosen ? [chosen] : (options ?? []).filter((d) => !d.retired)} />
+        )}
+      </div>
       {all && device === ALL_DEVICES ? <all.view {...props} />
         : loading ? <p className="muted">Loading…</p>
         : none ? <NoDevice sensor={sensor} />

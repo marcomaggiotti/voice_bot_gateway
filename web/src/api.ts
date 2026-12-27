@@ -129,6 +129,7 @@ export type Device = {
   watch: boolean; // say so when it goes silent or a part stops working
   added: number | null; added_by: "user" | "device" | null;
   ts: number | null; // when the gateway last heard from it
+  reported: number | null; // its last report; `ts` also counts the pictures that its sentinel sends
   clock: number | null; // when its sentinel last reported, by the Pi's own clock
   online: boolean; problems: Problem[];
   refused: number | null; // when it last tried with a wrong key

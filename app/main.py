@@ -26,6 +26,7 @@ Dashboard endpoints (X-API-Key: ADMIN_API_KEY)
   GET  /v1/admin/devices         the Raspberry Pis, the options of each and how it is doing
   POST /v1/admin/devices         {"name", "features": ["camera", "air", ...]} add a device
   PUT/DELETE /v1/admin/devices/{name}   change its options, or whether it is watched; remove it
+  POST /v1/admin/devices/{name}/check    asks it to report now
   GET  /v1/admin/devices/{name}/view     the pages that it describes itself (app/devicekit)
   GET  /v1/admin/devices/{name}/setup    the steps that set it up, for each of its programs
   GET  /v1/admin/devices/outages when devices were offline or a part of them did not work, and
@@ -579,6 +580,18 @@ async def remove_device(request: Request, name: str = PathParam(max_length=100))
     return await _change_devices(request, request.app.state.devices.remove, name)
 
 
+@app.post("/v1/admin/devices/{name}/check", dependencies=[Admin])
+async def check_device(request: Request, name: str = PathParam(max_length=100)) -> dict:
+    """Its answer is a newer `reported` in the list of devices, within seconds."""
+    state = request.app.state
+    try:
+        return {"asked": await state.devices.check(state.http, state.settings, name)}
+    except KeyError:
+        raise HTTPException(404, f"there is no device called {name}") from None
+    except httpx.HTTPError as exc:
+        raise _cosmos_error(exc, writing=True) from exc
+
+
 @app.get("/v1/admin/devices/{name}/view", dependencies=[Admin])
 async def device_view(request: Request, name: str = PathParam(max_length=100)) -> dict:
     """The pages that the device describes itself, as it sent them last."""
@@ -904,6 +917,7 @@ def require_device(request: Request, x_device_key: Annotated[str | None, Header(
     if not _matches(x_device_key, expected):
         request.app.state.devices.note_refused(request.query_params.get("device", ""))
         raise HTTPException(401, "invalid or missing X-Device-Key")
+    request.app.state.devices.note_upload(request.query_params.get("device", ""))
 
 
 Device = Depends(require_device)
@@ -1226,6 +1240,7 @@ async def sentinel_settings(request: Request, s: OfDevice) -> dict:
         view = await sentinel.settings_view(state.http, s, lights)
     except httpx.HTTPError as exc:
         raise _cosmos_error(exc) from exc
+    view["online"] = view["online"] or state.devices.uploads_now(s.air_device_id)
     return {**view, "live_frame": state.live.meta(s.air_device_id)}
 
 

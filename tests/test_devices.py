@@ -218,6 +218,42 @@ def test_an_online_device_says_what_does_not_work(home):
     assert listing(c)[1]["hall_pi"]["problems"] == [], "its last words are old news once it is offline"
 
 
+def test_a_sentinel_whose_pictures_arrive_is_not_offline(home, monkeypatch):
+    """27 December 2026: its alert agent crashed after each status and picture, and waited 5 minutes to start again."""
+    c, backend, now = home
+    monkeypatch.setattr(c.app.state.settings, "sentinel_device_key", "device-key")
+    backend.docs["a"] = pi("attic", NOW, {"agent": "camera", "state": "running"})
+    listing(c)
+
+    def frame(key="device-key", name="attic"):
+        return c.put(f"/v1/sentinel/live?device={name}", content=b"\xff\xd8\xff\xe0 jpeg", headers={"X-Device-Key": key}).status_code
+    now[0] += 240
+    assert not listing(c)[1]["attic"]["online"]
+    assert frame("wrong") == 401 and not listing(c)[1]["attic"]["online"]
+    assert frame() == 200 and frame(name="stranger") == 200
+    devices_now = listing(c)[1]
+    assert set(devices_now) == {"attic"}, "a picture alone adds no device"
+    d = devices_now["attic"]
+    assert d["online"] and d["ts"] == now[0] and d["reported"] == NOW
+    [problem] = d["problems"]
+    assert problem["part"] == "sentinel" and problem["kind"] == "fault" and "pictures arrive" in problem["text"]
+    now[0] += 200
+    assert not listing(c)[1]["attic"]["online"]
+
+
+def test_asking_a_device_to_report_now(home):
+    c, backend, now = home
+    add(c, "attic", "camera")
+    report(c, "drago")
+    listing(c)
+    ask = lambda name: c.post(f"/v1/admin/devices/{name}/check", headers=ADMIN)  # noqa: E731
+    assert ask("attic").json() == {"asked": True} and ask("drago").json() == {"asked": False}
+    assert [d["asked"] for d in backend.written("attic-cmd-check")] == [NOW] and not backend.written("drago-cmd")
+    assert ask("nobody").status_code == 404 and c.post("/v1/admin/devices/attic/check").status_code == 401
+    backend.writable = False
+    assert ask("attic").status_code == 502
+
+
 def test_adding_a_device(home):
     c, backend, now = home
     assert c.post("/v1/admin/devices", json={"name": "attic", "features": ["camera"]}).status_code == 401

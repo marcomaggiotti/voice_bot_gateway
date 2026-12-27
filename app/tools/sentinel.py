@@ -209,6 +209,13 @@ async def request_settings(http: httpx.AsyncClient, settings, changes: dict, now
     return rev
 
 
+async def request_check(http: httpx.AsyncClient, settings, now: float) -> None:
+    """Asks a sentinel to send its status now. It looks for requests every few seconds."""
+    await upsert_doc(http, settings, {
+        "id": f"{settings.air_device_id}-cmd-check", "type": "command", "asked": now, "ts": int(now),
+    })
+
+
 async def request_live(http: httpx.AsyncClient, settings, seconds: float, now: float | None = None) -> float:
     now = time.time() if now is None else now
     until = now + min(max(seconds, 0), LIVE_MAX_SECONDS) if seconds > 0 else 0.0

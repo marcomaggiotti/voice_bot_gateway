@@ -254,6 +254,10 @@ then every five minutes also its pages:
 
 ## When a device is offline, or a part of it does not work
 
+**Refresh**, next to the choice of the device, asks it to report now: a sentinel answers within seconds, the voice
+assistant reports every minute anyway. **Check the connection every** 15 seconds to 5 minutes does the same by itself
+while the page is open; the browser keeps that choice. Pictures that arrive show that a Pi is on, too.
+
 Every device reports once a minute: a sentinel through Cosmos DB, the voice assistant to the gateway
 itself, from a program that also runs when the assistant does not start. The gateway watches every
 device on the list, and notices what lasts for `PI_OFFLINE_MINUTES` (10):
@@ -399,6 +403,7 @@ The `/v1/admin/*` endpoints used by the dashboard accept only `ADMIN_API_KEY`.
 | GET | `/v1/air?hours=24` | none | PM2.5 / PM10 from Cosmos DB: `latest`, `summary`, `points`. `start`/`end` (unix time) instead of `hours`; `metric=pm25\|pm10&min=&max=` adds `filter`: the readings in that µg/m³ range, their count and duration |
 | GET | `/air` | none | the air quality chart page |
 | PUT | `/v1/devices/<name>/status` | `{"health": {...}, "agents": [{"agent": "microphones", "state": "running"}], "strip": "drago"}` | a device's own report, every minute, and every five with a `view`: a copy of its [own pages](#one-template-for-all-devices). Sentinels write both to Cosmos DB instead |
+| POST | `/v1/admin/devices/<name>/check` | none | asks a sentinel to report now, which gives a newer `reported` in the list below; `asked` is false for a device that cannot be asked (admin key) |
 | GET | `/v1/admin/devices` | none | every device: whether it is online, its health and programs, `features` (its options) and `problems` (admin key) |
 | POST | `/v1/admin/devices` | `{"name": "attic_pi", "features": ["camera", "temperature"], "watch": true}` | adds a device. Like the next one, it returns the new list (admin key) |
 | GET | `/v1/admin/devices/<name>/setup` | none | the steps that set up each of its programs (admin key) |
