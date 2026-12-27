@@ -103,7 +103,7 @@ function Device() {
     <Shell name={title} about={about} icon={icon ?? "pi"} groups={groupsOf(pages)} current={entry.id} title={entry.title} sub={entry.about} top={<Parked id="kit-top" />}>
       <Parked id="kit-banner" />
       {entry.custom ? <Custom key={entry.id} id={entry.custom} />
-        : <Described key={entry.id} id={entry.id} query={place.page === entry.id ? place.query : ""} headers={headers}
+        : <Described key={entry.id} id={entry.id} query={place.page === entry.id ? place.query : ""} headers={headers} sent={menu.reload}
                      change={(param, value) => change(entry.id, param, value)} />}
     </Shell>
   );
@@ -119,7 +119,8 @@ function groupsOf(pages: Entry[]): Group[] {
   return groups;
 }
 
-function Described({ id, query, headers, change }: { id: string; query: string; headers?: Record<string, string>; change: (param: string, value: Value) => void }) {
+/** `sent`: after a button or a setting, which may have changed the menu too. */
+function Described({ id, query, headers, sent: asked, change }: { id: string; query: string; headers?: Record<string, string>; sent: () => unknown; change: (param: string, value: Value) => void }) {
   const [every, setEvery] = useState(PAGE_EVERY);
   const page = usePolled<Page>(`${MENU}/${id}${query && `?${query}`}`, every);
   useEffect(() => { if (page.data) setEvery(page.data.every ?? PAGE_EVERY); }, [page.data]);
@@ -128,8 +129,9 @@ function Described({ id, query, headers, change }: { id: string; query: string; 
     send: async (method: string, path: string, body: unknown) => {
       const sent = body === undefined ? undefined : JSON.stringify(body);
       await ask(path, { method, body: sent, headers: { ...headers, ...(sent && { "Content-Type": "application/json" }) } });
+      void asked();
     },
-  }), [page.reload, headers]);
+  }), [page.reload, asked, headers]);
   return (
     <>
       {page.data?.controls && (

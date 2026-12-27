@@ -20,8 +20,10 @@ What the code does not say. Setup and endpoints are in README.md.
 - **An option that the user removed is gone**, also when the device still reports it: no problem, no program, no
   strip in the list, no outage. Drago reports an LED strip that was never connected for as long as its config has it on.
 - **The Pioreactor is a device like the others** (the user's decision, 27 December 2026): no page, option or readings of
-  its own here. The sentinel still has an agent that reads one; what it stores is not shown. Its activities are never
-  controlled from here.
+  its own here, nor in the sentinel. Its activities are never controlled from here.
+- **The options of a sentinel can also be changed on the Pi's own page, and the last choice counts.** Both sides keep the
+  time of it (`chosen_at` in `registry.py`, `features_at` in the Pi's status and in the command). Never send a list without
+  its time: it would undo what the user changed on the Pi.
 - **The device kit is the one template of all dashboards** (README, "One template for all devices"). It is
   written here and copied to `sentinel/devicekit` in sentinel_sensor_gear and `dashboard/devicekit` in
   drago_bot: after `npm run kit -- <both folders>` commit all three. Never edit a copy. The kit knows no

@@ -42,7 +42,7 @@ PICTURES = {
     "air": "c.type = 'pm_alarm' AND c.image = true",
     "sensor": "c.type = 'sensor_alert' AND c.image = true",
 }
-OPTIONS = "features"  # sent like a setting (app/tools/devices.py), but it is not one of the camera's
+OPTIONS = ("features", "features_at")  # sent like a setting (app/tools/devices.py), but not one of the camera's
 
 
 def heard(status: dict) -> float:
@@ -175,7 +175,7 @@ async def settings_view(http: httpx.AsyncClient, settings, lights: dict, now: fl
     pending = None
     if command and _rev(command) > _applied_rev(status):
         # The lights are no longer the Pi's: an old command may still name them.
-        pending = {k: v for k, v in (command.get("values") or {}).items() if k not in (*LIGHTS_FIELDS, OPTIONS)} or None
+        pending = {k: v for k, v in (command.get("values") or {}).items() if k not in (*LIGHTS_FIELDS, *OPTIONS)} or None
     camera = next((a for a in (status or {}).get("agents", []) if a.get("agent") == "camera"), None)
     return {
         "device_id": device,
