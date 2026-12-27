@@ -41,6 +41,9 @@ pages open with it too if that device has their sensor. **All cameras** shows th
   whatever `AIR_DEVICE_ID` is, and stays on the list when it goes silent. Its tabs lead to the pages about its sensors and to
   the pages that the device describes itself, such as Alerts and Agents. Below: when the devices were
   offline or a part did not work. See [Devices and their options](#devices-and-their-options).
+- **Sensors:** every sensor of every device in one view. Each opens its own page: ID, model, how it is connected, how it
+  is set up and doing, and its specification (`web/src/specs.ts`, by the model that the device reports). The options of a
+  device lead there too. The pages about one kind of sensor are in the bar at the top.
 - **Activity:** what Drago's radio is playing, its music style and the colours the LED strip fades
   through (with a preview). Request counts, errors, answer times and OpenAI token use. Every question
   the bot received, with the agent that answered, the answer, timings, web searches, and each tool
@@ -258,7 +261,7 @@ then every five minutes also its pages:
 
 ## When a device is offline, or a part of it does not work
 
-**Refresh**, next to the choice of the device, asks it to report now: a sentinel answers within seconds, the voice
+**Refresh**, on the page of a device under Devices, asks it to report now: a sentinel answers within seconds, the voice
 assistant reports every minute anyway. **Check the connection every** 15 seconds to 5 minutes does the same by itself
 while the page is open; the browser keeps that choice. Pictures that arrive show that a Pi is on, too.
 
@@ -455,7 +458,7 @@ The voice assistant's microphones are an example: `web/src/Microphones.tsx` and
 3. The page's endpoints take `s: OfDevice` (`app/main.py`) instead of the app's settings.
    `s.air_device_id` is then the chosen device, and `app/tools/air.py`'s `query` reads its data. For readings
    that a sentinel stores every five minutes, `app/tools/history.py` has the rest (`temperature.py` is an example).
-4. The page is added to `PAGES` in `web/src/App.tsx` with `sensor: "microphones"`. That puts the
+4. The page is added to `PAGES` in `web/src/App.tsx` with `sensor: "microphones"`. That puts it in the bar at the top, puts the
    device picker above it and makes its `session` ask about the chosen device. `all` adds a view of
    all of them together, like "All cameras".
 

@@ -1,4 +1,4 @@
-// Whether the devices of a page answer: asked by a button, and again and again while the page is open.
+// Whether a device answers: asked by a button, and again and again while its page is open.
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Access } from "./App";
 import { AuthError, Device, call } from "./api";
@@ -30,13 +30,13 @@ export function useCheckSeconds(): number {
 
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
-export default function Connection({ devices, reload, session, onAuthError }: Access & { devices: Device[]; reload: () => Promise<void> }) {
+export default function Connection({ device, reload, session, onAuthError }: Access & { device: Device; reload: () => Promise<void> }) {
   const every = useCheckSeconds();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [silent, setSilent] = useState<string[]>([]); // those that did not answer the last check
-  const now = useRef({ devices, reload, session, onAuthError });
-  now.current = { devices, reload, session, onAuthError };
+  const [silent, setSilent] = useState(false); // it did not answer the last check
+  const now = useRef({ device, reload, session, onAuthError });
+  now.current = { device, reload, session, onAuthError };
   const running = useRef(false), here = useRef(true);
   useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
 
@@ -45,16 +45,14 @@ export default function Connection({ devices, reload, session, onAuthError }: Ac
     running.current = true;
     setBusy(true);
     try {
-      const before = new Map(now.current.devices.filter((d) => d.ts).map((d) => [d.name, d.reported ?? 0]));
-      const asked = await Promise.all([...before.keys()].map(async (name) =>
-        (await call<{ asked: boolean }>(now.current.session, `/v1/admin/devices/${encodeURIComponent(name)}/check`, { method: "POST" })).asked ? [name] : []));
-      let waiting = asked.flat();
+      const { name, reported } = now.current.device;
+      let waiting = (await call<{ asked: boolean }>(now.current.session, `/v1/admin/devices/${encodeURIComponent(name)}/check`, { method: "POST" })).asked;
       await now.current.reload();
-      for (let i = 0; i < TRIES && waiting.length && here.current; i++) {
+      for (let i = 0; i < TRIES && waiting && here.current; i++) {
         await pause(PAUSE_MS);
         await now.current.reload();
         await pause(50); // until the new list is here
-        waiting = waiting.filter((name) => (now.current.devices.find((d) => d.name === name)?.reported ?? 0) <= before.get(name)!);
+        waiting = (now.current.device.reported ?? 0) <= (reported ?? 0);
       }
       if (here.current) { setSilent(waiting); setError(null); }
     } catch (e) {
@@ -71,9 +69,7 @@ export default function Connection({ devices, reload, session, onAuthError }: Ac
     return () => clearInterval(id);
   }, [check, every]);
 
-  const [only] = devices.length === 1 ? devices : [];
-  const last = only?.reported ? `Last report ${ago(new Date(only.reported * 1000).toISOString())}.` : "";
-  const unanswered = silent.filter((name) => devices.some((d) => d.name === name));
+  const last = device.reported ? `Last report ${ago(new Date(device.reported * 1000).toISOString())}.` : "";
   return (
     <div className="connection">
       <button type="button" className="ghost" onClick={check} disabled={busy}>{busy ? "Checking…" : "Refresh"}</button>
@@ -83,7 +79,7 @@ export default function Connection({ devices, reload, session, onAuthError }: Ac
         </select>
       </label>
       <span className={error ? "error small" : "muted small"} role="status">
-        {error ?? [last, !busy && unanswered.length > 0 && `${only ? "It" : unanswered.join(", ")} did not answer the last check.`].filter(Boolean).join(" ")}
+        {error ?? [last, !busy && silent && "It did not answer the last check."].filter(Boolean).join(" ")}
       </span>
     </div>
   );

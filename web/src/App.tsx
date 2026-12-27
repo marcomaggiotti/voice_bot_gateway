@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DeviceList, Session, complete as completed, loadSession, saveSession } from "./api";
-import Connection, { useCheckSeconds } from "./Connection";
+import { useCheckSeconds } from "./Connection";
 import DevicePicker from "./DevicePicker";
 import Icon, { IconName } from "./Icon";
 import Login from "./Login";
@@ -18,6 +18,7 @@ import Network from "./Network";
 import Camera from "./Camera";
 import Devices from "./Devices";
 import Microphones from "./Microphones";
+import Sensors from "./Sensors";
 import Embeddings from "./Embeddings";
 import { Poll, usePoll } from "./hooks";
 import Shell from "./kit/Shell";
@@ -29,7 +30,7 @@ export type Access = { session: Session; onAuthError: () => void };
 export type ViewProps = Access & {
   devices: Poll<DeviceList>;
   device: string | null; // the one named in the address
-  page: string | null; // one of that device's own, named after it (DevicePages.tsx)
+  page: string | null; // one of that device's own (DevicePages.tsx), or one of its sensors (Sensors.tsx)
 };
 type View = (props: ViewProps) => React.ReactNode;
 /** `sensor`: the page is about one device that has it, chosen above the page. `all`: or about all of them together. */
@@ -39,6 +40,7 @@ const PAGES = {
   Overview: { icon: "overview", view: Overview },
   Alerts: { icon: "alert", view: Alerts },
   Devices: { icon: "pi", view: Devices },
+  Sensors: { icon: "sound", view: Sensors },
   Camera: { icon: "camera", view: Camera, sensor: "camera", all: { name: "All cameras", view: AllCameras } },
   Air: { icon: "air", view: Air, sensor: "air" },
   Temperature: { icon: "temperature", view: Temperature, sensor: "temperature" },
@@ -60,12 +62,14 @@ export const sensorPages = (sensors: Sensor[]) =>
 
 const GROUPS: { title: string | null; tabs: Tab[] }[] = [
   { title: null, tabs: ["Overview", "Alerts"] },
-  { title: "Home", tabs: ["Devices", "Camera", "Air", "Temperature", "Network", "Microphones"] },
+  { title: "Home", tabs: ["Devices", "Sensors"] },
   { title: "Assistant", tabs: ["Activity", "Ask", "Transit", "Knowledge", "Embeddings"] },
   { title: null, tabs: ["Settings"] },
 ];
 /** In the bar at the bottom of a phone; the others are behind "More". */
-const QUICK: Tab[] = ["Overview", "Alerts", "Camera", "Air"];
+const QUICK: Tab[] = ["Overview", "Alerts", "Devices", "Sensors"];
+/** In the bar at the top of every page: those about one kind of sensor. */
+const ON_TOP = TABS.filter((tab) => pageOf(tab).sensor);
 
 /** Each page has its own address (#camera/<device>, #devices/<device>/<page>), so refresh, bookmarks and the
  * back button work. */
@@ -118,20 +122,35 @@ function Dashboard({ session, logout }: { session: Session; logout: () => void }
   const { route, complete } = useRoute();
   const { tab, device, page = null } = route;
   const { view: View, sensor, all } = pageOf(tab);
-  const listed = sensor || tab === "Overview" || tab === "Alerts" || tab === "Devices";
+  const listed = sensor || tab === "Overview" || tab === "Alerts" || tab === "Devices" || tab === "Sensors";
   const poll = usePoll<DeviceList>(session, listed ? "/v1/admin/devices" : null, useCheckSeconds() * 1000, logout);
   const list = useMemo(() => poll.data && completed(poll.data), [poll.data]);
   const devices = { ...poll, data: list };
   const props: ViewProps = { session, onAuthError: logout, devices, device, page };
   const groups = GROUPS.map((g) => ({
-    title: g.title, links: g.tabs.map((t) => ({ id: t, title: t, icon: PAGES[t].icon, href: href(t, t === tab ? device : null), quick: QUICK.includes(t) })),
+    title: g.title, links: g.tabs.map((t) => ({ id: t, title: t, icon: PAGES[t].icon, href: href(t, t === tab && t !== "Sensors" ? device : null), quick: QUICK.includes(t) })),
   }));
 
   return (
-    <Shell name="Voice bot" about={new URL(session.url).host} icon="microphone" groups={groups} current={tab} title={tab}
+    <Shell name="Voice bot" about={new URL(session.url).host} icon="microphone" groups={groups} current={sensor ? "Sensors" : tab} title={tab} top={<SensorBar current={tab} device={device} />}
            foot={<button className="k-nav" onClick={logout}><Icon name="lock" />Lock</button>}>
       {sensor ? <SensorPage tab={tab} sensor={sensor} view={View} all={all} complete={complete} {...props} /> : <View {...props} />}
     </Shell>
+  );
+}
+
+function SensorBar({ current, device }: { current: Tab; device: string | null }) {
+  const bar = useRef<HTMLElement>(null);
+  useEffect(() => { // on a phone it is wider than the screen
+    const link = bar.current?.querySelector<HTMLElement>("[aria-current]");
+    if (bar.current && link) bar.current.scrollLeft = link.offsetLeft - bar.current.offsetLeft - (bar.current.clientWidth - link.offsetWidth) / 2;
+  }, [current]);
+  return (
+    <nav className="sensor-bar" aria-label="Sensor pages" ref={bar}>
+      {ON_TOP.map((t) => (
+        <a key={t} href={href(t, t === current ? device : null)} aria-current={t === current ? "page" : undefined}><Icon name={PAGES[t].icon} />{t}</a>
+      ))}
+    </nav>
   );
 }
 
@@ -155,10 +174,6 @@ function SensorPage({ tab, sensor, view: View, all, complete, ...props }: ViewPr
     <>
       <div className="device-bar">
         <DevicePicker tab={tab} devices={options ?? []} current={device} all={all?.name} />
-        {(chosen?.ts || device === ALL_DEVICES) && (
-          <Connection key={device} session={session} onAuthError={props.onAuthError} reload={devices.reload}
-                      devices={chosen ? [chosen] : (options ?? []).filter((d) => !d.retired)} />
-        )}
       </div>
       {all && device === ALL_DEVICES ? <all.view {...props} />
         : loading ? <p className="muted">Loading…</p>

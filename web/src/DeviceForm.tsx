@@ -141,7 +141,7 @@ export function DeviceOptions({ device: d, reload, ...access }: Access & Reload 
       <h2>Options <span className="muted small" role="status">{busy ? "Saving…" : "saved as you change them"}</span></h2>
       <div className="feature-options" role="group" aria-label={`Options of ${d.name}`} tabIndex={-1} ref={cards}>
         {FEATURE_NAMES.filter((f) => on.includes(f) || stopping.includes(f)).map((f) => (
-          <OptionCard key={f} feature={f} note={noteOf(d, f, on.includes(f))}>
+          <OptionCard key={f} feature={f} to={href("Sensors", d.name, f)} note={noteOf(d, f, on.includes(f))}>
             {stopping.includes(f) ? <button type="button" className="ghost small" disabled={busy} onClick={() => toggle(f)}>Keep it</button>
               : asking !== f && (
                 <button type="button" className="remove-option" aria-label={`Remove ${FEATURES[f].name}`} title="Remove this option"
@@ -184,13 +184,14 @@ export function DeviceOptions({ device: d, reload, ...access }: Access & Reload 
   );
 }
 
-function OptionCard({ feature: f, note, children }: { feature: FeatureName; note: { cls: string; text: string }; children: ReactNode }) {
+/** The whole card leads to the page about the sensor, except its buttons. */
+function OptionCard({ feature: f, to, note, children }: { feature: FeatureName; to: string; note: { cls: string; text: string }; children: ReactNode }) {
   const { name, what, icon } = FEATURES[f];
   return (
     <div className="feature-option has" role="group" aria-label={name}>
       <span className="feature-icon"><Icon name={icon} /></span>
       <span className="feature-option-text">
-        <strong>{name}</strong>
+        <a className="card-link" href={to} title="What it is, its ID and how it is doing">{name}</a>
         <span className="muted small">{what}</span>
         <span className={`badge sev ${note.cls}`}>{note.text}</span>
       </span>
@@ -235,7 +236,7 @@ function AddOption({ feature: f, device: d, disabled, onAdd }: { feature: Featur
 }
 
 /** An option in a few words. A sentinel switches its own programs, so there it can take a moment. */
-function noteOf(d: Device, f: FeatureName, on: boolean): { cls: string; text: string } {
+export function noteOf(d: Device, f: FeatureName, on: boolean): { cls: string; text: string } {
   const problem = d.problems.find((p) => p.part === f);
   const running = FEATURES[f].software === "sentinel" ? d.applied?.includes(f) : undefined;
   if (running !== undefined && running !== on) return { cls: "medium", text: `${on ? "Starts" : "Stops"} as soon as the Pi ${d.online ? "has it" : "is back"}` };

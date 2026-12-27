@@ -21,6 +21,7 @@ export const FEATURES = {
 } satisfies Record<string, FeatureInfo>;
 export type FeatureName = keyof typeof FEATURES;
 export const FEATURE_NAMES = Object.keys(FEATURES) as FeatureName[];
+export const isFeature = (name: string): name is FeatureName => Object.hasOwn(FEATURES, name);
 /** Those that measure something. */
 export type Sensor = Exclude<FeatureName, "ledstrip">;
 
