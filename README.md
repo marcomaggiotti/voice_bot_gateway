@@ -53,10 +53,14 @@ pages open with it too if that device has their sensor. **All cameras** shows th
   Pi's status (each agent: air sensor, camera, network sentinel) and the data collection frequency.
 - **Temperature:** a sentinel's temperature sensor over 24 h, 7 or 30 days, with the lowest, highest
   and average value, and the humidity and air pressure if the sensor measures them.
-- **Camera:** the Pi's camera. Movement alerts on or off, how much of the picture must move (with how
-  many of the last pictures reach that), the pause between alerts and the sensitivity; the alarm
-  lights (whether, how long and when they flash, a 10-second test, and a warning when no LED strip
-  is connected); day / night mode. Changes are saved as they are made. Also the live view on request
+- **Alerts:** everything that raised an alert at home, from all devices in one list: movements with their
+  photo, air alarms, trouble with an air sensor, devices that were offline or partly not working, and
+  what the network monitor found (medium and above). An [agent](#the-alerts-agent) reports on the period
+  and answers questions. Below, for each camera: movement alerts on or off, how much of the picture must
+  move (with how many of the last pictures reach that), the pause between alerts and the sensitivity;
+  the alarm lights (whether, how long and when they flash, a 10-second test, and a warning when no LED
+  strip is connected). Changes are saved as they are made.
+- **Camera:** the Pi's camera, with day / night mode. Also the live view on request
   (a frame a second while the page is open).
   - **Pictures:** all in one gallery, whatever they were taken for. A tag says why: a movement, an
     air alarm (PM2.5 / PM10) or a problem of the air sensor. Filter them by tag and by date. The
@@ -414,6 +418,9 @@ The `/v1/admin/*` endpoints used by the dashboard accept only `ADMIN_API_KEY`.
 | POST | `/v1/admin/devices/outages/test` | none | sends a Telegram test message (admin key) |
 | GET | `/v1/admin/temperature?hours=24` | none | temperature, humidity and air pressure: `latest`, `summary`, `points` (admin key) |
 | GET | `/v1/admin/sentinel` | none | the Pi's status, network summaries and events (admin key). This and the ones below about a sentinel, the temperature and `/v1/air` are about `AIR_DEVICE_ID` unless `?device=<name>` names another Pi |
+| GET | `/v1/admin/alerts?days=7` | none | all alerts of all devices, newest first (`&kind=movement`, `air`, `sensor`, `device` or `network`; pages with `&limit=&offset=`), the `counts` of each kind, and the agent's last `report` with `stale` (admin key) |
+| POST | `/v1/admin/alerts/report` | `{"days": 7, "tz": "Europe/Zurich"}` | the agent reports, if something happened since the last report or with `"again": true` (admin key) |
+| POST | `/v1/admin/alerts/ask` | `{"text": "..."}` | a question to the alerts agent (admin key) |
 | GET | `/v1/admin/sentinel/pictures?hours=168` | none | all pictures of the camera, newest first, each with its `tag`: `movement`, `air` or `sensor` (`&tag=` for one of them), and the `counts` of each. A movement whose clip is in the media storage has a signed `clip_url` and `clip_download_url`. The rest as the next one (admin key) |
 | GET | `/v1/admin/sentinel/alerts?hours=168` | none | movement alerts, newest first, with signed `thumb_url` / `image_url`, and their `total`. `start`/`end` (unix time) instead of `hours`; `limit` and `offset` for pages (admin key) |
 | GET | `/v1/admin/sentinel/alarms?days=30` | none | PM2.5 / PM10 alarms: start, end, peak (admin key) |
@@ -451,6 +458,20 @@ The voice assistant's microphones are an example: `web/src/Microphones.tsx` and
 4. The page is added to `PAGES` in `web/src/App.tsx` with `sensor: "microphones"`. That puts the
    device picker above it and makes its `session` ask about the chosen device. `all` adds a view of
    all of them together, like "All cameras".
+
+## The alerts agent
+
+`app/alert_agent.py` is made with [LangChain](https://docs.langchain.com) (`create_agent`), and uses `OPENAI_API_KEY`,
+`AGENT_MODEL` and `REASONING_EFFORT` like the other agents. It has four tools: find alerts, count them (by kind, device,
+level, day, weekday or hour), the fine dust around an alert, and the devices with their alert settings. All
+of them only read, so it can suggest a setting but not change one.
+
+- **Its report** is written when the page is opened and something happened since the last one, or with
+  **Look again**; never by itself in the background. It is kept in memory until the gateway restarts.
+- **What goes to OpenAI:** the alerts as text and the readings. No photos, no links, no IP or MAC addresses, and
+  none of the network monitor's messages, which can have names of devices.
+- Each run is on the Activity page, with the tools it used and its tokens. Without `OPENAI_API_KEY`, or when
+  OpenAI does not answer, the list and the settings work as usual.
 
 ## Adding an agent
 

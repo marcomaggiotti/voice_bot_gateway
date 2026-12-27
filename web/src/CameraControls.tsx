@@ -77,7 +77,7 @@ const FIELD_NAMES: Record<string, string> = {
 };
 
 /** Whether the last change has arrived. The Pi asks for its settings every few seconds. */
-function SaveState({ pi }: { pi: PiControls }) {
+export function SaveState({ pi }: { pi: PiControls }) {
   const { view, state, error } = pi;
   const pending = Object.keys(view?.pending ?? {}).map((k) => FIELD_NAMES[k] ?? k).join(", ");
   const text = error ? null : state === "saving" ? "Saving…"

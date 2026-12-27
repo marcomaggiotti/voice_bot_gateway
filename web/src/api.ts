@@ -95,6 +95,21 @@ export type SensorAlert = {
   id: string; alert_id: string; ts: number; problem: string; label: string; detail?: string; start: number;
   end: number | null; active: boolean; image?: boolean; photo_mode?: string | null; thumb_url?: string; image_url?: string;
 };
+export type AlertKind = "movement" | "air" | "sensor" | "device" | "network";
+/** An alert of any kind, from any device: GET /v1/admin/alerts. */
+export type HomeAlert = {
+  id: string; alert_id: string; device: string; kind: AlertKind; level: "info" | "medium" | "high" | "critical"; title: string; detail: string;
+  ts: number; end: number | null; active: boolean; thumb_url?: string; image_url?: string;
+};
+type ReportLevel = "good" | "medium" | "high" | "critical";
+/** What the agent wrote. `stale`: something happened since. */
+export type AlertReport = {
+  headline: string; level: ReportLevel; summary: string; advice: string[]; at: number; stale: boolean;
+  findings: { title: string; text: string; level: ReportLevel; alerts: HomeAlert[] }[];
+};
+export type AlertPage = {
+  alerts: HomeAlert[]; total: number; active: number; counts: Record<AlertKind, number>; report: AlertReport | null; agent: boolean;
+};
 /** A picture that the camera took. Its tag says why: a movement, an air alarm that began, or trouble with the air sensor. */
 export type Picture = (MotionAlert & { tag: "movement" }) | (PmAlarm & { tag: "air" }) | (SensorAlert & { tag: "sensor" });
 export type PictureTag = Picture["tag"];

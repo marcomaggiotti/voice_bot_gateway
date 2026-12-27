@@ -387,7 +387,7 @@ function LightsCard({ lights, settings }: { lights: Poll<AlarmLights>; settings:
   const enabled = settings?.settings.lights_on_motion;
   const started = d?.last?.started;
   return (
-    <Feature icon="lights" title="Alarm lights" tab="Camera" poll={lights}
+    <Feature icon="lights" title="Alarm lights" tab="Alerts" poll={lights}
              badge={d?.alarm ? <Badge cls="critical">Flashing</Badge> : connected ? <Badge cls="good">Ready</Badge> : <Badge cls="medium">Not connected</Badge>}
              updated={started ? `Last flashed ${when(new Date(started).getTime() / 1000)}` : d ? "Not flashed since the gateway started" : null}>
       <Figure value={connected} unit={connected === 1 ? "LED strip connected" : "LED strips connected"} />

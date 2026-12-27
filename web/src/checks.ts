@@ -19,7 +19,7 @@ const ORDER: Level[] = ["critical", "high", "medium"];
 /** Where a feature that works is shown. One that does not is explained on the Devices page. */
 const PAGE: Record<FeatureName, Tab> = {
   camera: "Camera", air: "Air", temperature: "Temperature", network: "Network", microphones: "Microphones",
-  ledstrip: "Camera",
+  ledstrip: "Alerts",
 };
 /** Often switched off on purpose, or not urgent. */
 const MINOR = ["ledstrip", "alarm_lights", "music", "update"];
@@ -107,7 +107,7 @@ export function runChecks(now: number, src: Source): Check[] {
                         text: `${risky.length} device${risky.length === 1 ? "" : "s"} at high risk on ${name}` }] : []);
   }
   const strips = src.lights?.strips.filter((s) => !s.away).length;
-  add({ id: "lights", group: "Home", name: "Alarm lights", tab: "Camera",
+  add({ id: "lights", group: "Home", name: "Alarm lights", tab: "Alerts",
         detail: !src.lights ? NO_ANSWER : src.lights.alarm ? "Flashing" : strips ? "Connected, not flashing" : "No LED strip connected" },
     src.lights?.alarm ? [{ id: "lights", level: "critical", text: "The alarm lights are flashing" }] : [],
     !src.lights ? "unknown" : strips ? "good" : "off");
@@ -222,9 +222,9 @@ export function optionsOf(view: SentinelSettings | null, air: Device | undefined
   const add = (name: string, value: string | null | undefined, tab: Tab, device?: string) => { if (value) list.push({ name, value, tab, device }); };
   if (s) {
     const every = s.motion_every_minutes;
-    add("Movement alerts", s.armed == null ? null : s.armed ? `On${every ? `, at most one every ${every} min` : ""}` : "Off", "Camera", camera);
-    add("Movement needed", s.motion_min_percent != null ? `${s.motion_min_percent}% of the picture` : s.motion_sensitivity && `Sensitivity ${s.motion_sensitivity}`, "Camera", camera);
-    add("Lights flash on a movement", s.lights_on_motion == null ? null : !s.lights_on_motion ? "Off" : s.lights_only_at_night ? "Only at night" : "On", "Camera", camera);
+    add("Movement alerts", s.armed == null ? null : s.armed ? `On${every ? `, at most one every ${every} min` : ""}` : "Off", "Alerts", camera);
+    add("Movement needed", s.motion_min_percent != null ? `${s.motion_min_percent}% of the picture` : s.motion_sensitivity && `Sensitivity ${s.motion_sensitivity}`, "Alerts", camera);
+    add("Lights flash on a movement", s.lights_on_motion == null ? null : !s.lights_on_motion ? "Off" : s.lights_only_at_night ? "Only at night" : "On", "Alerts", camera);
     add("Camera mode", s.camera_mode && s.camera_mode.replace(/^./, (c) => c.toUpperCase()), "Camera", camera);
   }
   const limits = air?.settings;
