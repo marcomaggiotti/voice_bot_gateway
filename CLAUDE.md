@@ -16,7 +16,10 @@ What the code does not say. Setup and endpoints are in README.md.
   `pi_watch.py` announces both. A new way to fail must end up there, not as a sensor that quietly vanishes.
 - **The options of a device have the same names everywhere:** `FEATURES` in `registry.py` and in
   `web/src/sensors.ts`, `sentinel/features.py` in sentinel_sensor_gear, and `deploy/setup_device.py` in both
-  Pi repos. The set-up commands on the Devices page (`web/src/DeviceSetup.tsx`) must match those installers.
+  Pi repos. The set-up commands (`app/tools/device_setup.py`, for the Devices page and for `curl …/setup/<name>/<options>`
+  on a Pi) must match those installers. That address needs no key: it must never look anything up or name a stored value.
+- **An option that the user removed is gone**, also when the device still reports it: no problem, no program, no
+  strip in the list, no outage. Drago reports an LED strip that was never connected for as long as its config has it on.
 - **A Pioreactor is only read.** The sentinel on its Pi must not start, stop or change anything there, and
   neither may the dashboard. What it does now comes with the device's status, what it measured from
   `app/tools/bioreactor.py`.

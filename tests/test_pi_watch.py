@@ -346,3 +346,18 @@ def test_the_outages_of_the_whole_home(world, client):  # noqa: F811
         assert {o["deviceId"] for o in r["outages"]} == {HOME, "attic"} and r["telegram"] is True
         c.get("/v1/admin/devices", headers=ADMIN)  # the list knows them now
         world.cosmos.whole_home = False
+
+
+@pytest.mark.anyio
+async def test_a_part_that_is_removed_does_not_work_again(world):
+    """Its outage ends without a message, and it is not missed any more."""
+    broken = {"agent": "camera", "state": "error", "last_error": "no camera"}
+
+    async def report():
+        world.report(HOME, broken, {"agent": "air", "state": "running"})
+
+    await world.minutes(15, report)
+    assert len(world.messages) == 1 and "camera" in world.messages[0] and world.outages()[0]["active"]
+    await world.devices.change(world.http, world.settings, HOME, ["air"], None)
+    await world.minutes(20, report)
+    assert len(world.messages) == 1 and not world.outages()[0]["active"] and len(world.outages()) == 1

@@ -17,6 +17,10 @@ Both also send a copy of some of their own pages now and then: device_views.py.
 A device heard from once, or added by the user, stays on the list (registry.py): when it goes
 silent it is shown as offline, and pi_watch.py says so. `problems` names what an online device
 should do but does not, such as a camera that failed or a voice assistant that does not start.
+
+An option that the user removed is gone, whatever the device says: nothing is shown or missed of it.
+A sentinel then stops that part itself. The voice assistant goes on reporting an LED strip that it
+does not find until the strip is switched off on the Pi.
 """
 
 from __future__ import annotations
@@ -48,6 +52,7 @@ RESEND_SECONDS = 600  # a sentinel that does not have the chosen options yet get
 # The others can be busy for longer, for example with a network scan.
 HANGS_AFTER = {"camera": 300, "temperature": 600, "bioreactor": 600}
 STARTING = "still starting"
+SERVES = {"alarm_lights": "ledstrip"}  # programs that are there for an option only, but have another name
 # What a name can be: it is part of Cosmos DB ids, which exclude / \ ? #, and of photo paths.
 NAME = re.compile(r"[^./\\?#\x00-\x1f\x7f][^/\\?#\x00-\x1f\x7f]{0,99}")
 
@@ -100,6 +105,12 @@ class Devices:
         """A wrong key: worth showing for a device on the list; any other name could be anyone's."""
         if name in self.registry.devices:
             self.refused[name] = self.clock()
+
+    def shown_strips(self, strips: list[dict]) -> list[dict]:
+        """Of the LED strips that ask for the alarm lights, without those of a device whose LED strip was removed:
+        the voice assistant asks for its strip also when that is not connected."""
+        removed = {e["strip"] for e in self.registry.devices.values() if e["chosen"] and "ledstrip" not in e["features"]}
+        return [s for s in strips if s["name"] not in removed]
 
     # ---- the user adds, changes and removes them
 
@@ -265,8 +276,10 @@ class Devices:
             "name": name, "kind": "sentinel" if "sentinel" in software else "assistant", "software": software,
             "selected": name == settings.air_device_id, "ts": seen and int(seen), "clock": sentinel.get("ts"),
             "online": online, "retired": entry is None and not online, "health": newest.get("health"),
-            "agents": [a for r in reports.values() for a in r.get("agents") or []],
-            "sensors": [f for f in in_order({*features, *_reported(reports)}) if f != "ledstrip"],
+            "agents": [*(sentinel.get("agents") or []),
+                       *(a for a in assistant.get("agents") or [] if not _is_removed_part(a, features))],
+            # What a sentinel still does, although it was removed, it stops within seconds.
+            "sensors": [f for f in in_order({*features, *_reported({"sentinel": sentinel})}) if f != "ledstrip"],
             "features": features, "chosen": bool(entry and entry["chosen"]), "watch": bool(entry and entry["watch"]),
             "added": entry and entry["added"], "added_by": entry and entry["by"],
             "problems": problems(features, reports, now) if online else [],
@@ -276,7 +289,7 @@ class Devices:
         if sentinel:
             device.update(settings=sentinel.get("alerts"), collection=sentinel.get("collection"),
                           channels=sentinel.get("channels"))
-        if "strip_seen" in assistant:
+        if "strip_seen" in assistant and ("ledstrip" in features or not device["chosen"]):
             device["strip"] = strip_view(assistant["strip"] or name, assistant["strip_seen"], now)
         return device
 
@@ -291,6 +304,13 @@ def _place(d: dict) -> tuple:
 
 def _of_sentinel(features: list[str]) -> list[str]:
     return in_order(f for f in features if f in FEATURES and FEATURES[f].software == "sentinel")
+
+
+def _is_removed_part(agent: dict, features: list[str]) -> bool:
+    """Whether a program works on an option that the device does not have (any more)."""
+    name = agent.get("agent")
+    option = SERVES.get(name) or next((f for f, feature in FEATURES.items() if feature.agent == name), None)
+    return option is not None and option not in features
 
 
 def _strip_only(report: dict) -> bool:
@@ -316,7 +336,8 @@ def problems(features: list[str], reports: dict[str, dict], now: float) -> list[
         elif now - report["seen"] >= ONLINE_SECONDS:
             found.append({"part": software, "text": f"nothing from it for {_minutes(now - report['seen'])}", "kind": "fault"})
         elif not _strip_only(report):
-            found += [{**p, "kind": "starting" if p["text"] == STARTING else "fault"} for p in _broken(wanted, report)]
+            expected = {**report, "agents": [a for a in report.get("agents") or [] if not _is_removed_part(a, features)]}
+            found += [{**p, "kind": "starting" if p["text"] == STARTING else "fault"} for p in _broken(wanted, expected)]
     return found
 
 

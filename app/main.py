@@ -27,6 +27,7 @@ Dashboard endpoints (X-API-Key: ADMIN_API_KEY)
   POST /v1/admin/devices         {"name", "features": ["camera", "air", ...]} add a device
   PUT/DELETE /v1/admin/devices/{name}   change its options, or whether it is watched; remove it
   GET  /v1/admin/devices/{name}/view     the pages that it describes itself (app/devicekit)
+  GET  /v1/admin/devices/{name}/setup    the steps that set it up, for each of its programs
   GET  /v1/admin/devices/outages when devices were offline or a part of them did not work, and
                                  whether Telegram is set up; POST .../outages/test sends a message
   PUT  /v1/devices/{name}/status a Pi reports how it is doing
@@ -70,7 +71,8 @@ Air quality (X-API-Key: either key, or none when AIR_PUBLIC=true)
                             or ?start=&end= (unix time), and &metric=pm25|pm10&min=&max= to
                             list the readings within a µg/m³ range
 
-GET /health needs no key.
+GET /health needs no key, and neither do the set-up steps for a new Pi, as text for its terminal:
+  GET  /setup/{name}/{options}   curl https://.../setup/attic/camera,air
 """
 
 from __future__ import annotations
@@ -94,7 +96,7 @@ import httpx
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi import Path as PathParam
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
 from openai import AsyncOpenAI
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -104,7 +106,7 @@ from app.config import Settings, get_settings
 from app.memory import ConversationMemory
 from app.runtime import RuntimeSettings
 from app.tools import (
-    air, alarm_lights, bioreactor, devices, knowledge, live, microphones, music, pi_watch, registry, sentinel, temperature, transit,
+    air, alarm_lights, bioreactor, device_setup, devices, knowledge, live, microphones, music, pi_watch, registry, sentinel, temperature, transit,
 )
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -589,6 +591,44 @@ async def device_view(request: Request, name: str = PathParam(max_length=100)) -
         return {"views": await state.devices.views.of(state.http, state.settings, name)}
     except httpx.HTTPError as exc:
         raise _cosmos_error(exc) from exc
+
+
+@app.get("/v1/admin/devices/{name}/setup", dependencies=[Admin])
+async def device_setup_steps(request: Request, name: str = PathParam(max_length=100)) -> dict:
+    device = next((d for d in (await list_devices(request))["devices"] if d["name"] == name), None)
+    if device is None:
+        raise HTTPException(404, f"there is no device called {name}")
+    return {"programs": device_setup.programs(device, _own_address(request), request.app.state.settings.cosmos_endpoint or None)}
+
+
+def _own_address(request: Request) -> str:
+    """As the caller reaches the gateway. In front of it, Render takes https and passes http on."""
+    scheme = request.headers.get("x-forwarded-proto", "").split(",")[0].strip()
+    host = request.url.netloc
+    if not re.fullmatch(r"[A-Za-z0-9.-]+(:\d+)?|\[[0-9a-fA-F:]+\](:\d+)?", host):
+        raise HTTPException(400, "not a host name")  # it becomes part of a command
+    return f"{scheme if scheme in ('http', 'https') else request.url.scheme}://{host}"
+
+
+@app.get("/setup", response_class=PlainTextResponse, include_in_schema=False)
+async def setup_usage(request: Request) -> str:
+    return device_setup.usage(_own_address(request))
+
+
+@app.get("/setup/{name}", response_class=PlainTextResponse, include_in_schema=False)
+async def setup_usage_for(request: Request, name: DeviceName) -> str:
+    return device_setup.usage(_own_address(request), name)
+
+
+@app.get("/setup/{name}/{options}", response_class=PlainTextResponse, include_in_schema=False)
+@app.get("/setup/{name}/{options}/{second}", response_class=PlainTextResponse, include_in_schema=False)
+async def setup_text(request: Request, name: DeviceName, options: str = PathParam(max_length=200),
+                     second: Literal["second"] | None = None) -> Response:
+    """For a Pi without a screen, and without a key: made from the address alone (app/tools/device_setup.py)."""
+    try:
+        return PlainTextResponse(device_setup.for_terminal(_own_address(request), name, options, second is not None))
+    except device_setup.NoSuchOption as exc:
+        return PlainTextResponse(str(exc), status_code=404)
 
 
 async def _change_devices(request: Request, change, name: str, *args) -> dict:
@@ -1264,9 +1304,13 @@ async def admin_lights(request: Request, body: LightsCommand) -> dict:
     lights: alarm_lights.AlarmLights = request.app.state.alarm_lights
     if not body.alarm:
         log.info("alarm lights stopped (dashboard)")
-        return lights.stop("dashboard")
+        return _of_our_strips(request, lights.stop("dashboard"))
     log.info("alarm lights on for %.0f s (dashboard)", body.seconds)
-    return lights.trigger(body.seconds, None, "dashboard")
+    return _of_our_strips(request, lights.trigger(body.seconds, None, "dashboard"))
+
+
+def _of_our_strips(request: Request, view: dict) -> dict:
+    return {**view, "strips": request.app.state.devices.shown_strips(view["strips"])}
 
 
 @app.get("/v1/lights", dependencies=[Auth])
@@ -1284,4 +1328,4 @@ async def get_lights(
     if strip:
         lights.check_in(strip)
         view["strips"] = lights.view()["strips"]
-    return view
+    return _of_our_strips(request, view)

@@ -79,6 +79,7 @@ export default function Overview(props: ViewProps) {
   const loading = waiting(devices) || waiting(sentinel, monitor) || waiting(alarms, airSensor) || waiting(sensor, airSensor) || waiting(lights);
   const feeds = [motions, alarms, sensor, outages, sentinel, requests, heard];
   const sources = [camera, airSensor, monitor];
+  const withStrip = !devices.data || !!lights.data?.strips.length || devices.data.devices.some((d) => d.features.includes("ledstrip"));
   const others = (devices.data?.devices ?? []).filter((d) => d.ts && !d.retired
     && sources.some((s) => d.sensors.includes(s.sensor) && s.device?.name !== d.name));
 
@@ -100,7 +101,7 @@ export default function Overview(props: ViewProps) {
           <DevicesCard devices={devices} outages={outages.data} />
           <NetworkCard from={monitor} sentinel={sentinel} />
           <MicrophonesCard from={mics} heard={heard} />
-          <LightsCard lights={lights} settings={settings.data} />
+          {withStrip && <LightsCard lights={lights} settings={settings.data} />}
           <MusicCard music={music} />
           <AssistantCard assistant={assistant} last={requests.data?.[0] ?? null} />
           <TransitCard transit={transit} />

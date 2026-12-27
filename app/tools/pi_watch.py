@@ -34,7 +34,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from app.tools.air import query, upsert_doc
-from app.tools.registry import cosmos_ready
+from app.tools.registry import FEATURES, cosmos_ready
 
 log = logging.getLogger("gateway.watch")
 
@@ -82,6 +82,10 @@ async def send_telegram(http: httpx.AsyncClient, settings, text: str) -> None:
             raise TelegramError(f"Telegram answered {resp.status_code}") from None
         if not answer.get("ok"):
             raise TelegramError(f"Telegram refused: {answer.get('description') or resp.status_code}")
+
+
+def _is_removed(part: str, device: dict) -> bool:
+    return part in FEATURES and part not in device["features"]
 
 
 def duration_text(seconds: float) -> str:
@@ -170,6 +174,7 @@ class HomeWatch:
         self._end(name, "silent", device)
         if not device["online"]:
             return  # it may be about to go silent: no news of its parts is not good news
+        self._forget_removed(device)
         broken, steady = self._broken_parts(device)
         if broken:
             since = min(self._broken[name, part][0] for part in broken)
@@ -188,6 +193,15 @@ class HomeWatch:
         if "sentinel" not in device["software"] and now - self.started <= patience:
             return None
         return True
+
+    def _forget_removed(self, device: dict) -> None:
+        """An option that was removed neither fails nor "works again"."""
+        name = device["name"]
+        for key in [k for k in self._broken if k[0] == name and _is_removed(k[1], device)]:
+            del self._broken[key]
+        outage = self._active(name, "parts")
+        if outage and all(_is_removed(part, device) for part in outage["parts"]):
+            self._end(name, "parts", device, tell=False)
 
     def _broken_parts(self, device: dict) -> tuple[dict[str, str], bool]:
         """The parts that have not worked for long enough to say so, and whether all others work steadily."""

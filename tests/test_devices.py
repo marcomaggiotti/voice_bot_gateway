@@ -281,6 +281,38 @@ def test_changing_and_removing_a_device(home):
     assert listing(c)[1]["hall_pi"]["watch"], "switched on again: it is back"
 
 
+def test_a_removed_led_strip_is_gone_although_the_device_goes_on_about_it(home):
+    c, backend, now = home
+    away = [*WORKING[:2], {"agent": "ledstrip", "state": "error", "last_error": "not found"},
+            {"agent": "alarm_lights", "state": "error", "last_error": "no answer"}, {"agent": "music", "state": "running"}]
+
+    def strips():
+        shown = [c.get("/v1/lights", headers=ADMIN), c.post("/v1/admin/lights", json={"alarm": False}, headers=ADMIN)]
+        assert shown[0].json()["strips"] == shown[1].json()["strips"]
+        return [s["name"] for s in shown[0].json()["strips"]]
+
+    def drago(**change):
+        assert c.get("/v1/lights?strip=drago", headers=ADMIN).status_code == 200  # it asks, connected or not
+        report(c, "hall", away, strip="drago")
+        if change:
+            assert c.put("/v1/admin/devices/hall", json=change, headers=ADMIN).status_code == 200
+        return listing(c)[1]["hall"]
+
+    before = drago()
+    assert before["features"] == ["microphones", "ledstrip"] and before["strip"]["name"] == "drago" and strips() == ["drago"]
+    assert [p["part"] for p in before["problems"]] == ["ledstrip", "alarm_lights"]
+
+    drago(features=["microphones"])
+    restart(c, now)
+    after = drago()
+    assert after["features"] == after["sensors"] == ["microphones"] and after["problems"] == [] and "strip" not in after
+    assert [a["agent"] for a in after["agents"]] == ["assistant", "microphones", "music"] and strips() == []
+
+    again = drago(features=["ledstrip"])
+    assert again["sensors"] == [] and [a["agent"] for a in again["agents"]] == ["assistant", "ledstrip", "alarm_lights", "music"]
+    assert [p["part"] for p in again["problems"]] == ["ledstrip", "alarm_lights"] and strips() == ["drago"]
+
+
 def test_an_updated_sentinel_gets_the_options_it_could_not_switch(home):
     c, backend, now = home
 
