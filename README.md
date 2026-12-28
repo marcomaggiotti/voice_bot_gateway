@@ -71,8 +71,8 @@ pages open with it too if that device has their sensor. **All cameras** shows th
   strip is connected). Changes are saved as they are made.
 - **Camera:** the Pi's camera, with day / night mode. Also the live view on request
   (a frame a second while the page is open).
-  - **Peaks in the Air chart:** a circle marks each peak of PM2.5 or PM10 from 25 µg/m³ on. A click on it, or near it, shows the
-    small photos of that time, and a click on a photo opens it with its time, the dust, the weather and its description. The
+  - **Peaks in the Air chart:** each peak of PM2.5 or PM10 from 25 µg/m³ on shows a small photo of that time, or a circle if there
+    is none or no room for it. A click on it, or near it, shows the photos of that time, and a click on a photo opens it with its time, the dust, the weather and its description. The
     Pi takes a photo at each peak without sending a message; *Photo of a peak from* on the Air page changes the limit or
     turns it off. For peaks from before the Pi had this there is only a photo if something moved at that time.
   - **Descriptions:** under each picture stands `description: available` or `description: none`. A click opens the text in place.

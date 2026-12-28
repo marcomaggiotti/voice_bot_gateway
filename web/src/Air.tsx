@@ -116,7 +116,7 @@ export default function Air({ session, onAuthError }: ViewProps) {
           {SERIES.map((s) => <span key={s.key}><span className="key" style={{ background: s.color }} />{s.name}</span>)}
           <span><span className="key dashed" />WHO 24-hour guideline (PM2.5 15 · PM10 45)</span>
           {(alarms.pm25 != null || alarms.pm10 != null) && <span><span className="key dashed" />Your alarms (labelled)</span>}
-          {marked.length > 0 && <span><span className="key peak" />Peak from {marksFrom} on: click it for the photo</span>}
+          {marked.length > 0 && <span><span className="key peak" />Peak from {marksFrom} on, with its photo if there is one: click it for more</span>}
           {filter && <span><span className="key band" />Filter: {filterText(filter)}</span>}
         </div>
         {d && d.points.length > 0 ? <Chart session={session} onAuthError={onAuthError} data={d} band={filter} alarms={alarms} peaks={marked} photosFrom={photosFrom} />
@@ -466,6 +466,21 @@ function SensorProblems({ session, onAuthError }: Access) {
 const W = 900, H = 300, M = { top: 12, right: 56, bottom: 28, left: 40 };
 
 const NEAR = 24;
+type Box = { x: number; y: number; w: number; h: number };
+/** Where the small photo of each peak stands: above it, or beside it where the chart has no room above. Photos do not cover each
+    other: the highest peak keeps its photo, and the others get a circle, as peaks without a photo do. */
+function placePhotos(peaks: AirPeak[], X: (ts: number) => number, Y: (v: number) => number, w: number): Map<number, Box> {
+  const placed = new Map<number, Box>(), h = w * 0.75, right = W - M.right;
+  for (const p of [...peaks].sort((a, b) => b.value - a.value)) {
+    if (!p.photos[0]?.thumb_url) continue;
+    const x = X(p.ts), above = Y(p.value) - h - 8 >= 2;
+    const at = above ? x - w / 2 : x + 10 + w <= right ? x + 10 : x - 10 - w;
+    const box = { x: Math.min(Math.max(at, M.left), right - w), y: above ? Y(p.value) - h - 8 : 2, w, h };
+    if ([...placed.values()].every((o) => Math.abs(o.x - box.x) >= w + 3 || Math.abs(o.y - box.y) >= h + 3)) placed.set(p.ts, box);
+  }
+  return placed;
+}
+
 /** Where peaks would cover each other, the highest one. A shorter period shows the others. */
 function apart(peaks: AirPeak[], X: (ts: number) => number): AirPeak[] {
   const kept: AirPeak[] = [];
@@ -482,11 +497,25 @@ function niceMax(v: number) {
 /** Two lines on one µg/m³ axis, crosshair readout, gaps where the Pi was offline. The µg/m³ filter
  * is a neutral band; alarm thresholds are labelled reference lines (shown when they are not far
  * above the data, so they cannot flatten it). */
+function PeakMark({ x, y, box, photo, src, onError }: { x: number; y: number; box?: Box; photo: boolean; src: string; onError: () => void }) {
+  if (!box) return <><circle cx={x} cy={y} r={14} fill="transparent" /><circle cx={x} cy={y} r={5} className={photo ? "dot" : "dot none"} /></>;
+  const { x: left, y: top, w: width, h: height } = box, above = top + height < y;
+  return (
+    <>
+      <line x1={x} y1={y - 1} x2={above ? x : left > x ? left : left + width} y2={above ? top + height : y - 1} className="stem" />
+      <rect x={left} y={top} width={width} height={height} className="thumb-back" />
+      <image x={left} y={top} width={width} height={height} href={src} preserveAspectRatio="xMidYMid slice" onError={onError} />
+      <rect x={left} y={top} width={width} height={height} rx={3} className="thumb" />
+    </>
+  );
+}
+
 function Chart({ data, band, alarms, peaks: all, photosFrom, ...access }: Access & {
   data: AirData; band: ValueFilter | null; alarms: Record<Metric, number | null>; peaks: AirPeak[]; photosFrom: number | null | undefined;
 }) {
   const [opened, setOpened] = useState<number | null>(null); // a peak, by its time
   const close = useCallback(() => setOpened(null), []);
+  const [broken, setBroken] = useState<number[]>([]); // peaks whose small photo did not load
   const [hover, setHover] = useState<number | null>(null);
   const pts = data.points;
   const x0 = data.since, x1 = data.until;
@@ -514,7 +543,10 @@ function Chart({ data, band, alarms, peaks: all, photosFrom, ...access }: Access
     ends = [mid + up * 7, mid - up * 7];
   }
   const peaks = apart(all, X), chosen = peaks.find((p) => p.ts === opened) ?? null;
-  const beside = (ts: number) => X(ts) / W > 0.6 ? { right: `${(1 - X(ts) / W) * 100 + 1.5}%` } : { left: `${(X(ts) / W) * 100 + 1.5}%` };
+  const beside = (ts: number, gap = 12) => X(ts) / W > 0.6 ? { right: `${(1 - (X(ts) - gap) / W) * 100}%` } : { left: `${((X(ts) + gap) / W) * 100}%` };
+  // On a phone the whole chart is drawn smaller, so the photos are larger in it.
+  const thumbs = placePhotos(peaks.filter((p) => !broken.includes(p.ts)), X, Y, window.matchMedia("(max-width: 640px)").matches ? 88 : 48);
+  const boxes = [...thumbs.values()], labelLeft = !boxes.some((b) => b.x < M.left + 110);
   const h: AirPoint | null = hover == null ? null : pts[hover];
 
   function move(e: React.PointerEvent<SVGRectElement>) {
@@ -568,7 +600,7 @@ function Chart({ data, band, alarms, peaks: all, photosFrom, ...access }: Access
           return (
             <g key={l.key}>
               <line x1={M.left} x2={W - M.right} y1={Y(l.v)} y2={Y(l.v)} className="guide alarm" />
-              <text x={M.left + 4} y={Y(l.v) + (near ? 13 : -5)} className="ref">{l.label}</text>
+              <text x={labelLeft ? M.left + 4 : W - M.right - 4} y={Y(l.v) + (near ? 13 : -5)} textAnchor={labelLeft ? "start" : "end"} className="ref">{l.label}</text>
             </g>
           );
         })}
@@ -588,16 +620,16 @@ function Chart({ data, band, alarms, peaks: all, photosFrom, ...access }: Access
         <rect x={M.left} y={0} width={W - M.left - M.right} height={H} fill="transparent" tabIndex={0}
               onPointerMove={move} onPointerLeave={() => setHover(null)} onClick={click} onFocus={() => setHover(pts.length - 1)}
               onBlur={() => setHover(null)} onKeyDown={key} />
-        {peaks.map((p) => (
+        {[...peaks].sort((a, b) => Number(thumbs.has(b.ts)) - Number(thumbs.has(a.ts)) || a.ts - b.ts).map((p) => (
           <g key={p.ts} className={p.ts === opened ? "peak open" : "peak"} role="button" tabIndex={0} aria-expanded={p.ts === opened}
              aria-label={`${peakText(p)}${p.photos.length ? ", with a photo" : ""}`} onClick={() => setOpened(p.ts === opened ? null : p.ts)}
              onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setOpened(p.ts === opened ? null : p.ts); } }}>
-            <circle cx={X(p.ts)} cy={Y(p.value)} r={14} fill="transparent" />
-            <circle cx={X(p.ts)} cy={Y(p.value)} r={5} className={p.photos.length ? "dot" : "dot none"} />
+            <PeakMark x={X(p.ts)} y={Y(p.value)} box={thumbs.get(p.ts)} photo={p.photos.length > 0}
+                      src={p.photos[0]?.thumb_url ? gatewayUrl(access.session, p.photos[0].thumb_url) : ""} onError={() => setBroken((b) => [...b, p.ts])} />
           </g>
         ))}
       </svg>
-      {chosen && <PeakCard key={chosen.ts} {...access} peak={chosen} side={beside(chosen.ts)} from={photosFrom} onClose={close} />}
+      {chosen && <PeakCard key={chosen.ts} {...access} peak={chosen} side={beside(chosen.ts, thumbs.has(chosen.ts) ? 60 : 12)} from={photosFrom} onClose={close} />}
       {h && !chosen && (
         <div className="chart-tip" style={beside(h.ts)}>
           <div className="muted">{label(h.ts, true)}</div>
