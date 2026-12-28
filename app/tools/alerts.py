@@ -6,7 +6,7 @@ Each has the same fields, whatever document in Cosmos DB it comes from:
   {"id": "attic/motion-20261227-081502", "alert_id": "motion-20261227-081502", "device": "attic", "kind": "movement", "level": "info",
    "title": "Movement", "detail": "3.2% of the picture moved, day", "ts": ..., "end": null, "active": false}
 
-Two cameras can see something in the same second, so the device is part of the id. `level` is "info", "medium", "high" or "critical". A movement is "info": it may be anybody.
+Two cameras can see something in the same second, so the device is part of the id. `level` is "info", "medium", "high" or "critical". A movement is "info": it may be anybody. So is a dust peak below the alarm.
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ CACHE_SECONDS = 30
 MAX_CACHED = 6
 FIELDS = ("c.id, c.alert_id, c.type, c.ts, c.start, c[\"end\"], c.active, c.score, c.mode, c.label, c.metric, c.threshold, c.peak,"
           " c.image, c.problem, c.parts, c.cause, c.home, c.severity, c.kind, c.message")
-WANTED = ("(c.type = 'motion_alert' OR c.type = 'pm_alarm' OR c.type = 'sensor_alert' OR c.type = 'pi_outage'"
+WANTED = ("(c.type = 'motion_alert' OR c.type = 'pm_alarm' OR c.type = 'pm_peak' OR c.type = 'sensor_alert' OR c.type = 'pi_outage'"
           " OR (c.type = 'net_event' AND c.severity IN ('medium', 'high', 'critical')))")
 SQL = (f"SELECT {FIELDS} FROM c WHERE {WANTED} AND (c.ts >= @since OR c.active = true)"
        " ORDER BY c.ts DESC OFFSET @offset LIMIT @limit")
@@ -49,9 +49,10 @@ def _movement(d: dict) -> tuple:
 
 
 def _air(d: dict) -> tuple:
+    peak = d["type"] == "pm_peak"  # below the alarm: only a photo
     name = d.get("label") or {"pm25": "PM2.5", "pm10": "PM10"}.get(d.get("metric"), "Fine dust")
-    return ("air", "high" if d.get("active") else "medium", f"{name} alarm",
-            _joined(d.get("peak") is not None and f"peak {d['peak']:g} µg/m³", d.get("threshold") is not None and f"alarm at {d['threshold']:g}"))
+    return ("air", "info" if peak else "high" if d.get("active") else "medium", f"{name} {'peak' if peak else 'alarm'}",
+            _joined(d.get("peak") is not None and f"peak {d['peak']:g} µg/m³", d.get("threshold") is not None and f"{'photo from' if peak else 'alarm at'} {d['threshold']:g}"))
 
 
 def _sensor(d: dict) -> tuple:
@@ -71,7 +72,7 @@ def _network(d: dict) -> tuple:
     return "network", level, str(d.get("kind") or "network").replace("_", " ").capitalize(), str(d.get("message") or "")
 
 
-_DESCRIBE = {"motion_alert": _movement, "pm_alarm": _air, "sensor_alert": _sensor, "pi_outage": _device, "net_event": _network}
+_DESCRIBE = {"motion_alert": _movement, "pm_alarm": _air, "pm_peak": _air, "sensor_alert": _sensor, "pi_outage": _device, "net_event": _network}
 
 
 def _joined(*parts) -> str:

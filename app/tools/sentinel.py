@@ -4,6 +4,7 @@ The Pi (repo sentinel_sensor_gear) writes, in the same container as the air read
   pi_status     its agents' health, settings and alert channels (every minute)
   motion_alert  one per movement the camera saw (the photo itself is in the media storage)
   pm_alarm      one per PM2.5 / PM10 alarm: start, end, peak
+  pm_peak       the same for a peak below the alarm that the camera took a photo of
   sensor_alert  the air sensor was unplugged, swapped, silent...: start, end, photo
   net_summary   per network with cloud sync on: devices, open ports, findings, counts
   net_event     per network with cloud sync on: what changed (new device, port opened,
@@ -33,13 +34,13 @@ ONLINE_SECONDS = 180  # the Pi uploads its status every minute
 LIVE_MAX_SECONDS = 300
 # The settings the dashboard can change, with the Pi's own limits (sentinel/alert_settings.py,
 # sentinel/collection.py, sentinel/camera_control.py).
-ALERT_FIELDS = ("armed", "motion_sensitivity", "motion_min_percent", "motion_every_minutes", "pm25_alarm", "pm10_alarm")
+ALERT_FIELDS = ("armed", "motion_sensitivity", "motion_min_percent", "motion_every_minutes", "pm25_alarm", "pm10_alarm", "pm_photo")
 OTHER_FIELDS = ("camera_mode", "publish_seconds", "working_period_min")
 LIGHTS_FIELDS = (*alarm_lights.DEFAULTS, "lights_minutes")  # minutes: in old commands only
 # Which documents have a picture, by its tag. That of a movement may still be on its way.
 PICTURES = {
     "movement": "c.type = 'motion_alert'",
-    "air": "c.type = 'pm_alarm' AND c.image = true",
+    "air": "c.type = 'pm_alarm' AND c.image = true OR c.type = 'pm_peak' AND c.image = true",
     "sensor": "c.type = 'sensor_alert' AND c.image = true",
 }
 OPTIONS = ("features", "features_at")  # sent like a setting (app/tools/devices.py), but not one of the camera's
@@ -114,7 +115,7 @@ async def pictures(http: httpx.AsyncClient, settings, since: int, until: int, ta
     rows, *counts = await asyncio.gather(
         _page(http, settings, which, since, until, limit, offset),
         *(_count(http, settings, p, since, until) for p in PICTURES.values()))
-    tags = dict(zip(("motion_alert", "pm_alarm", "sensor_alert"), PICTURES))
+    tags = {"motion_alert": "movement", "pm_alarm": "air", "pm_peak": "air", "sensor_alert": "sensor"}
     return [{**row, "tag": tags[row["type"]]} for row in rows], dict(zip(PICTURES, counts))
 
 
@@ -169,7 +170,8 @@ async def settings_view(http: httpx.AsyncClient, settings, lights: dict, now: fl
     live = await read_doc(http, settings, f"{device}-cmd-live")
     current: dict = dict(lights)
     if status:
-        current.update({k: (status.get("alerts") or {}).get(k) for k in ALERT_FIELDS})
+        alerts = status.get("alerts") or {}
+        current.update({k: alerts.get(k) for k in ALERT_FIELDS if k != "pm_photo" or k in alerts})  # an older Pi has no such limit
         current.update(status.get("collection") or {})
         current["camera_mode"] = status.get("camera_mode")
     pending = None

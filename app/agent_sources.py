@@ -95,7 +95,7 @@ def _alerts(run: Run) -> list:
 def _devices(run: Run) -> list:
     async def devices_now() -> list[dict]:
         """The devices: whether each is online, its options, what does not work, and its alert settings (null: off or automatic)."""
-        keys, when = ("armed", "motion_sensitivity", "motion_min_percent", "motion_every_minutes", "pm25_alarm", "pm10_alarm"), run.talk.when
+        keys, when = ("armed", "motion_sensitivity", "motion_min_percent", "motion_every_minutes", "pm25_alarm", "pm10_alarm", "pm_photo"), run.talk.when
         return [{"name": d["name"], "online": d["online"], "last_heard": d["ts"] and when(d["ts"]), "options": d["features"],
                  "problems": [f"{p['part']}: {p['text']}" for p in d["problems"]],
                  **({"alert_settings": {k: d["settings"].get(k) for k in keys}} if d.get("settings") else {})}
@@ -121,7 +121,7 @@ def _air(run: Run) -> list:
                 "average_by_period": by_period(rows, DUST, since, until, talk.when)}
 
     async def air_alarms(days: float = 7) -> list[dict]:
-        """The air alarms of the last days (up to 90), newest first, and trouble with an air sensor."""
+        """The air alarms of the last days (up to 90), newest first, peaks below the alarm that were only photographed, and trouble with an air sensor."""
         found = await run.home.alerts(min(max(days, 0.05), MAX_ALERT_DAYS))
         return [{"id": a["id"], "device": a["device"], "title": a["title"], "detail": a["detail"], "start": talk.when(a["ts"]),
                  "end": "still going on" if a["active"] else a["end"] and talk.when(a["end"])}

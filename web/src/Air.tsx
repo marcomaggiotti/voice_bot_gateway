@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import type { Access, ViewProps } from "./App";
 import AgentChat from "./AgentChat";
+import { PeakCard, peakText, usePhotosAhead } from "./AirPeaks";
 import {
-  Air as AirData, AirPoint, AuthError, Metric, PiAgent, PiHealth, PmAlarm, Sentinel, SentinelSettings, SensorAlert, Session,
+  Air as AirData, AirPeak, AirPoint, AuthError, Metric, PiAgent, PiHealth, PmAlarm, Sentinel, SentinelSettings, SensorAlert, Session,
   gatewayUrl, noReport, saveSentinelSettings,
 } from "./api";
 import { Photo } from "./Gallery";
@@ -15,6 +16,7 @@ const RANGES = [
 ];
 const MAX_RANGE_DAYS = 31;
 const QUESTIONS = ["Compare the last 24 hours with the weather outside", "Does the dust come from outside?", "When should I air the rooms today?"];
+const PEAK_FROM = 25; // µg/m³, as on a Pi where nobody chose another limit
 const NAMES: Record<Metric, string> = { pm25: "PM2.5", pm10: "PM10" };
 
 type Range = { kind: "preset"; hours: number } | { kind: "custom"; start: number; end: number };
@@ -60,6 +62,7 @@ export default function Air({ session, onAuthError }: ViewProps) {
   const params = new URLSearchParams();
   if (range.kind === "preset") params.set("hours", String(range.hours));
   else { params.set("start", String(range.start)); params.set("end", String(range.end)); }
+  const during = params.toString(); // without the filter: the peaks do not depend on it
   if (filter) {
     params.set("metric", filter.metric);
     if (filter.min != null) params.set("min", String(filter.min));
@@ -70,6 +73,11 @@ export default function Air({ session, onAuthError }: ViewProps) {
   const settings = usePoll<SentinelSettings>(session, "/v1/admin/sentinel/settings", 30000, onAuthError);
   const effective = { ...(settings.data?.settings ?? {}), ...(settings.data?.pending ?? {}) };
   const alarms = { pm25: effective.pm25_alarm ?? null, pm10: effective.pm10_alarm ?? null };
+  const photosFrom = settings.data ? effective.pm_photo : undefined, marksFrom = photosFrom ?? PEAK_FROM;
+  const peaks = usePoll<{ peaks: AirPeak[] }>(session, settings.data || settings.error ? `/v1/admin/air/peaks?over=${marksFrom}&${during}` : null,
+                                              range.kind === "preset" ? 60000 : 0, onAuthError);
+  const marked = peaks.stale || air.stale ? [] : peaks.data?.peaks ?? [];
+  usePhotosAhead({ session, onAuthError }, marked);
   const d = air.data;
   const rangeLabel = range.kind === "preset" ? RANGES.find((r) => r.hours === range.hours)!.label
     : `${shortDate(range.start)} – ${shortDate(range.end)}`;
@@ -110,10 +118,12 @@ export default function Air({ session, onAuthError }: ViewProps) {
           {SERIES.map((s) => <span key={s.key}><span className="key" style={{ background: s.color }} />{s.name}</span>)}
           <span><span className="key dashed" />WHO 24-hour guideline (PM2.5 15 · PM10 45)</span>
           {(alarms.pm25 != null || alarms.pm10 != null) && <span><span className="key dashed" />Your alarms (labelled)</span>}
+          {marked.length > 0 && <span><span className="key peak" />Peak from {marksFrom} on: click it for the photo</span>}
           {filter && <span><span className="key band" />Filter: {filterText(filter)}</span>}
         </div>
-        {d && d.points.length > 0 ? <Chart data={d} band={filter} alarms={alarms} />
+        {d && d.points.length > 0 ? <Chart session={session} onAuthError={onAuthError} data={d} band={filter} alarms={alarms} peaks={marked} photosFrom={photosFrom} />
           : <p className="muted">{d ? "No readings in this period." : "Loading…"}</p>}
+        {peaks.error && <p className="error small">The peaks and their photos: {peaks.error}</p>}
         {d && d.points.length > 0 && (
           <details>
             <summary className="small">Show as table</summary>
@@ -235,27 +245,32 @@ function Matches({ data, rangeLabel }: { data: AirData; rangeLabel: string }) {
   );
 }
 
+const LIMITS = ["pm25_alarm", "pm10_alarm", "pm_photo"] as const;
+type Limit = (typeof LIMITS)[number];
+const LIMIT_NAMES: Record<Limit, string> = { pm25_alarm: "PM2.5 alarm at", pm10_alarm: "PM10 alarm at", pm_photo: "Photo of a peak from" };
+
 /** Alarm thresholds (sent to the Pi, which raises the alarms) and the list of alarms. */
 function Alarms({ session, onAuthError, view, error, reload }: {
   session: Session; onAuthError: () => void; view: SentinelSettings | null; error: string | null; reload: () => void;
 }) {
   const list = usePoll<{ alarms: PmAlarm[] }>(session, "/v1/admin/sentinel/alarms?days=30", 60000, onAuthError);
-  const [draft, setDraft] = useState<Partial<Record<Metric, string>>>({});
+  const [draft, setDraft] = useState<Partial<Record<Limit, string>>>({});
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const effective = { ...(view?.settings ?? {}), ...(view?.pending ?? {}) };
-  const current: Record<Metric, number | null> = { pm25: effective.pm25_alarm ?? null, pm10: effective.pm10_alarm ?? null };
-  const shown = (m: Metric) => draft[m] ?? (current[m] == null ? "" : String(current[m]));
-  const pending = Object.keys(view?.pending ?? {}).filter((k) => k === "pm25_alarm" || k === "pm10_alarm");
+  const limits = LIMITS.filter((m) => m !== "pm_photo" || effective.pm_photo !== undefined); // an older Pi has no such limit
+  const current = Object.fromEntries(LIMITS.map((m) => [m, effective[m] ?? null])) as Record<Limit, number | null>;
+  const shown = (m: Limit) => draft[m] ?? (current[m] == null ? "" : String(current[m]));
+  const pending = Object.keys(view?.pending ?? {}).filter((k) => (LIMITS as readonly string[]).includes(k));
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
     const changes: Record<string, number | null> = {};
-    for (const m of ["pm25", "pm10"] as Metric[]) {
+    for (const m of LIMITS) {
       if (draft[m] === undefined) continue;
       const v = parseNumber(draft[m]!);
-      if (v != null && !(v >= 1 && v <= 2000)) return setMessage(`${NAMES[m]}: choose 1 to 2000 µg/m³, or leave it empty for no alarm.`);
-      changes[`${m}_alarm`] = v == null ? null : Math.round(v * 10) / 10;
+      if (v != null && !(v >= 1 && v <= 2000)) return setMessage(`${LIMIT_NAMES[m]}: choose 1 to 2000 µg/m³, or leave it empty for none.`);
+      changes[m] = v == null ? null : Math.round(v * 10) / 10;
     }
     if (!Object.keys(changes).length) return;
     setSaving(true);
@@ -278,9 +293,9 @@ function Alarms({ session, onAuthError, view, error, reload }: {
     <section className="card">
       <h2>PM alarms <span className="muted small">raised by the Pi, sent to Telegram, last 30 days</span></h2>
       <form className="filters" onSubmit={save}>
-        {(["pm25", "pm10"] as Metric[]).map((m) => (
+        {limits.map((m) => (
           <label key={m}>
-            {NAMES[m]} alarm at (µg/m³)
+            {LIMIT_NAMES[m]} (µg/m³)
             <input type="number" min={1} max={2000} step="any" placeholder="off" value={shown(m)} disabled={!view}
                    onChange={(e) => setDraft((d) => ({ ...d, [m]: e.target.value }))} />
           </label>
@@ -290,6 +305,7 @@ function Alarms({ session, onAuthError, view, error, reload }: {
       </form>
       <p className="muted small">
         An alarm starts when a reading reaches the value and ends when it falls below 90% of it. Empty means no alarm.
+        {effective.pm_photo !== undefined && " From the photo limit on, the camera takes a photo at each peak of PM2.5 or PM10, at most every 10 minutes, and no message is sent."}
         {" "}For reference, the WHO 24-hour guidelines are PM2.5 15 and PM10 45 µg/m³.
       </p>
       {(error || message || list.error) && <p className="error small">{message ?? error ?? list.error}</p>}
@@ -452,6 +468,14 @@ function SensorProblems({ session, onAuthError }: Access) {
 
 const W = 900, H = 300, M = { top: 12, right: 56, bottom: 28, left: 40 };
 
+const NEAR = 24;
+/** Where peaks would cover each other, the highest one. A shorter period shows the others. */
+function apart(peaks: AirPeak[], X: (ts: number) => number): AirPeak[] {
+  const kept: AirPeak[] = [];
+  for (const p of [...peaks].sort((a, b) => b.value - a.value)) if (kept.every((k) => Math.abs(X(k.ts) - X(p.ts)) >= 14)) kept.push(p);
+  return kept.sort((a, b) => a.ts - b.ts);
+}
+
 function niceMax(v: number) {
   const raw = v / 4, mag = Math.pow(10, Math.floor(Math.log10(raw)));
   for (const m of [1, 2, 2.5, 5, 10]) if (m * mag >= raw) return Math.max(4, m * mag * 4);
@@ -461,13 +485,15 @@ function niceMax(v: number) {
 /** Two lines on one µg/m³ axis, crosshair readout, gaps where the Pi was offline. The µg/m³ filter
  * is a neutral band; alarm thresholds are labelled reference lines (shown when they are not far
  * above the data, so they cannot flatten it). */
-function Chart({ data, band, alarms }: {
-  data: AirData; band: ValueFilter | null; alarms: Record<Metric, number | null>;
+function Chart({ data, band, alarms, peaks: all, photosFrom, ...access }: Access & {
+  data: AirData; band: ValueFilter | null; alarms: Record<Metric, number | null>; peaks: AirPeak[]; photosFrom: number | null | undefined;
 }) {
+  const [opened, setOpened] = useState<number | null>(null); // a peak, by its time
+  const close = useCallback(() => setOpened(null), []);
   const [hover, setHover] = useState<number | null>(null);
   const pts = data.points;
   const x0 = data.since, x1 = data.until;
-  const dataMax = Math.max(20, WHO.pm25 * 1.2, ...pts.map((p) => Math.max(p.pm25, p.pm10)));
+  const dataMax = Math.max(20, WHO.pm25 * 1.2, ...pts.map((p) => Math.max(p.pm25, p.pm10)), ...all.map((p) => p.value));
   const lines = SERIES.flatMap((s) => {
     const v = alarms[s.key];
     return v != null && v <= dataMax * 1.5 ? [{ key: s.key, v, label: `${s.name} alarm ${fmt(v)}` }] : [];
@@ -490,6 +516,8 @@ function Chart({ data, band, alarms }: {
     const mid = (ends[0] + ends[1]) / 2, up = ends[0] <= ends[1] ? -1 : 1;
     ends = [mid + up * 7, mid - up * 7];
   }
+  const peaks = apart(all, X), chosen = peaks.find((p) => p.ts === opened) ?? null;
+  const beside = (ts: number) => X(ts) / W > 0.6 ? { right: `${(1 - X(ts) / W) * 100 + 1.5}%` } : { left: `${(X(ts) / W) * 100 + 1.5}%` };
   const h: AirPoint | null = hover == null ? null : pts[hover];
 
   function move(e: React.PointerEvent<SVGRectElement>) {
@@ -498,6 +526,12 @@ function Chart({ data, band, alarms }: {
     let best = 0;
     pts.forEach((p, i) => { if (Math.abs(p.ts - ts) < Math.abs(pts[best].ts - ts)) best = i; });
     setHover(best);
+  }
+  /** Anywhere near a peak: it is thinner than a finger. */
+  function click(e: React.MouseEvent<SVGRectElement>) {
+    const box = e.currentTarget.ownerSVGElement!.getBoundingClientRect(), x = ((e.clientX - box.left) / box.width) * W;
+    const near = peaks.filter((p) => Math.abs(X(p.ts) - x) <= NEAR).sort((a, b) => Math.abs(X(a.ts) - x) - Math.abs(X(b.ts) - x))[0];
+    setOpened(near?.ts ?? null);
   }
   function key(e: React.KeyboardEvent) {
     if (e.key === "ArrowLeft") setHover((i) => Math.max(0, (i ?? pts.length) - 1));
@@ -555,11 +589,20 @@ function Chart({ data, band, alarms }: {
           </g>
         )}
         <rect x={M.left} y={0} width={W - M.left - M.right} height={H} fill="transparent" tabIndex={0}
-              onPointerMove={move} onPointerLeave={() => setHover(null)} onFocus={() => setHover(pts.length - 1)}
+              onPointerMove={move} onPointerLeave={() => setHover(null)} onClick={click} onFocus={() => setHover(pts.length - 1)}
               onBlur={() => setHover(null)} onKeyDown={key} />
+        {peaks.map((p) => (
+          <g key={p.ts} className={p.ts === opened ? "peak open" : "peak"} role="button" tabIndex={0} aria-expanded={p.ts === opened}
+             aria-label={`${peakText(p)}${p.photos.length ? ", with a photo" : ""}`} onClick={() => setOpened(p.ts === opened ? null : p.ts)}
+             onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setOpened(p.ts === opened ? null : p.ts); } }}>
+            <circle cx={X(p.ts)} cy={Y(p.value)} r={14} fill="transparent" />
+            <circle cx={X(p.ts)} cy={Y(p.value)} r={5} className={p.photos.length ? "dot" : "dot none"} />
+          </g>
+        ))}
       </svg>
-      {h && (
-        <div className="chart-tip" style={X(h.ts) / W > 0.6 ? { right: `${(1 - X(h.ts) / W) * 100 + 1.5}%` } : { left: `${(X(h.ts) / W) * 100 + 1.5}%` }}>
+      {chosen && <PeakCard key={chosen.ts} {...access} peak={chosen} side={beside(chosen.ts)} from={photosFrom} onClose={close} />}
+      {h && !chosen && (
+        <div className="chart-tip" style={beside(h.ts)}>
           <div className="muted">{label(h.ts, true)}</div>
           {SERIES.map((s) => (
             <div key={s.key} className="tip-row">

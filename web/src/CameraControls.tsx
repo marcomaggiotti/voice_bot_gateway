@@ -72,7 +72,7 @@ export function usePiSettings({ session, onAuthError }: Access, view: SentinelSe
 
 const FIELD_NAMES: Record<string, string> = {
   armed: "alerts on or off", motion_sensitivity: "sensitivity", motion_min_percent: "how much must move", motion_every_minutes: "the pause",
-  camera_mode: "day or night", pm25_alarm: "PM2.5 alarm", pm10_alarm: "PM10 alarm", publish_seconds: "collection frequency",
+  camera_mode: "day or night", pm25_alarm: "PM2.5 alarm", pm10_alarm: "PM10 alarm", pm_photo: "photo of a dust peak", publish_seconds: "collection frequency",
   working_period_min: "sensor schedule",
 };
 

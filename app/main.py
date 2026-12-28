@@ -56,6 +56,8 @@ about AIR_DEVICE_ID.
   GET  /v1/admin/sentinel/pictures       the camera's pictures, each with its tag (movement, air
                                  alarm, air sensor): ?tag=, and the same as the next one. A
                                  movement also has signed links to its clip in the media storage
+  GET  /v1/admin/sentinel/descriptions?ids=&ids=  what the detection program wrote about these photos
+  GET  /v1/admin/air/peaks?over= the peaks of the /v1/air chart, each with the photos of that time (app/tools/air_peaks.py)
   GET  /v1/admin/sentinel/alerts         movement alerts, with signed photo URLs: ?hours=, or
                                          ?start=&end= (unix time); pages with &limit=&offset=
   GET  /v1/admin/sentinel/alerts/{id}/image?variant=full|thumb   a photo (key or signed URL)
@@ -125,7 +127,7 @@ from app.config import Settings, get_settings
 from app.memory import ConversationMemory
 from app.runtime import RuntimeSettings
 from app.tools import (
-    air, alarm_lights, alert_details, alerts, device_link, device_setup, devices, knowledge, live, microphones, music, outdoors, pi_health, pi_watch, registry, sentinel, temperature, transit,
+    air, air_peaks, alarm_lights, alert_details, alerts, device_link, device_setup, devices, knowledge, live, microphones, music, outdoors, pi_health, pi_watch, registry, sentinel, temperature, transit,
 )
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -1017,7 +1019,7 @@ async def alert_with_details(request: Request, s: OfDevice, alert_id: Annotated[
         if "image_url" not in alert:
             return None
         try:
-            return alert_details.photo_result(await _photo(request, s, alert["alert_id"], "result"))
+            return await _described(request, s, alert["alert_id"])
         except HTTPException as exc:  # no media storage
             raise media.MediaError(exc.detail) from exc
     start, now = alert["ts"], int(time.time())
@@ -1227,6 +1229,21 @@ async def _air_rows(
     return since, until, rows
 
 
+async def _air_during(request: Request, s: Settings, hours: float, start: int | None, end: int | None) -> tuple[int, int, list[dict]]:
+    if not (s.cosmos_endpoint and s.cosmos_key):
+        raise HTTPException(503, "air quality is not configured (COSMOS_ENDPOINT / COSMOS_KEY)")
+    now = air.now()
+    if start is None:
+        return await _air_rows(request, s, ("hours", round(hours, 2)), now - int(hours * 3600), now, AIR_CACHE_SECONDS)
+    until = min(end if end is not None else now, now)
+    if until <= start:
+        raise HTTPException(400, "end must be after start")
+    if until - start > 31 * 86400:
+        raise HTTPException(400, "at most 31 days at a time")
+    recent = now - until < 600  # a range that ends now still gets new readings
+    return await _air_rows(request, s, ("range", start, until), start, until, AIR_CACHE_SECONDS if recent else 600)
+
+
 @app.get("/v1/air", dependencies=[Depends(require_air_access)])
 async def air_readings(
     request: Request, s: OfDevice,
@@ -1237,28 +1254,30 @@ async def air_readings(
     min_value: float | None = Query(None, alias="min", ge=0, le=5000),
     max_value: float | None = Query(None, alias="max", ge=0, le=5000),
 ) -> dict:
-    if not (s.cosmos_endpoint and s.cosmos_key):
-        raise HTTPException(503, "air quality is not configured (COSMOS_ENDPOINT / COSMOS_KEY)")
-    now = air.now()
+    since, until, rows = await _air_during(request, s, hours, start, end)
     if start is not None:
-        until = min(end if end is not None else now, now)
-        if until <= start:
-            raise HTTPException(400, "end must be after start")
-        if until - start > 31 * 86400:
-            raise HTTPException(400, "at most 31 days at a time")
-        recent = now - until < 600  # a range that ends now still gets new readings
-        since, until, rows = await _air_rows(request, s, ("range", start, until), start, until,
-                                             AIR_CACHE_SECONDS if recent else 600)
         hours = (until - since) / 3600
-    else:
-        since, until, rows = await _air_rows(request, s, ("hours", round(hours, 2)), now - int(hours * 3600), now,
-                                             AIR_CACHE_SECONDS)
     result = air.payload(rows, since, until, s.air_device_id, round(hours, 2))
     if min_value is not None or max_value is not None:
         if min_value is not None and max_value is not None and max_value < min_value:
             raise HTTPException(400, "max must not be below min")
         result["filter"] = air.value_filter(rows, metric, min_value, max_value)
     return result
+
+
+@app.get("/v1/admin/air/peaks", dependencies=[Admin])
+async def air_peak_photos(
+    request: Request, s: OfDevice, over: float = Query(25, ge=1, le=2000), hours: float = Query(24, gt=0, le=24 * 31),
+    start: int | None = Query(None, ge=0), end: int | None = Query(None, ge=0),
+) -> dict:
+    """The peaks of the chart that /v1/air gives for the same period, with their photos. Not part of /v1/air: that can be public."""
+    since, until, rows = await _air_during(request, s, hours, start, end)
+    peaks = air_peaks.find(rows, over)
+    try:
+        taken = await air_peaks.photos(request.app.state.http, s, since, until) if peaks else []
+    except httpx.HTTPError as exc:
+        raise _cosmos_error(exc) from exc
+    return {"over": over, "peaks": [{**p, "photos": _with_photos(s, air_peaks.of_peak(p, taken))} for p in peaks]}
 
 
 @app.get("/v1/admin/sentinel", dependencies=[Admin])
@@ -1527,6 +1546,32 @@ async def sentinel_pictures(
     return {"device_id": s.air_device_id, "counts": counts, "offset": offset, "limit": limit, "pictures": rows}
 
 
+DESCRIPTIONS_AT_ONCE = 8
+
+
+@app.get("/v1/admin/sentinel/descriptions", dependencies=[Admin])
+async def photo_descriptions(request: Request, s: OfDevice, ids: Annotated[list[str], Query(min_length=1, max_length=60)]) -> dict:
+    """What the detection program wrote about some photos; null for those that it has not described."""
+    if not all(ALERT_ID.match(i) for i in ids):
+        raise HTTPException(422, "bad alert id")
+    _cosmos_ready(s)
+    media_store(request)
+    turn = asyncio.Semaphore(DESCRIPTIONS_AT_ONCE)
+
+    async def one(alert_id: str) -> dict | None:
+        async with turn:
+            part = await alert_details.part(_described(request, s, alert_id))
+        found = part["data"] or {}
+        text = found.get("description") or found.get("finding")
+        return {"text": text or None, "error": part["error"]} if text or part["error"] else None
+    unique = list(dict.fromkeys(ids))
+    return {"descriptions": dict(zip(unique, await asyncio.gather(*map(one, unique))))}
+
+
+async def _described(request: Request, s: Settings, alert_id: str) -> dict | None:
+    return alert_details.photo_result(await _photo(request, s, alert_id, "result"))
+
+
 @app.get("/v1/admin/sentinel/alerts/{alert_id}/image")
 async def sentinel_alert_image(
     request: Request,
@@ -1604,12 +1649,13 @@ class SentinelSettings(BaseModel):
     lights_only_at_night: bool | None = None
     pm25_alarm: float | None = Field(default=None, ge=1, le=2000, description="µg/m³; null turns it off")
     pm10_alarm: float | None = Field(default=None, ge=1, le=2000, description="µg/m³; null turns it off")
+    pm_photo: float | None = Field(default=None, ge=1, le=2000, description="a photo, but no alarm, from this many µg/m³; null: none")
     camera_mode: Literal["auto", "day", "night"] | None = None
     publish_seconds: int | None = Field(default=None, ge=10, le=3600)
     working_period_min: int | None = Field(default=None, ge=0, le=30)
 
 
-NULLABLE_SETTINGS = {"motion_min_percent", "pm25_alarm", "pm10_alarm"}
+NULLABLE_SETTINGS = {"motion_min_percent", "pm25_alarm", "pm10_alarm", "pm_photo"}
 
 
 @app.get("/v1/admin/sentinel/settings", dependencies=[Admin])

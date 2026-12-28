@@ -71,6 +71,11 @@ pages open with it too if that device has their sensor. **All cameras** shows th
   strip is connected). Changes are saved as they are made.
 - **Camera:** the Pi's camera, with day / night mode. Also the live view on request
   (a frame a second while the page is open).
+  - **Peaks in the Air chart:** a circle marks each peak of PM2.5 or PM10 from 25 µg/m³ on. A click on it, or near it, shows the
+    small photos of that time, and a click on a photo opens it with its time, the dust, the weather and its description. The
+    Pi takes a photo at each peak without sending a message; *Photo of a peak from* on the Air page changes the limit or
+    turns it off. For peaks from before the Pi had this there is only a photo if something moved at that time.
+  - **Descriptions:** under each picture stands `description: available` or `description: none`. A click opens the text in place.
   - **Pictures:** all in one gallery, whatever they were taken for. A tag says why: a movement, an
     air alarm (PM2.5 / PM10) or a problem of the air sensor. Filter them by tag and by date. The
     clip of a movement plays in the large view and can be downloaded.
@@ -429,6 +434,7 @@ The `/v1/admin/*` endpoints used by the dashboard accept only `ADMIN_API_KEY`.
 | GET | `/v1/music/now-playing?player=drago` | none | the same, plus the last 10 songs (`history`). A player that hasn't reported for 3 minutes counts as stopped |
 | GET | `/v1/music/styles` | none | every style, its colours and the words it is recognised by |
 | GET | `/v1/air?hours=24` | none | PM2.5 / PM10 from Cosmos DB: `latest`, `summary`, `points`. `start`/`end` (unix time) instead of `hours`; `metric=pm25\|pm10&min=&max=` adds `filter`: the readings in that µg/m³ range, their count and duration |
+| GET | `/v1/admin/air/peaks?over=25&hours=24` | none | the peaks in the chart of `/v1/air` for the same period: `ts`, `value`, `metric`, and up to 4 `photos` of that time. First those that the Pi took because of the dust, then those of movements (admin key) |
 | GET | `/air` | none | the air quality chart page |
 | PUT | `/v1/devices/<name>/status` | `{"health": {...}, "agents": [{"agent": "microphones", "state": "running"}], "strip": "drago"}` | a device's own report, every minute, and every five with a `view`: a copy of its [own pages](#one-template-for-all-devices). Sentinels write both to Cosmos DB instead |
 | PUT | `/v1/admin/devices/<name>/sensors/<option>` | `{"id": "CAM-01", "brand": "...", "model": "..."}` | what you call a sensor of it; what is empty is what the sensor reports (admin key) |
@@ -451,6 +457,7 @@ The `/v1/admin/*` endpoints used by the dashboard accept only `ADMIN_API_KEY`.
 | GET, POST | `/v1/admin/agents` | `{"title", "about", "role", "data": ["air"], "services": ["weather"], "asks": ["alerts"]}` | the agents of the home and what they can read; POST adds one (admin key) |
 | PUT, DELETE | `/v1/admin/agents/<key>` | as above, and `report` for `alerts` | changes one; DELETE removes it, or brings back the original of the three (admin key) |
 | POST | `/v1/admin/agents/<key>/ask` | `{"text": "..."}` | its `answer` and the `talk` (admin key) |
+| GET | `/v1/admin/sentinel/descriptions?ids=<alert id>&ids=…` | none | what the detection program wrote about up to 60 photos: `{"text", "error"}`, or null for one without a description (admin key) |
 | GET | `/v1/admin/sentinel/pictures?hours=168` | none | all pictures of the camera, newest first, each with its `tag`: `movement`, `air` or `sensor` (`&tag=` for one of them), and the `counts` of each. A movement whose clip is in the media storage has a signed `clip_url` and `clip_download_url`. The rest as the next one (admin key) |
 | GET | `/v1/admin/sentinel/alerts?hours=168` | none | movement alerts, newest first, with signed `thumb_url` / `image_url`, and their `total`. `start`/`end` (unix time) instead of `hours`; `limit` and `offset` for pages (admin key) |
 | GET | `/v1/admin/sentinel/alarms?days=30` | none | PM2.5 / PM10 alarms: start, end, peak (admin key) |

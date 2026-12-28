@@ -166,6 +166,28 @@ pre { background: var(--surface-0); padding: .5rem; border-radius: 6px; overflow
 .chart rect:focus { outline: none; }
 .chart-tip { position: absolute; top: 8px; pointer-events: none; background: var(--surface-1); border: 1px solid var(--border);
   border-radius: 8px; padding: .45rem .6rem; font-size: .8rem; box-shadow: 0 4px 14px rgba(0,0,0,.12); white-space: nowrap; }
+.legend .key.peak { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--text-primary); background: var(--surface-1); }
+.chart .peak { cursor: pointer; }
+.chart .peak:focus { outline: none; }
+.chart .peak .dot { fill: var(--surface-1); stroke: var(--text-primary); stroke-width: 2; }
+.chart .peak .dot.none { stroke-width: 1.5; stroke: var(--text-secondary); }
+.chart .peak:hover .dot, .chart .peak.open .dot { fill: var(--text-primary); }
+.chart .peak:focus-visible .dot { stroke: var(--accent); stroke-width: 3; }
+.peak-card { position: absolute; top: 8px; z-index: 2; width: min(300px, 60%); max-height: 420px; overflow: auto; background: var(--surface-1); border: 1px solid var(--border);
+  border-radius: 10px; padding: .55rem .7rem .7rem; box-shadow: 0 6px 22px rgba(0,0,0,.2); }
+.peak-head { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
+.peak-head button { padding: .1rem .45rem; }
+.peak-photos { list-style: none; margin: .5rem 0 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; align-items: start; }
+.peak-photos li:first-child { grid-column: 1 / -1; }
+.peak-photos li > button { display: grid; gap: .2rem; width: 100%; padding: 0; background: transparent; color: inherit; text-align: left; font-weight: 400; }
+.peak-photos img, .peak-photos .nophoto { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 8px; }
+.peak-photos li > button:hover img { filter: brightness(1.06); }
+@media (max-width: 640px) { .peak-card { position: static; width: auto; max-height: none; margin-top: .5rem; } }
+.description { font-size: .8rem; margin-top: .25rem; min-width: 0; }
+.description button { padding: 0; border: 0; background: transparent; color: var(--accent); font: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.description p { margin: .25rem 0 0; font-size: .92rem; line-height: 1.45; overflow-wrap: anywhere; }
+.lightbox .description { color: #eee; flex-basis: 100%; }
+.lightbox .description button { color: #9cc7ff; }
 .tip-row { display: flex; align-items: center; gap: .4rem; }
 .tip-row strong { min-width: 3.2rem; font-variant-numeric: tabular-nums; }
 .tip-row .key { display: inline-block; width: 12px; height: 2px; }
