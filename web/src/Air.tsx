@@ -1,6 +1,5 @@
 import { useCallback, useState } from "react";
 import type { Access, ViewProps } from "./App";
-import AgentChat from "./AgentChat";
 import { PeakCard, peakText, usePhotosAhead } from "./AirPeaks";
 import {
   Air as AirData, AirPeak, AirPoint, AuthError, Metric, PiAgent, PiHealth, PmAlarm, Sentinel, SentinelSettings, SensorAlert, Session,
@@ -15,7 +14,6 @@ const RANGES = [
   { hours: 6, label: "6 h" }, { hours: 24, label: "24 h" }, { hours: 168, label: "7 days" }, { hours: 720, label: "30 days" },
 ];
 const MAX_RANGE_DAYS = 31;
-const QUESTIONS = ["Compare the last 24 hours with the weather outside", "Does the dust come from outside?", "When should I air the rooms today?"];
 const PEAK_FROM = 25; // µg/m³, as on a Pi where nobody chose another limit
 const NAMES: Record<Metric, string> = { pm25: "PM2.5", pm10: "PM10" };
 
@@ -142,7 +140,6 @@ export default function Air({ session, onAuthError }: ViewProps) {
         )}
       </section>
       {d?.filter && <Matches data={d} rangeLabel={rangeLabel} />}
-      <AgentChat session={session} onAuthError={onAuthError} title="Ask the air agent" agent="air" path="/v1/admin/air/ask" examples={QUESTIONS} ready />
       <Alarms session={session} onAuthError={onAuthError} view={settings.data} error={settings.error}
               reload={settings.reload} />
       <SensorProblems session={session} onAuthError={onAuthError} />

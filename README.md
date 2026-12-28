@@ -57,7 +57,7 @@ pages open with it too if that device has their sensor. **All cameras** shows th
   within a range (e.g. PM2.5 above 25), how many and for how long. Below: the PM2.5 / PM10 alarm
   thresholds and the list of alarms, the problems of the sensor (unplugged, swapped, silent), the
   Pi's status (each agent: air sensor, camera, network sentinel) and the data collection frequency. The
-  [air agent](#the-alerts-agent) answers questions about the readings and compares them with the weather outside.
+  [air agent](#the-alerts-agent) answers questions about the readings on the Agents page and compares them with the weather outside.
 - **Agents:** the [agents of the home](#changing-and-adding-agents): change their roles, add your own and choose what each can read.
 - **Temperature:** a sentinel's temperature sensor over 24 h, 7 or 30 days, with the lowest, highest
   and average value, and the humidity and air pressure if the sensor measures them.
@@ -77,7 +77,8 @@ pages open with it too if that device has their sensor. **All cameras** shows th
     turns it off. For peaks from before the Pi had this there is only a photo if something moved at that time.
   - **Descriptions:** under each picture stands `description: available` or `description: none`. A click opens the text in place.
   - **Pictures:** all in one gallery, whatever they were taken for. A tag says why: a movement, an
-    air alarm (PM2.5 / PM10) or a problem of the air sensor. Filter them by tag and by date. The
+    air alarm (PM2.5 / PM10) or a problem of the air sensor. The last 6 show at once, the others on the
+    next pages, 6 on each. Filter them by tag and by date. The
     clip of a movement plays in the large view and can be downloaded.
   - **Select pictures** (with Shift: all up to there), also on several pages and with several
     filters, to download them, together in a ZIP file, or to make a PDF with 2, 6 or 12 on a page
@@ -505,7 +506,7 @@ read, so they can suggest a setting but not change one. This is how they come wi
 | Agent | Asked by | What it does |
 |---|---|---|
 | Alerts agent (`app/alert_agent.py`) | you, on the Alerts page | finds and counts alerts, looks at the devices, and asks the air agent about the air |
-| Air agent (`app/air_agents.py`) | the alerts agent, or you on the Air page | reads the air sensors, asks the weather agent about the same time, and compares |
+| Air agent (`app/air_agents.py`) | the alerts agent, or you on the Agents page | reads the air sensors, asks the weather agent about the same time, and compares |
 | Weather agent (`app/air_agents.py`) | the air agent | reads temperature, wind, rain, humidity, pressure and the fine dust outside |
 
 They ask in words and answer in words. The weather agent also attaches the hours that it read, and the comparison is computed from them, not

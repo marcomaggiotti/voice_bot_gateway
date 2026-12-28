@@ -10,7 +10,7 @@ import { usePoll } from "./hooks";
 import type { PerPage } from "./pdf";
 import { Job, Saved, TAGS, clipNote, details, download, makePdf, shortStamp, stamp, tagOf } from "./pictures";
 
-const PAGE_SIZE = 24;
+const PAGE_SIZE = 6;
 const LIST_SIZE = 500; // the most that the gateway lists at once
 const MOST = 1000; // in one file, so that it is ready within minutes
 
@@ -50,6 +50,14 @@ export default function Gallery({ session, onAuthError }: Access) {
   const [opened, setOpened] = useState<{ id: string; playing: boolean } | null>(null);
   const open = opened ? list.findIndex((p) => p.alert_id === opened.id) : -1;
   const show = (p: Picture, playing = false) => setOpened({ id: p.alert_id, playing });
+  // In the large view, the arrows go on to the pictures of the next page.
+  const [turning, setTurning] = useState<"newer" | "older" | null>(null);
+  const turn = (to: "newer" | "older") => { setTurning(to); setPage(page + (to === "older" ? 1 : -1)); };
+  useEffect(() => {
+    if (!turning || stale || !list.length) return;
+    show(list[turning === "older" ? 0 : list.length - 1]);
+    setTurning(null);
+  }, [turning, stale, data]);
   const descriptions = useDescriptions({ session, onAuthError }, list.map((p) => p.alert_id));
   const selection = useSelection(list);
   const [gathering, setGathering] = useState<{ busy: boolean; error?: string }>({ busy: false });
@@ -57,6 +65,7 @@ export default function Gallery({ session, onAuthError }: Access) {
   function choose(change: Partial<Search>) {
     setSearch({ ...search, ...change });
     setPage(0);
+    setTurning(null);
     setOpened(null);
   }
 
@@ -115,7 +124,8 @@ export default function Gallery({ session, onAuthError }: Access) {
       <SelectionBar session={session} onAuthError={onAuthError} pictures={selection.pictures} onClear={selection.clear} />
       {opened && open >= 0 && (
         <Lightbox session={session} onAuthError={onAuthError} list={list} index={open} descriptions={descriptions} playing={opened.playing} onIndex={(i) => show(list[i])}
-                  onClose={() => setOpened(null)} selected={selection.has(list[open])} onSelect={(on) => selection.toggle(list[open], on)} />
+                  onNewer={page > 0 && !turning ? () => turn("newer") : undefined} onOlder={page < pages - 1 && !turning ? () => turn("older") : undefined}
+                  onClose={() => { setTurning(null); setOpened(null); }} selected={selection.has(list[open])} onSelect={(on) => selection.toggle(list[open], on)} />
       )}
     </section>
   );
@@ -279,10 +289,11 @@ function Shown({ session, picture: p, playing }: { session: Session; picture: Pi
   );
 }
 
-function Lightbox({ session, onAuthError, list, index, descriptions, playing, onIndex, onClose, selected, onSelect }: Access & {
-  list: Picture[]; index: number; descriptions: Descriptions; playing: boolean; onIndex: (i: number) => void; onClose: () => void; selected: boolean; onSelect: (on: boolean) => void;
+function Lightbox({ session, onAuthError, list, index, descriptions, playing, onIndex, onNewer, onOlder, onClose, selected, onSelect }: Access & {
+  list: Picture[]; index: number; descriptions: Descriptions; playing: boolean; onIndex: (i: number) => void; onNewer?: () => void; onOlder?: () => void; onClose: () => void; selected: boolean; onSelect: (on: boolean) => void;
 }) {
   const p = list[index];
+  const newer = index > 0 ? () => onIndex(index - 1) : onNewer, older = index < list.length - 1 ? () => onIndex(index + 1) : onOlder;
   const { work, result, run, forget } = useFiles({ session, onAuthError });
   const closeRef = useRef<HTMLButtonElement>(null);
   useEffect(() => { if (!playing) closeRef.current?.focus(); }, []); // a clip that plays has it
@@ -291,12 +302,12 @@ function Lightbox({ session, onAuthError, list, index, descriptions, playing, on
     const key = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
       if (e.target instanceof HTMLVideoElement) return; // there they go back and forward in the clip
-      if (e.key === "ArrowLeft" && index > 0) onIndex(index - 1);
-      if (e.key === "ArrowRight" && index < list.length - 1) onIndex(index + 1);
+      if (e.key === "ArrowLeft") newer?.();
+      if (e.key === "ArrowRight") older?.();
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [index, list.length, onClose, onIndex]);
+  }, [onClose, newer, older]);
 
   const clip = clipOf(p), note = clipNote(p);
   return (
@@ -315,8 +326,8 @@ function Lightbox({ session, onAuthError, list, index, descriptions, playing, on
             <label><input type="checkbox" checked={selected} onChange={(e) => onSelect(e.target.checked)} />Select</label>
             <button className="ghost" disabled={!!work} onClick={() => run([p], download)}>{work ? "Loading…" : clip ? "Download photo" : "Download"}</button>
             {clip && <a className="button ghost" href={clip.download}>Download clip</a>}
-            <button className="ghost" disabled={index === 0} onClick={() => onIndex(index - 1)} aria-label="Newer">←</button>
-            <button className="ghost" disabled={index === list.length - 1} onClick={() => onIndex(index + 1)} aria-label="Older">→</button>
+            <button className="ghost" disabled={!newer} onClick={newer} aria-label="Newer">←</button>
+            <button className="ghost" disabled={!older} onClick={older} aria-label="Older">→</button>
             <button ref={closeRef} onClick={onClose}>Close</button>
           </span>
         </figcaption>
