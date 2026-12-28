@@ -77,7 +77,8 @@ pages open with it too if that device has their sensor. **All cameras** shows th
     turns it off. For peaks from before the Pi had this there is only a photo if something moved at that time.
   - **Descriptions:** under each picture stands `description: available` or `description: none`. A click opens the text in place.
   - **Pictures:** all in one gallery, whatever they were taken for. A tag says why: a movement, an
-    air alarm (PM2.5 / PM10) or a problem of the air sensor. Filter them by tag and by date. The
+    air alarm (PM2.5 / PM10) or a problem of the air sensor. The last 6 show at once, the others on the
+    next pages, 6 on each. Filter them by tag and by date. The
     clip of a movement plays in the large view and can be downloaded.
   - **Select pictures** (with Shift: all up to there), also on several pages and with several
     filters, to download them, together in a ZIP file, or to make a PDF with 2, 6 or 12 on a page
