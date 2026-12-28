@@ -173,6 +173,10 @@ pre { background: var(--surface-0); padding: .5rem; border-radius: 6px; overflow
 .chart .peak .dot.none { stroke-width: 1.5; stroke: var(--text-secondary); }
 .chart .peak:hover .dot, .chart .peak.open .dot { fill: var(--text-primary); }
 .chart .peak:focus-visible .dot { stroke: var(--accent); stroke-width: 3; }
+.chart .peak .stem { stroke: var(--text-primary); stroke-width: 1; }
+.chart .peak .thumb-back { fill: var(--surface-1); }
+.chart .peak .thumb { fill: transparent; stroke: var(--text-primary); stroke-width: 1.5; }
+.chart .peak:hover .thumb, .chart .peak.open .thumb, .chart .peak:focus-visible .thumb { stroke: var(--accent); stroke-width: 3; }
 .peak-card { position: absolute; top: 8px; z-index: 2; width: min(300px, 60%); max-height: 420px; overflow: auto; background: var(--surface-1); border: 1px solid var(--border);
   border-radius: 10px; padding: .55rem .7rem .7rem; box-shadow: 0 6px 22px rgba(0,0,0,.2); }
 .peak-head { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
