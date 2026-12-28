@@ -185,6 +185,7 @@ export type Device = {
   reported: number | null; // its last report; `ts` also counts the pictures that its sentinel sends
   clock: number | null; // when its sentinel last reported, by the Pi's own clock
   online: boolean; problems: Problem[];
+  off?: FeatureName[]; // switched off in the device's own settings, so not missing; undefined: an older gateway
   refused: number | null; // when it last tried with a wrong key
   selected: boolean; // it is the gateway's AIR_DEVICE_ID
   retired: boolean; // not on the list, and silent for long: renamed or put away

@@ -83,8 +83,20 @@ export function OwnPageView({ device: d, id, own }: { device: Device; id: string
         {!own.live && hasControls(page.cards) && ` ${d.name} is not connected right now, so nothing can be changed here.`}
         {own.addresses.length > 0 && <> At home it has a page of its own: <OwnAddresses addresses={own.addresses} /></>}
       </p>
+      {id === "agents" && <SentinelSettings device={d} />}
       <Cards page={page} live={own.live} />
     </>
+  );
+}
+
+/** This dashboard has pages of its own for them: the sentinel gets a change through Cosmos DB, also when it is offline now. */
+function SentinelSettings({ device: d }: { device: Device }) {
+  const pages = sensorPages(d.sensors).filter(({ tab }) => tab === "Air" || tab === "Camera");
+  if (!pages.length) return null;
+  return (
+    <p className="small">
+      To change the settings of its sensors, open {pages.map(({ tab }, i) => <span key={tab}>{i > 0 && " or "}<a href={href(tab, d.name)}>{tab}</a></span>)}.
+    </p>
   );
 }
 

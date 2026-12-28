@@ -351,7 +351,7 @@ export function agentDetail(a: PiAgent, features?: FeatureName[]): string {
     if (a.sensor) bits.push(String(a.sensor));
     if (latest?.temperature != null) bits.push(`${latest.temperature.toFixed(1)} °C`);
   }
-  if (["air", "temperature"].includes(a.agent)) {
+  if (["air", "temperature", "pi"].includes(a.agent)) {
     if (a.cosmos) bits.push(`Cosmos DB: ${a.cosmos}`);
     if (a.outbox) bits.push(`${a.outbox} readings waiting to upload`);
   }

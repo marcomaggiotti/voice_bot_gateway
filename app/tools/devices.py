@@ -23,8 +23,9 @@ should do but does not, such as a camera that failed or a voice assistant that d
 
 An option that the user removed is gone, whatever the device says: nothing is shown or missed of it.
 A sentinel then stops that part itself. Its options can also be changed on the Pi's own page, with the same
-effect: both sides say when their list was chosen, and take over one that is newer. The voice assistant goes on reporting an LED strip that it
-does not find until the strip is switched off on the Pi.
+effect: both sides say when their list was chosen, and take over one that is newer. The voice assistant goes on
+reporting an LED strip that it does not find until the strip is switched off in its own settings, which can be done
+from the dashboard too (device_link.py).
 """
 
 from __future__ import annotations
@@ -329,6 +330,7 @@ class Devices:
             # What a sentinel still does, although it was removed, it stops within seconds.
             "sensors": [f for f in in_order({*features, *_reported({"sentinel": sentinel})}) if f != "ledstrip"],
             "features": features, "chosen": bool(entry and entry["chosen"]), "watch": bool(entry and entry["watch"]),
+            "off": [f for f in features if _is_off(f, assistant)],
             "identities": (entry or {}).get("identities", {}),
             "added": entry and entry["added"], "added_by": entry and entry["by"],
             "problems": problems(features, reports, now, self.uploads_now(name)) if online else [],
@@ -371,6 +373,11 @@ def _is_removed_part(agent: dict, features: list[str]) -> bool:
     return option is not None and option not in features
 
 
+def _is_off(feature: str, report: dict | None) -> bool:
+    """Whether the device's own settings have it switched off."""
+    return FEATURES[feature].agent in ((report or {}).get("off") or [])
+
+
 def _strip_only(report: dict) -> bool:
     return not report.get("agents") and not report.get("health")
 
@@ -387,7 +394,7 @@ def problems(features: list[str], reports: dict[str, dict], now: float, uploads:
     found = []
     for software in ("sentinel", "assistant"):
         report = reports.get(software)
-        wanted = {FEATURES[f].agent: f for f in features if FEATURES[f].software == software}
+        wanted = {FEATURES[f].agent: f for f in features if FEATURES[f].software == software and not _is_off(f, report)}
         if report is None:
             if wanted:
                 found.append({"part": software, "text": "it has not reported yet", "kind": "setup"})

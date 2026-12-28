@@ -585,6 +585,8 @@ class DeviceStatus(BaseModel):
     health: DeviceHealth
     agents: list[DevicePart] = Field(default=[], max_length=10)
     strip: str | None = Field(default=None, max_length=64, description="the name its LED strip checks in with")
+    off: list[Annotated[str, Field(max_length=40)]] = Field(
+        default=[], max_length=10, description="programs that are switched off in its own settings: not a fault")
     version: ScriptVersion | None = None
     history: list[PiPeriod] = Field(default=[], max_length=50, description="what the gateway does not have yet")
     view: Any = Field(default=None, description="now and then: a copy of its own pages, see app/tools/device_views.py")

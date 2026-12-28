@@ -144,6 +144,8 @@ function deviceChecks(d: Device, now: number, src: Source, add: Add) {
     const problem = d.problems.find((p) => p.part === f);
     if (program) {
       add({ ...at, id: `part-${d.name}-${f}`, name: partName(f), tab: "Devices", detail: `Not known, because of the ${partName(program.part).toLowerCase()}` }, [], "unknown");
+    } else if (d.off?.includes(f)) {
+      add({ ...at, id: `part-${d.name}-${f}`, name: partName(f), tab: "Devices", detail: "Switched off in the settings of the device" }, [], "off");
     } else if (f === "air") airChecks(d, src, add);
     else if (problem) problemCheck(d, problem, add);
     else add({ ...at, id: `part-${d.name}-${f}`, name: partName(f), tab: PAGE[f] ?? "Devices", detail: "Running" }, []);
