@@ -123,6 +123,21 @@ def test_every_pi_is_listed_even_under_another_name(home):
     assert found["sentinel-pi"]["online"] is False and found["sentinel-pi"]["health"] == HEALTH
 
 
+def test_which_version_of_its_scripts_a_device_has(home):
+    c, backend, _ = home
+    new, old = {"commit": "8322da6", "at": NOW - 100}, {"commit": "2b8c53d", "at": NOW - 9000}
+    backend.docs["a"] = pi("attic", NOW - 20, {"agent": "air", "state": "running", "version": old}, version=new)
+    url, agents = "/v1/devices/drago/status", [{"agent": "assistant", "state": "running", "version": old}, {"agent": "updates", "state": "running"}]
+    assert c.put(url, json={"health": HEALTH, "agents": agents, "version": new}, headers=ADMIN).status_code == 200
+    _, found = listing(c)
+    assert found["attic"]["versions"] == {"sentinel": new} and found["attic"]["agents"][0]["version"] == old
+    assert found["drago"]["versions"] == {"assistant": new}
+    assert [a["version"] for a in found["drago"]["agents"]] == [old, None]
+    report(c, "drago")
+    assert listing(c)[1]["drago"]["versions"] == {}, "an older one does not say"
+    assert c.put(url, json={"health": HEALTH, "version": {"commit": "main; rm", "at": 1}}, headers=ADMIN).status_code == 422
+
+
 def test_the_assistant_reports_and_is_remembered(home):
     c, backend, now = home
     url, body = "/v1/devices/drago/status", {"health": {**HEALTH, "secret": 1},

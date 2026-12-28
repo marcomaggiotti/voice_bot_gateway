@@ -31,7 +31,7 @@ export const sendsAlerts = (features: FeatureName[]) => features.includes("camer
 /** Other programs of a device, as they report themselves. */
 const PROGRAMS: Record<string, string> = {
   sentinel: "Sentinel program", assistant: "Voice assistant", net: "Network monitor", alerts: "Alert program",
-  alarm_lights: "Alarm lights", music: "Music colours", update: "Updates",
+  alarm_lights: "Alarm lights", music: "Music colours", update: "Updates", pi: "Raspberry Pi agent",
 };
 /** A feature or a program in words; one newer than this dashboard keeps the name it has on the device. */
 export const partName = (part: string) => (part in FEATURES ? FEATURES[part as FeatureName].name : PROGRAMS[part] ?? part);

@@ -30,7 +30,7 @@ export function useCheckSeconds(): number {
 
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
-export default function Connection({ device, reload, session, onAuthError }: Access & { device: Device; reload: () => Promise<void> }) {
+export default function Connection({ device, reload, session, onAuthError }: Access & { device: Device; reload: () => Promise<unknown> }) {
   const every = useCheckSeconds();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

@@ -29,7 +29,7 @@ await build({
 cpSync(join(source, "index.html"), join(built, "index.html"));
 
 /** What the folder was made from, and what is in it: both are checked by tests (devicekit.changed()). */
-const files = ["__init__.py", ...readdirSync(built).sort().map((name) => `static/${name}`)];
+const files = ["__init__.py", "pi.py", ...readdirSync(built).sort().map((name) => `static/${name}`)];
 const seal = {
   source: sha(...readdirSync(source).sort().map((name) => readFileSync(join(source, name)))),
   files: Object.fromEntries(files.map((name) => [name, sha(readFileSync(join(kit, name)))])),

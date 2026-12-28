@@ -46,6 +46,21 @@ class History:
             del self._cache[min(self._cache, key=lambda k: self._cache[k][0])]
         return self._cache[key][1]
 
+    def forget(self, name: str) -> None:
+        """There are new ones of this device."""
+        self._cache = {key: found for key, found in self._cache.items() if key[0] != name}
+
+
+def summary_of(rows: list[dict], quantity: str) -> dict | None:
+    """A row can have the lowest and the highest value too, such as "temperature_max"."""
+    known = [r for r in rows if r.get(quantity) is not None]
+    if not known:
+        return None
+    lowest, highest = ([r.get(f"{quantity}_{end}") for r in known] for end in ("min", "max"))
+    return {"avg": round(sum(r[quantity] for r in known) / len(known), 1),
+            "min": min(r[quantity] if v is None else v for r, v in zip(known, lowest)),
+            "max": max(r[quantity] if v is None else v for r, v in zip(known, highest))}
+
 
 def grouped(rows: list[dict], hours: int) -> list[tuple[int, list[dict]]]:
     """By equal periods, each with its start: as many as a chart can show."""

@@ -414,6 +414,37 @@ input[type="checkbox"] { flex: none; width: 1.15rem; height: 1.15rem; margin: 0;
 .facts dt { font-size: .8rem; color: var(--text-secondary); }
 .facts dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
 
+/* ---- a Raspberry Pi in detail ---- */
+.stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 135px), 1fr)); gap: 1rem 1.25rem; margin: .75rem 0 1rem; }
+.stats dt { font-size: .8rem; color: var(--text-secondary); }
+.stats dd { margin: 0; overflow-wrap: anywhere; }
+.stats dt + dd { font-size: 1.35rem; line-height: 1.35; font-weight: 600; }
+.stats + .facts { padding-top: 1rem; border-top: 1px solid var(--border); }
+.programs { list-style: none; margin: 0; padding: 0; }
+.programs li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .1rem 1.5rem; padding: .6rem 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.programs li:first-child { border-top: 0; padding-top: 0; }
+.programs li:last-child { padding-bottom: 0; }
+.programs li > div { flex: 1 1 18rem; min-width: 0; }
+.charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+@media (max-width: 900px) { .charts { grid-template-columns: minmax(0, 1fr); } }
+.over-time { justify-content: space-between; align-items: center; gap: .6rem 1rem; margin-top: .5rem; }
+.over-time h2 { margin: 0; font-size: 1.1rem; }
+.connection-bars { position: relative; margin: .25rem 0 1rem; }
+.bars { display: flex; align-items: flex-end; gap: 2px; height: 36px; }
+.bars > span { flex: 1; min-width: 0; border-radius: 2px 2px 0 0; }
+.bars > .read { outline: 2px solid var(--text-primary); outline-offset: 0; }
+:is(.bars, .bar-legend) .online { height: 100%; background: var(--good); }
+:is(.bars, .bar-legend) .offline { height: 62%; background: var(--warning); }
+:is(.bars, .bar-legend) .off { height: 34%; background: var(--critical); }
+:is(.bars, .bar-legend) .none { height: 10%; background: var(--border); }
+.bar-ends { display: flex; justify-content: space-between; margin-top: .25rem; }
+.bar-legend { display: flex; flex-wrap: wrap; gap: .3rem 1.1rem; margin-top: .5rem; }
+.bar-legend > span { display: inline-flex; align-items: flex-end; height: 1rem; line-height: 1rem; gap: .4rem; }
+.bar-legend .key { width: 8px; border-radius: 2px 2px 0 0; }
+@media (max-width: 600px) { .bars { gap: 1px; } }
+.interruptions { list-style: none; margin: 0 0 .75rem; padding: 0; display: grid; gap: .7rem; }
+.interruptions li { padding-left: .8rem; border-left: 3px solid var(--border); overflow-wrap: anywhere; }
+
 .device-name { max-width: 24rem; font-weight: 600; }
 .device-name .small { font-weight: 400; }
 .feature-options { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: .6rem; }

@@ -138,12 +138,19 @@ def compared(indoors: Hours, outdoors: Hours, when: Callable[[float], str]) -> d
     return {
         "from": when(both[0][0]), "to": when(both[-1][0] + HOUR), "hours_compared": len(both),
         "indoor_average": inside, "outdoor_average": outside,
-        "indoor_divided_by_outdoor": {k: round(inside[k] / outside[k], 2) if inside[k] is not None and outside.get(k) else None for k in DUST},
+        "indoor_divided_by_outdoor": {k: _ratio([(i[k], o.get(k)) for _, i, o in both]) for k in DUST},
         "correlation_of_indoor_pm25_with_outdoor": {k: _correlation([(i["pm25"], o.get(k)) for _, i, o in both]) if enough else None for k in UNITS},
         "about_the_correlations": "from -1 to 1; near 0: no connection; null: no change or too few values" if enough
                                   else f"none: they need at least {MIN_HOURS} hours, so compare a longer period",
         "highest_indoor_hours": [{"hour": when(ts), "indoor": i, "outdoor": o} for ts, i, o in highest],
     }
+
+
+def _ratio(pairs: list[tuple]) -> float | None:
+    """Of the hours that have both. Not from the averages: those are rounded."""
+    known = [(a, b) for a, b in pairs if a is not None and b is not None]
+    outside = sum(b for _, b in known)
+    return round(sum(a for a, _ in known) / outside, 2) if outside else None
 
 
 def _correlation(pairs: list[tuple]) -> float | None:

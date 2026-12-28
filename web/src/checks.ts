@@ -23,7 +23,7 @@ export const PAGE: Record<FeatureName, Tab> = {
 };
 /** Often switched off on purpose, or not urgent. */
 const MINOR = ["ledstrip", "alarm_lights", "music", "update"];
-const HOT = 80, DISK_LOW = 10, WIFI_WEAK = -75;
+export const HOT = 80, DISK_LOW = 10, WIFI_WEAK = -75; // °C from which it runs slower, % free, dBm
 const NO_ANSWER = "No answer from the gateway yet";
 
 export const minutes = (from: number, to: number) => duration(Math.max(1, (to - from) / 60));
@@ -35,6 +35,7 @@ export function healthIssues({ name, health: h }: Device): string[] {
   if (h.temperature != null && h.temperature >= HOT) list.push(`${name} is too hot: ${h.temperature} °C`);
   if (h.undervoltage) list.push(`The power supply of ${name} is too weak`);
   if (h.disk_free_percent != null && h.disk_free_percent < DISK_LOW) list.push(`The disk of ${name} is almost full: ${h.disk_free_percent}% free`);
+  if (h.disk_read_only) list.push(`${name} can no longer write to its disk: the SD card is probably failing`);
   return list;
 }
 
@@ -143,6 +144,8 @@ function deviceChecks(d: Device, now: number, src: Source, add: Add) {
     const problem = d.problems.find((p) => p.part === f);
     if (program) {
       add({ ...at, id: `part-${d.name}-${f}`, name: partName(f), tab: "Devices", detail: `Not known, because of the ${partName(program.part).toLowerCase()}` }, [], "unknown");
+    } else if (d.off?.includes(f)) {
+      add({ ...at, id: `part-${d.name}-${f}`, name: partName(f), tab: "Devices", detail: "Switched off in the settings of the device" }, [], "off");
     } else if (f === "air") airChecks(d, src, add);
     else if (problem) problemCheck(d, problem, add);
     else add({ ...at, id: `part-${d.name}-${f}`, name: partName(f), tab: PAGE[f] ?? "Devices", detail: "Running" }, []);

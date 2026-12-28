@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AuthError, Session, call } from "./api";
 
 export { fixed, when } from "./kit/format";
 
-/** Fetch `path`, optionally re-fetching every `everyMs`. A rejected key logs out.
- * `stale` is true while the data shown still belongs to a previous `path`. */
+/** Fetch `path`, optionally re-fetching every `everyMs`. A rejected key logs out. `reload` fetches it now,
+ * and returns it. `stale` is true while the data shown still belongs to a previous `path`. */
 export function usePoll<T>(session: Session, path: string | null, everyMs: number, onAuthError: () => void) {
   const [state, setState] = useState<{ data: T | null; path: string | null }>({ data: null, path: null });
   const [error, setError] = useState<string | null>(null);
@@ -13,19 +13,21 @@ export function usePoll<T>(session: Session, path: string | null, everyMs: numbe
   authRef.current = onAuthError;
   const latest = useRef(0);
 
-  const load = useCallback(async () => {
-    if (!path) return;
+  const load = useCallback(async (): Promise<T | null> => {
+    if (!path) return null;
     const id = ++latest.current;
     setLoading(true);
     try {
       const data = await call<T>(session, path);
-      if (id !== latest.current) return; // a newer request (another path) is on its way
+      if (id !== latest.current) return data; // a newer request (another path) is on its way
       setState({ data, path });
       setError(null);
+      return data;
     } catch (e) {
-      if (id !== latest.current) return;
+      if (id !== latest.current) return null;
       if (e instanceof AuthError) authRef.current();
       else setError((e as Error).message);
+      return null;
     } finally {
       if (id === latest.current) setLoading(false);
     }
@@ -42,6 +44,11 @@ export function usePoll<T>(session: Session, path: string | null, everyMs: numbe
   return { data, error, loading, stale: data !== null && state.path !== path, reload: load };
 }
 export type Poll<T> = ReturnType<typeof usePoll<T>>;
+
+/** Whether the page is in sight. In a tab behind others there is no need to ask a device again and again. */
+export const useVisible = () => useSyncExternalStore(
+  (changed) => { document.addEventListener("visibilitychange", changed); return () => document.removeEventListener("visibilitychange", changed); },
+  () => document.visibilityState === "visible");
 
 export function ago(iso: string): string {
   const s = Math.round((Date.now() - new Date(iso).getTime()) / 1000);

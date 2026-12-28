@@ -137,7 +137,7 @@ function Levels({ now }: { now: MicState }) {
           const bad = now.dead_mics?.includes(i) ? "no sound" : now.clipping_mics?.includes(i) ? "too loud" : null;
           return (
             <div className="bar-row" role="row" key={i}>
-              <span role="cell">Mic {i}{bad && <span className="badge warning">{bad}</span>}</span>
+              <span role="cell">Mic {i + 1}{bad && <span className="badge warning">{bad}</span>}</span>
               <span className="bar-track" role="cell">
                 <span className="bar" style={{ width: `${Math.min(100, Math.max(0, (1 - v / QUIETEST) * 100))}%` }} />
               </span>

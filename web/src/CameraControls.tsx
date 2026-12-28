@@ -22,7 +22,7 @@ export type PiControls = {
 };
 
 /** The Pi's settings. A change shows at once and is saved a moment later; one that is refused is undone. */
-export function usePiSettings({ session, onAuthError }: Access, view: SentinelSettings | null, reload: () => Promise<void>): PiControls {
+export function usePiSettings({ session, onAuthError }: Access, view: SentinelSettings | null, reload: () => Promise<unknown>): PiControls {
   const [draft, setDraft] = useState<Partial<PiSettings>>({});
   const [state, setState] = useState<PiControls["state"]>("idle");
   const [error, setError] = useState<string | null>(null);

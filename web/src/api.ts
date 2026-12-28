@@ -62,11 +62,19 @@ export type NetEvent = { network_id: string; ts: number; severity: Severity; kin
 export type PiAgent = {
   agent: string; state: string; updated?: string; last_error?: string | null; detail?: string | null;
   hardware?: { model?: string; id?: string; address?: string; pixels?: [number, number]; photo?: [number, number]; port?: string; usb?: string; usb_name?: string };
+  version?: ScriptVersion | null; // of its own scripts
   [key: string]: unknown;
 };
+/** The last change of a program, or of the scripts of a part of it, and when that was made. */
+export type ScriptVersion = { commit: string; at: number };
+/** A Raspberry Pi at the moment of its last report. What it cannot read is null; an older program sends less. */
 export type PiHealth = {
   boot: number | null; temperature: number | null; undervoltage: boolean | null; disk_free_percent: number | null;
   wifi_dbm: number | null; memory_percent?: number | null; model?: string | null; hostname?: string | null; ip?: string | null;
+  undervoltage_now?: boolean | null; slowed?: boolean | null; slowed_now?: boolean | null; cpu_percent?: number | null; cpu_mhz?: number | null;
+  cpu_max_mhz?: number | null; cores?: number | null; load?: number[] | null; memory_mb?: number | null; swap_percent?: number | null;
+  disk_gb?: number | null; disk_read_only?: boolean | null; written_gb?: number | null; clock_synced?: boolean | null;
+  os?: string | null; kernel?: string | null; bits?: number | null; python?: string | null;
 };
 /** A device was silent or, with `parts`, on but those did not work (and why). */
 export type Outage = {
@@ -177,6 +185,7 @@ export type Device = {
   reported: number | null; // its last report; `ts` also counts the pictures that its sentinel sends
   clock: number | null; // when its sentinel last reported, by the Pi's own clock
   online: boolean; problems: Problem[];
+  off?: FeatureName[]; // switched off in the device's own settings, so not missing; undefined: an older gateway
   refused: number | null; // when it last tried with a wrong key
   selected: boolean; // it is the gateway's AIR_DEVICE_ID
   retired: boolean; // not on the list, and silent for long: renamed or put away
@@ -184,6 +193,23 @@ export type Device = {
   collection?: { publish_seconds: number; working_period_min: number } | null;
   strip?: { name: string; seen: string; away: boolean };
   identities?: Partial<Record<FeatureName, Identity>>; // what the user entered
+  versions?: Partial<Record<Software, ScriptVersion>>;
+};
+/** When a Pi was not connected: `state` says why, `to` is null while it goes on, `times` how often it was lost in that time. */
+export type Interruption = {
+  from: number; to: number | null; minutes: number; times: number; state: "internet" | "home" | "connection" | "off" | "stopped" | "silent";
+};
+type Average = { avg: number; min: number; max: number } | null;
+/** How a Pi did over time: GET /v1/admin/devices/<name>/health. `recorded_since`: before that there is only what the gateway noticed. */
+export type HealthHistory = {
+  hours: number; since: number; until: number; recorded_since: number | null;
+  summary: Record<"temperature" | "cpu" | "memory" | "wifi_dbm" | "disk_free", Average>;
+  points: { ts: number; temperature: number | null; temperature_max: number | null; cpu: number | null; cpu_max: number | null; memory: number | null; wifi_dbm: number | null }[];
+  connection: {
+    times: number; offline_minutes: number; off_minutes: number; restarts: number | null; online_percent: number | null;
+    bars: { ts: number; online: number; offline: number; off: number }[]; interruptions: Interruption[];
+  };
+  weak_power_minutes: number | null; slowed_minutes: number | null;
 };
 /** Which sensor it is. */
 export type Identity = { id?: string; brand?: string; model?: string };

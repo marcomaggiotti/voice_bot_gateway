@@ -8,9 +8,10 @@ import Connection from "./Connection";
 import { AddDevice, DeviceOptions } from "./DeviceForm";
 import { DeviceTabs, OwnAddresses, OwnPageView, useOwnPages } from "./DevicePages";
 import { Faq, NAMES, SetupCards, WhyNot, needsProgram } from "./DeviceSetup";
-import { ago, duration } from "./hooks";
+import { ago } from "./hooks";
 import Icon from "./Icon";
 import Outages from "./Outages";
+import { PiFacts, PiHistory, PiNow, Version } from "./PiDetails";
 import { FEATURES, FeatureName, NEW_DEVICE, partName } from "./sensors";
 
 const isoOf = (ts: number) => new Date(ts * 1000).toISOString();
@@ -80,8 +81,8 @@ function NameCheck({ data }: { data: DeviceList }) {
 }
 
 /** One device: how it is doing, what to do for it and its options; or a page that it describes itself. */
-function Chosen({ device: d, page, reload, ...access }: Access & { device: Device; page: string | null; reload: () => Promise<void> }) {
-  const own = useOwnPages(access, d);
+function Chosen({ device: d, page, reload, ...access }: Access & { device: Device; page: string | null; reload: () => Promise<unknown> }) {
+  const own = useOwnPages(access, d, page);
   return (
     <>
       <DeviceTabs device={d} own={own.pages} current={page} />
@@ -90,11 +91,14 @@ function Chosen({ device: d, page, reload, ...access }: Access & { device: Devic
   );
 }
 
-function About({ device, reload, addresses, ...access }: Access & { device: Device; reload: () => Promise<void>; addresses: string[] }) {
+function About({ device, reload, addresses, ...access }: Access & { device: Device; reload: () => Promise<unknown>; addresses: string[] }) {
   return (
     <>
       {device.ts && <Connection {...access} device={device} reload={reload} />}
       <Status device={device} addresses={addresses} />
+      <Programs device={device} />
+      {device.health && <PiHistory {...access} device={device} />}
+      <PiFacts health={device.health} />
       <SetupCards {...access} device={device} />
       <DeviceOptions {...access} device={device} reload={reload} />
     </>
@@ -108,15 +112,8 @@ function Status({ device: d, addresses }: { device: Device; addresses: string[] 
   const limits = d.settings;
   const facts: [string, ReactNode][] = [
     ["Last report", d.reported ? ago(isoOf(d.reported)) : null],
-    ["On for", d.online && h?.boot ? duration((Date.now() / 1000 - h.boot) / 60) : null],
-    ["Temperature of the Pi", h?.temperature != null ? `${h.temperature} °C${h.temperature >= 80 ? ", too hot" : ""}` : null],
-    ["Power supply", h?.undervoltage == null ? null : h.undervoltage ? "too weak since the last start" : "fine"],
-    ["Disk", h?.disk_free_percent != null ? `${h.disk_free_percent}% free` : null],
-    ["Memory", h?.memory_percent != null ? `${h.memory_percent}% in use` : null],
-    ["Wi-Fi", h?.wifi_dbm != null ? `${h.wifi_dbm} dBm, ${h.wifi_dbm < -75 ? "weak" : "good"}` : null],
     ["Address at home", h?.ip ? `${h.ip}${h.hostname ? ` (${h.hostname})` : ""}` : h?.hostname ?? null],
     ["Its own page, at home", addresses.length ? <OwnAddresses addresses={addresses} /> : null],
-    ["Board", h?.model ?? null],
     ["Readings waiting to upload", waiting == null ? null : waiting ? String(waiting) : "none"],
     ["Air alarm at", limits && d.features.includes("air") ? `PM2.5 ${limits.pm25_alarm ?? "off"} · PM10 ${limits.pm10_alarm ?? "off"} µg/m³` : null],
     ["Movement alerts", !limits || !d.features.includes("camera") ? null : !limits.armed ? "off"
@@ -146,21 +143,32 @@ function Status({ device: d, addresses }: { device: Device; addresses: string[] 
       )}
       {!d.refused && <WhyNot device={d} />}
       {starting.map((p) => <p key={p.part} className="muted small">{partName(p.part)}: {p.text}.</p>)}
+      <PiNow device={d} />
       {known.length > 0 && <dl className="facts">{known.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>}
-      {d.agents.some((a) => a.state !== "off") && (
-        <>
-          <h3>Programs</h3>
-          <ul className="agents">
-            {d.agents.filter((a) => a.state !== "off").map((a) => (
-              <li key={a.agent}>
-                <strong>{AGENT_NAMES[a.agent] ?? partName(a.agent)}</strong>
-                <span className={`badge sev ${(d.online && STATE_CLS[a.state]) || "info"}`}>{a.state}</span>
-                <span className="muted small">{agentDetail(a, d.features)}</span>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
+    </section>
+  );
+}
+
+/** What runs on it, and which version of each script is installed. */
+function Programs({ device: d }: { device: Device }) {
+  const agents = d.agents.filter((a) => a.state !== "off");
+  const whole = d.software.flatMap((s) => (d.versions?.[s] ? [{ name: sentence(NAMES[s]), version: d.versions[s] }] : []));
+  if (!agents.length) return null;
+  return (
+    <section className="card">
+      <h2>Programs {whole.map((w) => <span key={w.name} className="muted small">{w.name}: version of <Version of={w.version} /></span>)}</h2>
+      <ul className="programs">
+        {agents.map((a) => (
+          <li key={a.agent}>
+            <div>
+              <strong>{AGENT_NAMES[a.agent] ?? partName(a.agent)}</strong> <span className={`badge sev ${(d.online && STATE_CLS[a.state]) || "info"}`}>{a.state}</span>
+              <div className="muted small">{agentDetail(a, d.features)}</div>
+            </div>
+            {a.version && <span className="small">Version of <Version of={a.version} /></span>}
+          </li>
+        ))}
+      </ul>
+      {!whole.length && !agents.some((a) => a.version) && <p className="muted small">It does not say yet which version it has: that comes with its next update.</p>}
     </section>
   );
 }

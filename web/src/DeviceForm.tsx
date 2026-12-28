@@ -10,7 +10,7 @@ import { FEATURES, FEATURE_NAMES, FeatureName } from "./sensors";
 
 const PATH = "/v1/admin/devices";
 const NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
-type Reload = { reload: () => Promise<void> };
+type Reload = { reload: () => Promise<unknown> };
 
 /** Sends a change; one at a time, and says why it failed. */
 export function useSave({ onAuthError }: Access) {
@@ -216,7 +216,7 @@ function Sure({ feature: f, last, busy, onRemove, onKeep }: { feature: FeatureNa
 }
 // The voice assistant's parts are not switched from here.
 const REMOVES: Partial<Record<FeatureName, string>> = {
-  ledstrip: "It is no longer shown or checked here. If the voice assistant uses a strip, switch that off on the Pi's own Lights page.",
+  ledstrip: "It is no longer shown or checked here. If the voice assistant should stop looking for a strip, switch that off too: Agents, LED strip.",
   microphones: "They are no longer shown or checked here. The voice assistant itself goes on.",
 };
 
