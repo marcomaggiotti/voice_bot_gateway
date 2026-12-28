@@ -30,7 +30,8 @@ export type Tile = { label: string; value?: Part; unit?: string; digits?: number
 /** `of`: not a line of its own, but said next to that line's value (its peak, for instance). */
 export type Series = { name: string; short?: string; of?: number };
 export type Mark = { value: number; label: string };
-export type Row = { title: string; tone?: Tone; badge?: Part; text?: string; notes?: Part[]; time?: number; image?: string; href?: string };
+/** `card`: opens with a click. */
+export type Row = { title: string; tone?: Tone; badge?: Part; text?: string; notes?: Part[]; time?: number; image?: string; href?: string; card?: Card };
 export type Shot = { image?: string; href?: string; title: Part; parts?: Part[] };
 
 export type Card = Common & (

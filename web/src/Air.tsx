@@ -338,7 +338,7 @@ function every(seconds: number) {
 export const STATE_CLS: Record<string, string> = { running: "good", error: "critical", stopped: "medium", starting: "medium", off: "info" };
 export const AGENT_NAMES: Record<string, string> = {
   air: "Air quality (SDS011)", camera: "Camera", temperature: "Temperature", net: "Network sentinel",
-  alerts: "Alerts (Telegram, gateway)",
+  alerts: "Alerts (Telegram, gateway)", pi: "This Raspberry Pi",
 };
 
 /** `features`: those of its device. */
@@ -371,6 +371,7 @@ export function agentDetail(a: PiAgent, features?: FeatureName[]): string {
     if (a.collector) bits.push(`${a.collector} monitor`);
     if (a.devices != null) bits.push(`${a.devices} devices`);
   }
+  if (a.agent === "pi") bits.push("records its temperature, processor, memory and connection");
   if (a.detail) bits.push(a.detail);
   if (a.state === "error" && a.last_error) bits.push(String(a.last_error));
   return bits.join(" · ");

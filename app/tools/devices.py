@@ -333,6 +333,7 @@ class Devices:
             "added": entry and entry["added"], "added_by": entry and entry["by"],
             "problems": problems(features, reports, now, self.uploads_now(name)) if online else [],
             "applied": sentinel.get("features"),  # None: a sentinel too old to switch its options
+            "versions": {s: r["version"] for s, r in reports.items() if r.get("version")},
             "refused": int(refused) if now - refused < REFUSED_SECONDS else None,
         }
         if sentinel:

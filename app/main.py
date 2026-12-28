@@ -35,12 +35,18 @@ Dashboard endpoints (X-API-Key: ADMIN_API_KEY)
   PUT/DELETE /v1/admin/devices/{name}   change its options, or whether it is watched; remove it
   PUT  /v1/admin/devices/{name}/sensors/{option}   {"id", "brand", "model"} what the user calls a sensor of it
   POST /v1/admin/devices/{name}/check    asks it to report now
-  GET  /v1/admin/devices/{name}/view     the pages that it describes itself (app/devicekit)
+  GET  /v1/admin/devices/{name}/view     the pages that it describes itself (app/devicekit); ?fresh=true asks it
+                                 for a new copy, if it is connected
+  POST /v1/admin/devices/{name}/changes  {"method", "path", "body"} a setting or a button on one of these pages:
+                                 the device does it, or says why not (app/tools/device_link.py)
+  GET  /v1/admin/devices/{name}/health?hours=    how its Raspberry Pi did: temperature, processor, memory, Wi-Fi,
+                                 and when it was not connected (app/tools/pi_health.py)
   GET  /v1/admin/devices/{name}/setup    the steps that set it up, for each of its programs
   GET  /v1/admin/devices/outages when devices were offline or a part of them did not work, and
                                  whether Telegram is set up; POST .../outages/test sends a message
   PUT  /v1/devices/{name}/status a Pi reports how it is doing
   PUT  /v1/devices/{name}/microphones  and what its microphones do: loudness, commands, alerts
+  PUT  /v1/devices/{name}/changes?wait=  asks what the dashboard wants of it (long polling), and says what came of it
   GET  /v1/admin/microphones?device=&hours=&tz=  their state, activity and statistics
   GET  /v1/admin/temperature?device=&hours=  the readings of a sentinel's temperature sensor
 Everything below about a sentinel, /v1/air included, takes ?device=<name>; without it, it is
@@ -119,7 +125,7 @@ from app.config import Settings, get_settings
 from app.memory import ConversationMemory
 from app.runtime import RuntimeSettings
 from app.tools import (
-    air, alarm_lights, alert_details, alerts, device_setup, devices, knowledge, live, microphones, music, outdoors, pi_watch, registry, sentinel, temperature, transit,
+    air, alarm_lights, alert_details, alerts, device_link, device_setup, devices, knowledge, live, microphones, music, outdoors, pi_health, pi_watch, registry, sentinel, temperature, transit,
 )
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -148,11 +154,13 @@ async def lifespan(app: FastAPI):
     app.state.live = live.LiveFrames()
     app.state.microphones = microphones.Microphones()
     app.state.temperatures = temperature.Temperatures()
+    app.state.pi_health = pi_health.PiHealth()
     app.state.media = None
     app.state.music = music.NowPlaying()
     app.state.music_styles = music.Classifier()
     lights = app.state.alarm_lights = alarm_lights.AlarmLights()
     home = app.state.devices = devices.Devices(lambda: lights.strips)
+    app.state.device_link = device_link.DeviceLink()
     app.state.alerts = alerts.Alerts()
     _make_home_agents(app)
     app.state.lights_settings = dict(alarm_lights.DEFAULTS)  # the last ones read
@@ -499,17 +507,68 @@ async def knowledge_entry(
 # ---------------------------------------------------------------- devices
 
 
+Word = Annotated[str | None, Field(max_length=100)]
+BootId = Annotated[str | None, Field(pattern=r"^[0-9a-f]{1,8}$")]
+
+
 class DeviceHealth(BaseModel):
-    model_config = ConfigDict(extra="ignore")
+    """A Raspberry Pi at this moment: Watch.look() in app/devicekit/pi.py."""
+    model_config = ConfigDict(extra="ignore", allow_inf_nan=False)
     boot: float | None = None
+    boot_id: BootId = None
     temperature: float | None = None
-    undervoltage: bool | None = None
-    disk_free_percent: float | None = None
+    undervoltage: bool | None = Field(default=None, description="since the start; _now: at this moment")
+    undervoltage_now: bool | None = None
+    slowed: bool | None = Field(default=None, description="the processor ran slower, being too hot or short of power")
+    slowed_now: bool | None = None
+    cpu_percent: float | None = None
+    cpu_mhz: float | None = None
+    cpu_max_mhz: float | None = None
+    cores: int | None = None
+    load: list[float] | None = Field(default=None, max_length=3)
     memory_percent: float | None = None
+    memory_mb: float | None = None
+    swap_percent: float | None = None
+    disk_free_percent: float | None = None
+    disk_gb: float | None = None
+    disk_read_only: bool | None = None
+    written_gb: float | None = Field(default=None, description="to the disk, since the start")
     wifi_dbm: float | None = None
-    model: str | None = Field(default=None, max_length=100)
-    hostname: str | None = Field(default=None, max_length=100)
+    clock_synced: bool | None = None
+    model: Word = None
+    os: Word = None
+    kernel: Word = None
+    bits: int | None = None
+    python: Word = None
+    hostname: Word = None
     ip: str | None = Field(default=None, max_length=45)
+
+
+class PiPeriod(BaseModel):
+    """Five minutes of it: summary() there."""
+    model_config = ConfigDict(extra="ignore", allow_inf_nan=False)
+    ts: int = Field(ge=0, multiple_of=pi_health.PERIOD)
+    samples: int = Field(ge=1)
+    temperature: float | None = None
+    temperature_max: float | None = None
+    cpu: float | None = None
+    cpu_max: float | None = None
+    memory: float | None = None
+    disk_free: float | None = None
+    wifi_dbm: float | None = None
+    weak_power: float | None = None
+    slowed: float | None = None
+    offline: float | None = None
+    offline_home: float | None = None
+    lost: int | None = None
+    boot_id: BootId = None
+
+
+class ScriptVersion(BaseModel):
+    """The last change of a program, or of the scripts of one part of it."""
+    model_config = ConfigDict(extra="ignore")
+    commit: str = Field(pattern=r"^[0-9a-f]{4,40}$")
+    at: int = Field(ge=0, description="when it was made")
 
 
 class DevicePart(BaseModel):
@@ -518,6 +577,7 @@ class DevicePart(BaseModel):
     state: Literal["running", "starting", "error", "stopped"]
     last_error: str | None = Field(default=None, max_length=300, description="why it does not work")
     detail: str | None = Field(default=None, max_length=200, description="shown next to the state")
+    version: ScriptVersion | None = None
 
 
 class DeviceStatus(BaseModel):
@@ -525,6 +585,8 @@ class DeviceStatus(BaseModel):
     health: DeviceHealth
     agents: list[DevicePart] = Field(default=[], max_length=10)
     strip: str | None = Field(default=None, max_length=64, description="the name its LED strip checks in with")
+    version: ScriptVersion | None = None
+    history: list[PiPeriod] = Field(default=[], max_length=50, description="what the gateway does not have yet")
     view: Any = Field(default=None, description="now and then: a copy of its own pages, see app/tools/device_views.py")
 
 
@@ -547,12 +609,40 @@ Reporter = Depends(require_reporter_key)
 @app.put("/v1/devices/{name}/status", dependencies=[Reporter])
 async def report_device(request: Request, body: DeviceStatus, name: DeviceName) -> dict:
     """A Pi at home says how it is doing: that of the voice assistant does every minute, also when the
-    assistant itself does not run."""
+    assistant itself does not run. `history`: how many of the periods are stored now."""
+    state, s = request.app.state, request.app.state.settings
+    await state.devices.report(state.http, s, name, body.model_dump(exclude={"view", "history"}))
+    if body.view is not None:
+        await state.devices.views.keep(state.http, s, name, body.view)
+    if not body.history:
+        return {"ok": True}
+    stored = await state.pi_health.keep(state.http, s.for_device(name), [p.model_dump(exclude_none=True) for p in body.history]) if registry.cosmos_ready(s) else 0
+    return {"ok": True, "history": stored}
+
+
+class MadeChange(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: int
+    error: str | None = Field(default=None, max_length=1000, description="why it was not made")
+
+
+class DeviceAsks(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    done: MadeChange | None = Field(default=None, description="what came of the last change")
+    view: Any = Field(default=None, description="a copy of its own pages")
+
+
+@app.put("/v1/devices/{name}/changes", dependencies=[Reporter])
+async def changes_for_device(request: Request, body: DeviceAsks, name: DeviceName,
+                             wait: float = Query(0, ge=0, le=device_link.MAX_WAIT)) -> dict:
+    """What the dashboard wants of a device, which asks for it: app/tools/device_link.py."""
     state = request.app.state
-    await state.devices.report(state.http, state.settings, name, body.model_dump(exclude={"view"}))
     if body.view is not None:
         await state.devices.views.keep(state.http, state.settings, name, body.view)
-    return {"ok": True}
+        state.device_link.view_arrived(name)
+    if body.done:
+        state.device_link.done(name, body.done.id, body.done.error)
+    return await state.device_link.ask(name, wait, request.is_disconnected)
 
 
 @app.get("/v1/admin/devices", dependencies=[Admin])
@@ -622,15 +712,41 @@ async def check_device(request: Request, name: str = PathParam(max_length=100)) 
 
 
 @app.get("/v1/admin/devices/{name}/view", dependencies=[Admin])
-async def device_view(request: Request, name: str = PathParam(max_length=100)) -> dict:
-    """The pages that the device describes itself, as it sent them last."""
+async def device_view(request: Request, name: str = PathParam(max_length=100), fresh: bool = False) -> dict:
+    """The pages that the device describes itself, as it sent them last. `connected`: it would make a change
+    now; that goes for those of the voice assistant."""
     state = request.app.state
     if not devices.valid_name(name):
         raise HTTPException(422, "not a device name")
+    if fresh:
+        await state.device_link.fresh_view(name)
     try:
-        return {"views": await state.devices.views.of(state.http, state.settings, name)}
+        views = await state.devices.views.of(state.http, state.settings, name)
     except httpx.HTTPError as exc:
         raise _cosmos_error(exc) from exc
+    return {"views": views, "connected": state.device_link.connected(name)}
+
+
+class DeviceChangeAsked(BaseModel):
+    """What the page of a device would send to the device itself (app/devicekit)."""
+    model_config = ConfigDict(extra="forbid")
+    method: Literal["POST", "PUT", "DELETE"]
+    path: str = Field(max_length=200, pattern=r"^/[^/]")
+    body: dict[str, str | int | float | bool | None] | None = Field(default=None, max_length=20)
+
+
+@app.post("/v1/admin/devices/{name}/changes", dependencies=[Admin])
+async def change_on_device(request: Request, body: DeviceChangeAsked, name: DeviceName) -> dict:
+    """Answers once the device has made the change. The device decides: it does only what its pages offer."""
+    try:
+        await request.app.state.device_link.change(name, body.method, body.path, body.body)
+    except device_link.NotConnected:
+        raise HTTPException(409, f"{name} is not connected right now, so nothing was changed.") from None
+    except device_link.Declined as exc:
+        raise HTTPException(409, str(exc)) from None
+    except device_link.NoAnswer:
+        raise HTTPException(504, f"{name} got this, but has not said yet what came of it. Look again in a moment.") from None
+    return {"done": True}
 
 
 @app.get("/v1/admin/devices/{name}/setup", dependencies=[Admin])
@@ -1050,6 +1166,16 @@ async def _history(request: Request, s, source, hours: int) -> dict:
         return await source.view(request.app.state.http, s, hours)
     except httpx.HTTPError as exc:
         raise _cosmos_error(exc) from exc
+
+
+# ---------------------------------------------------------------- the Raspberry Pis themselves
+
+
+@app.get("/v1/admin/devices/{name}/health", dependencies=[Admin])
+async def device_health(request: Request, name: str = PathParam(max_length=100), hours: LastHours = 24) -> dict:
+    if not devices.valid_name(name):
+        raise HTTPException(422, "not a device name")
+    return await _history(request, request.app.state.settings.for_device(name), request.app.state.pi_health, hours)
 
 
 # ---------------------------------------------------------------- air quality

@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from app import devicekit as kit
-from app.devicekit import card, clean, menu, page, snapshot
+from app.devicekit import card, clean, menu, page, permitted, snapshot
 
 SOURCE = Path(__file__).parent.parent / "web" / "src" / "kit"
 
@@ -58,6 +58,15 @@ def test_the_agents_with_a_problem_come_first():
     assert made["items"][0]["text"] == "no camera" and made["items"][2]["notes"] == ["Jazz", {"text": "updated", "ago": 1766000100}]
 
 
+def test_an_item_can_open():
+    made = kit.agents([{"name": "Radio", "state": "running", "card": card("facts", text="Plays music.", items=[{"label": "Station", "value": "Jazz"}])}])
+    assert made["items"][0]["card"] == {"kind": "facts", "text": "Plays music.", "items": [{"label": "Station", "value": "Jazz"}]}
+    with pytest.raises(kit.Unfit, match=re.escape("items[0].card can't be another list")):
+        card("rows", items=[{"title": "Radio", "card": card("rows", items=[])}])
+    with pytest.raises(kit.Unfit, match=re.escape("items[0].card has no 'valeu'")):
+        card("rows", items=[{"title": "Radio", "card": {"kind": "card", "valeu": 1}}])
+
+
 # ---------------------------------------------------------------- the copy for the gateway
 
 
@@ -86,6 +95,81 @@ def test_only_what_is_marked_leaves_the_device():
              "items": [{"label": "Every", "value": "12 hours"}, {"label": "On", "value": "On"}, {"label": "Mode", "value": "Automatic"}, {"label": "Limit", "value": "none"}]},
             {"kind": "rows", "title": "Visits", "items": [{"title": "Cat", "notes": [{"text": "photo"}]}]}]}]}
     assert clean(view) == view
+
+
+VOLUME = {"name": "volume", "label": "Volume", "type": "number", "value": 40, "min": 0, "max": 100, "away": True}
+STATION = {"name": "station", "label": "Station", "type": "select", "value": "jazz", "options": [{"value": "jazz", "label": "Jazz"}, {"value": 1, "label": "One"}]}
+
+
+def radio(**parts):
+    """The programs of a device; its radio can be opened."""
+    inside = dict({"items": [{"label": "Plays", "value": "Jazz"}], "share": True, "save": {"path": "/api/radio"}, "stamp": 7,
+                   "fields": [VOLUME, STATION], "actions": [{"label": "Restart", "path": "/api/restart", "away": True}, {"label": "Reset", "path": "/api/reset"}]}, **parts)
+    return kit.agents([{"name": "Radio", "state": "running", "card": card("facts", **inside)}], share=True)
+
+
+def test_what_is_marked_works_from_the_gateway_too():
+    view = snapshot(MENU, soil(radio()))
+    away = {k: v for k, v in VOLUME.items() if k != "away"}
+    assert view["pages"][0]["cards"][0]["items"] == [{"title": "Radio", "tone": "good", "badge": "Running", "notes": [], "card": {
+        "kind": "facts", "items": [{"label": "Plays", "value": "Jazz"}, {"label": "Station", "value": "Jazz"}],
+        "save": {"path": "/api/radio"}, "stamp": 7, "fields": [away], "actions": [{"label": "Restart", "path": "/api/restart"}]}}]
+    assert clean(view) == view
+    nothing_to_press = snapshot(MENU, soil(radio(fields=[STATION], actions=[])))["pages"][0]["cards"][0]["items"][0]["card"]
+    assert set(nothing_to_press) == {"kind", "items"}
+    assert "card" not in snapshot(MENU, soil(radio(share=False)))["pages"][0]["cards"][0]["items"][0]
+
+
+def asks(path, body=None, method="PUT", cards=None):
+    return permitted(MENU, soil(*(cards or [radio()])), {"id": 1, "method": method, "path": path, "body": body})
+
+
+def test_a_device_does_what_one_of_its_pages_offers():
+    assert asks("/api/radio", {"volume": 55}) == ("PUT", "/api/radio", {"volume": 55})
+    assert asks("/api/restart", method="POST") == ("POST", "/api/restart", None)
+    now = card("card", "Water", share=True, actions=[{"label": "Now", "path": "/api/water", "method": "PUT", "body": {"seconds": 10}, "away": True}],
+               fields=[dict(VOLUME, name="limit", empty="none", save={"path": "/api/limit", "method": "POST"})])
+    assert asks("/api/water", {"seconds": 10}, cards=[now]) == ("PUT", "/api/water", {"seconds": 10})
+    assert asks("/api/limit", {"limit": None}, "POST", cards=[now]) == ("POST", "/api/limit", {"limit": None})
+
+
+@pytest.mark.parametrize("path, body, method, why", [
+    ("/api/radio", {"volume": 101}, "PUT", "Volume must be a number from 0 to 100."),
+    ("/api/radio", {"volume": True}, "PUT", "Volume must be a number"), ("/api/radio", {"volume": "55"}, "PUT", "Volume must be a number"),
+    ("/api/radio", {"volume": None}, "PUT", "Volume must be a number"),
+    ("/api/radio", {"volume": 5, "station": "jazz"}, "PUT", "does not offer that"), ("/api/radio", {"station": "jazz"}, "PUT", "does not offer that"),
+    ("/api/radio", {"volume": 5}, "DELETE", "does not offer that"), ("/api/radio", [], "PUT", "does not offer that"), ("/api/radio", None, "PUT", "does not offer that"),
+    ("/api/reset", None, "POST", "does not offer that"), ("/api/restart", {"now": True}, "POST", "does not offer that"),
+    ("/api/other", {"volume": 5}, "PUT", "does not offer that"), (None, None, None, "does not offer that")])
+def test_anything_else_is_refused(path, body, method, why):
+    with pytest.raises(kit.Unfit, match=re.escape(why)):
+        asks(path, body, method)
+
+
+def test_what_is_not_shared_or_not_possible_now_is_refused():
+    for cards in ([radio(share=False)], [dict(radio(), share=False)]):
+        with pytest.raises(kit.Unfit, match="does not offer that"):
+            asks("/api/radio", {"volume": 5}, cards=cards)
+    off = radio(actions=[{"label": "Restart", "path": "/api/restart", "away": True, "off": True}])
+    with pytest.raises(kit.Unfit, match="“Restart” is not possible right now"):
+        asks("/api/restart", method="POST", cards=[off])
+    for bad in (None, 5, [], "x"):
+        with pytest.raises(kit.Unfit):
+            permitted(MENU, soil(radio()), bad)
+
+
+@pytest.mark.parametrize("field, good, bad", [
+    ({"type": "switch", "value": True}, [True, False], [1, "on", None]),
+    (dict(STATION, away=True), ["jazz", 1], ["rock", True, 1.0, None, ["jazz"]]),
+    ({"type": "text", "value": "a"}, ["b", "x" * 500], ["", "  ", 5, "x" * 501]),
+    ({"type": "number", "value": 1, "empty": "off"}, [None, -7.5], ["7", True])])
+def test_the_values_that_fit_a_setting(field, good, bad):
+    cards = [card("card", share=True, save={"path": "/api/x"}, fields=[dict({"name": "it", "label": "It", "away": True}, **{**field, "name": "it"})])]
+    for value in good:
+        assert asks("/api/x", {"it": value}, cards=cards)[2] == {"it": value}
+    for value in bad:
+        with pytest.raises(kit.Unfit, match="must be"):
+            asks("/api/x", {"it": value}, cards=cards)
 
 
 def test_a_long_chart_is_thinned_and_keeps_its_peaks():
@@ -169,6 +253,6 @@ def test_the_page_knows_every_name_that_a_device_can_use():
                 yield from names(part)
 
     known = {n for shape in (kit.COMMON, *kit.KINDS.values(), kit.CONTROL, kit.ENTRY, kit.MENU) for n in names(shape)}
-    assert known - {"share"} == {n for n in known if re.search(rf"\b{n}\??:", types)}
+    assert known - {"share", "away"} == {n for n in known if re.search(rf"\b{n}\??:", types)}
     assert set(kit.KINDS) == set(re.findall(r'\{ kind: "(\w+)"', types))
     assert set(kit.TONES) == set(re.findall(r'"(\w+)"', re.search(r"type Tone = (.*);", types).group(1)))

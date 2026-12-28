@@ -10,7 +10,7 @@ import { FEATURES, FEATURE_NAMES, FeatureName } from "./sensors";
 
 const PATH = "/v1/admin/devices";
 const NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
-type Reload = { reload: () => Promise<void> };
+type Reload = { reload: () => Promise<unknown> };
 
 /** Sends a change; one at a time, and says why it failed. */
 export function useSave({ onAuthError }: Access) {

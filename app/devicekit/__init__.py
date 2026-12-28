@@ -24,8 +24,12 @@ a picture or a moment is a PART: {"text": "Report", "href": "/report"}, {"ago": 
 called by what they mean: TONES. `card`, `page` and `menu` refuse a name they do not know, so that a typing
 error shows in the device's tests and not as something missing on its page.
 
+An item of a "rows" card can have a card of its own, which opens with a click: `card=card("facts", ...)`.
+
 The gateway shows a copy of the pages and cards marked `share=True`, see snapshot(). Nothing else leaves
-the device, so mark only what may.
+the device, so mark only what may. In the copy settings are plain text and buttons are left out, but for those
+marked `away=True`: these work there too. The device then asks the gateway for changes, and permitted() says
+whether one of its own pages offers what came.
 """
 
 from __future__ import annotations
@@ -92,6 +96,9 @@ def _one_of(*known):
     return one_of
 
 
+INSIDE = object()  # a card in an item of another one, see _fit_inside
+
+
 def _link(value):
     """Another page, a file of the device or something on the web; nothing that runs in the browser."""
     if not isinstance(value, str) or not value.lower().startswith(("https://", "http://", "/", "#")) or value.startswith("//"):
@@ -108,10 +115,10 @@ REQUEST = {"path!": _link, "method": _one_of("POST", "PUT", "DELETE"), "done": L
 OPTIONS = [{"value!": SCALAR, "label!": SHORT}, 60]
 FIELD = {"name!": SHORT, "label!": SHORT, "type!": _one_of("switch", "choice", "select", "number", "text"), "value!": SCALAR,
          "options": OPTIONS, "min": _number, "max": _number, "step": _number, "unit": SHORT, "empty": SHORT, "hint": LONG,
-         "save": REQUEST}
+         "save": REQUEST, "away": _flag}
 COMMON = {
     "title": SHORT, "note": PART, "badge": PART, "text": LONG, "commands": [LONG, 10], "links": [PART, 10],
-    "actions": [dict(REQUEST, **{"label!": SHORT, "body": _json, "confirm": LONG, "main": _flag, "off": _flag}), 10],
+    "actions": [dict(REQUEST, **{"label!": SHORT, "body": _json, "confirm": LONG, "main": _flag, "off": _flag, "away": _flag}), 10],
     "fields": [FIELD, 30], "save": REQUEST,
     "stamp": SCALAR,  # changes when what an action with `wait` asked for is there
     "half": _flag,    # two next to each other where there is room
@@ -129,7 +136,7 @@ KINDS = {
     "table": {"columns!": [{"title!": SHORT, "number": _flag}, 12], "rows!": [[PART, 12], 1000]},
     "rows": {"first": _number,  # so many are in sight, the others behind "Show 12 more"
              "items!": [{"title!": LONG, "tone": _one_of(*TONES), "badge": PART, "text": LONG, "notes": [PART, 12],
-                         "time": _number, "image": _link, "href": _link}, 500]},
+                         "time": _number, "image": _link, "href": _link, "card": INSIDE}, 500]},
     "facts": {"items!": [{"label!": SHORT, "value!": PART}, 60]},
     "image": {"src!": _text(500), "alt!": LONG},  # src "" while there is none
     "gallery": {"items!": [{"image": _link, "href": _link, "title!": PART, "parts": [PART, 12]}, 200]},
@@ -148,6 +155,8 @@ def _fit(value, shape, strict, where):
         return _fit_list(value, shape[0], shape[1], strict, where)
     if isinstance(shape, tuple):
         return _fit_any(value, shape, strict, where)
+    if shape is INSIDE:
+        return _fit_inside(value, strict, where)
     try:
         return shape(value)
     except (TypeError, ValueError) as exc:
@@ -211,6 +220,13 @@ def _fit_card(value, strict, where):
     return dict(_fit({k: v for k, v in value.items() if k != "kind"}, dict(COMMON, **KINDS[kind]), strict, where), kind=kind)
 
 
+def _fit_inside(value, strict, where):
+    kind = value.get("kind") if isinstance(value, dict) else None
+    if kind == "rows":  # it could have cards itself, and so on
+        raise Unfit("%s can't be another list" % where)
+    return _fit_card(value, strict, where)
+
+
 # ---------------------------------------------------------------- what a device writes
 
 
@@ -235,7 +251,8 @@ STATES = {
 
 
 def agents(items, title="Agents", **parts):
-    """A card with the programs of a device: {"name", "state", "detail", "last_error", "updated"} each."""
+    """A card with the programs of a device: {"name", "state", "detail", "last_error", "updated"} each, and `card`
+    with what opens on a click."""
     order = list(STATES)
 
     def place(a):
@@ -245,7 +262,8 @@ def agents(items, title="Agents", **parts):
         tone, words = STATES.get(a.get("state"), STATES["unknown"])
         updated = a.get("updated")
         return {"title": a.get("name") or a.get("agent") or "?", "tone": tone, "badge": words, "text": a.get("last_error") or None,
-                "notes": [n for n in (a.get("detail"), {"text": "updated", "ago": updated} if updated else None) if n]}
+                "notes": [n for n in (a.get("detail"), {"text": "updated", "ago": updated} if updated else None) if n],
+                "card": a.get("card")}
 
     return card("rows", title, items=[row(a) for a in sorted(items, key=place)], **parts)
 
@@ -255,8 +273,8 @@ def agents(items, title="Agents", **parts):
 
 def snapshot(menu, page_of, **more):
     """What the gateway shows of this device: of the pages marked `share` the cards marked `share`, as they
-    are now. Buttons, pictures and links into the home stay here; settings become plain text. `page_of(id)`
-    returns a page."""
+    are now. Pictures and links into the home stay here, and so do buttons and settings that are not marked
+    `away`; such settings become plain text. `page_of(id)` returns a page."""
     pages = []
     for entry in menu["pages"]:
         cards = _shared_cards(entry, page_of) if entry.get("share") else []
@@ -276,17 +294,31 @@ def _shared_cards(entry, page_of):
 
 
 def _carried(c):
-    settings = [{"label": f["label"], "value": _in_words(f)} for f in c.get("fields", ())]
+    settings = [{"label": f["label"], "value": _in_words(f)} for f in c.get("fields", ()) if not f.get("away")]
+    usable = {key: [_unmarked(part) for part in c.get(key, ()) if part.get("away")] for key in ("fields", "actions")}
     if c["kind"] in ("card", "facts") and settings:
         c = dict(c, kind="facts", items=list(c.get("items", ())) + settings)
     if c["kind"] in ("image", "gallery"):
         return None
     if c["kind"] == "chart":
         c = dict(c, rows=_thinned(c["rows"], c["series"]))
-    c = {k: v for k, v in c.items() if k not in ("actions", "fields", "save", "stamp", "share")}
+    if c["kind"] == "rows":
+        c = dict(c, items=[_carried_item(item) for item in c["items"]])
+    left_out = ("share",) if any(usable.values()) else ("share", "save", "stamp")
+    c = dict({k: v for k, v in c.items() if k not in left_out + tuple(usable)}, **{k: v for k, v in usable.items() if v})
     if "links" in c:
         c["links"] = [part for part in c["links"] if isinstance(part, dict) and _outside(part.get("href"))]
     return _without_local(c)
+
+
+def _unmarked(part):
+    return {k: v for k, v in part.items() if k != "away"}
+
+
+def _carried_item(item):
+    inside = item.get("card")
+    carried = _carried(inside) if inside and inside.get("share") else None
+    return dict({k: v for k, v in item.items() if k != "card"}, **({"card": carried} if carried else {}))
 
 
 def _in_words(field):
@@ -361,6 +393,60 @@ def clean(view):
     if len(json.dumps(out)) > 2 * VIEW_BYTES:
         raise Unfit("the view is too long")
     return out
+
+
+# ---------------------------------------------------------------- what the gateway asks for
+
+
+def permitted(menu, page_of, asked):
+    """(method, path, body) of a request that came from the gateway, {"method", "path", "body"}, if one of the
+    shared cards offers just that, now, with `away`. Raises Unfit otherwise, with words for the user."""
+    asked = asked if isinstance(asked, dict) else {}
+    body = asked.get("body")
+    for c in _shared(menu, page_of):
+        for a in c.get("actions", ()):
+            if a.get("away") and _is(a, "POST", asked) and a.get("body") == body:
+                if a.get("off"):
+                    raise Unfit("“%s” is not possible right now." % a["label"])
+                return a.get("method", "POST"), a["path"], body
+        for f in c.get("fields", ()):
+            to = f.get("save") or c.get("save")
+            if f.get("away") and to and _is(to, "PUT", asked) and isinstance(body, dict) and list(body) == [f["name"]]:
+                return to.get("method", "PUT"), to["path"], {f["name"]: _chosen(f, body[f["name"]])}
+    raise Unfit("This device does not offer that, or no longer: open the page again.")
+
+
+def _shared(menu, page_of):
+    for entry in menu["pages"]:
+        for c in page_of(entry["id"])["cards"] if entry.get("share") else ():
+            if c.get("share"):
+                yield c
+                for item in c["items"] if c["kind"] == "rows" else ():
+                    if item.get("card", {}).get("share"):
+                        yield item["card"]
+
+
+def _is(request, usual, asked):
+    return request["path"] == asked.get("path") and request.get("method", usual) == asked.get("method", usual)
+
+
+def _chosen(field, value):
+    """The value, if it is one that the setting can have."""
+    label, kind = field["label"], field["type"]
+    if value is None and field.get("empty") is not None:
+        return None
+    if kind == "switch":
+        fits, needs = isinstance(value, bool), "on or off"
+    elif kind == "number":
+        low, high = field.get("min", -math.inf), field.get("max", math.inf)
+        fits, needs = not isinstance(value, bool) and isinstance(value, (int, float)) and low <= value <= high, "a number from %s to %s" % (low, high)
+    elif kind == "text":
+        fits, needs = isinstance(value, str) and 0 < len(value.strip()) <= 500, "a text"
+    else:
+        fits, needs = any(type(o["value"]) is type(value) and o["value"] == value for o in field.get("options", ())), "one of the choices"
+    if not fits:
+        raise Unfit("%s must be %s." % (label, needs))
+    return value
 
 
 # ---------------------------------------------------------------- the files of the page

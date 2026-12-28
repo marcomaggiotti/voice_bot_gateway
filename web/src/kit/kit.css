@@ -132,7 +132,8 @@ a.k-tile:hover { border-color: var(--k-accent); }
 .k-facts dd { margin: 0; font-weight: 600; font-size: .95rem; overflow-wrap: anywhere; }
 
 .k-rows { list-style: none; padding: 0; }
-.k-rows li { display: flex; align-items: flex-start; gap: .7rem; padding: .6rem 0; border-top: 1px solid var(--k-line); font-size: .92rem; }
+.k-rows li { padding: .6rem 0; border-top: 1px solid var(--k-line); font-size: .92rem; }
+.k-rows li:not(.k-opens), .k-opens summary { display: flex; align-items: flex-start; gap: .7rem; }
 .k-rows li:first-child { border-top: 0; padding-top: 0; }
 .k-rows li:last-child { padding-bottom: 0; }
 .k-rows .k-dot { margin-top: .45rem; }
@@ -140,6 +141,13 @@ a.k-tile:hover { border-color: var(--k-accent); }
 .k-row-text strong { font-weight: 600; }
 .k-row-end { flex: none; display: grid; justify-items: end; gap: .2rem; }
 .k-notes > span + span::before { content: " · "; }
+.k-opens summary { margin: -.35rem -.5rem; padding: .35rem .5rem; border-radius: 8px; cursor: pointer; list-style: none; }
+.k-opens summary::-webkit-details-marker { display: none; }
+.k-opens summary:hover { background: var(--k-field); }
+.k-opens summary::after { content: ""; flex: none; width: .5rem; height: .5rem; margin: .4rem .2rem 0 .1rem; border: solid var(--k-muted); border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform .15s; }
+.k-opens details[open] > summary::after { margin-top: .65rem; transform: rotate(225deg); }
+.k-inside { display: grid; gap: 1rem; margin: .75rem 0 .5rem; padding: 1rem 1.1rem; border: 1px solid var(--k-line); border-radius: 10px; }
+.k-inside > * { min-width: 0; margin: 0; }
 
 .k-table { overflow-x: auto; }
 .k-table.k-scroll { max-height: 320px; overflow: auto; margin-top: .5rem; }
@@ -210,4 +218,4 @@ a.k-tile:hover { border-color: var(--k-accent); }
 .k-tip-row { display: flex; align-items: center; gap: .4rem; }
 .k-tip-row strong { min-width: 3.2rem; }
 .k-tip-row .k-key { margin: 0; }
-@media (prefers-reduced-motion: reduce) { .k-side, .k-switch-track, .k-switch-track span { transition: none !important; } }
+@media (prefers-reduced-motion: reduce) { .k-side, .k-switch-track, .k-switch-track span, .k-opens summary::after { transition: none !important; } }
