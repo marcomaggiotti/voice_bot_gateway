@@ -57,6 +57,7 @@ about AIR_DEVICE_ID.
                                  alarm, air sensor): ?tag=, and the same as the next one. A
                                  movement also has signed links to its clip in the media storage
   GET  /v1/admin/sentinel/descriptions?ids=&ids=  what the detection program wrote about these photos
+  POST /v1/admin/photos/summary  {"start", "end", "tz", "device"}: what all descriptions of a period say together (app/photo_summary.py)
   GET  /v1/admin/air/peaks?over= the peaks of the /v1/air chart, each with the photos of that time (app/tools/air_peaks.py)
   GET  /v1/admin/sentinel/alerts         movement alerts, with signed photo URLs: ?hours=, or
                                          ?start=&end= (unix time); pages with &limit=&offset=
@@ -122,9 +123,10 @@ from app.agent_sources import DATA, SERVICES, SOURCES, Home
 from app.air_agents import AIR, WEATHER
 from app.alert_agent import ALERTS, AlertReports
 from app.home_agents import Refused, Team
-from app.langchain_agents import COMMON, Model, NotAvailable
+from app.langchain_agents import COMMON, Model, NotAvailable, Talk
 from app.config import Settings, get_settings
 from app.memory import ConversationMemory
+from app.photo_summary import MOST as MOST_PHOTOS, PhotoSummary, described, taken
 from app.runtime import RuntimeSettings
 from app.tools import (
     air, air_peaks, alarm_lights, alert_details, alerts, device_link, device_setup, devices, knowledge, live, microphones, music, outdoors, pi_health, pi_watch, registry, sentinel, temperature, transit,
@@ -936,10 +938,13 @@ async def microphones_view(
 async def _all_alerts(app: FastAPI, days: float) -> list[dict]:
     state = app.state
 
-    async def names() -> list[str]:
-        await state.devices.listing(state.http, state.settings)  # also learns of one that reported just now
-        return list({state.settings.air_device_id: None, **state.devices.registry.devices})
-    return await state.alerts.since(state.http, state.settings, names, days)
+    return await state.alerts.since(state.http, state.settings, lambda: _device_names(app), days)
+
+
+async def _device_names(app: FastAPI) -> list[str]:
+    state = app.state
+    await state.devices.listing(state.http, state.settings)  # also learns of one that reported just now
+    return list({state.settings.air_device_id: None, **state.devices.registry.devices})
 
 
 def _make_home_agents(app: FastAPI) -> None:
@@ -961,6 +966,7 @@ def _make_home_agents(app: FastAPI) -> None:
                 readings=air_readings, temperatures=state.temperatures, microphones=state.microphones, outdoors=state.outdoors)
     state.team = Team(state.home_model, home, [ALERTS, AIR, WEATHER])
     state.alert_reports = AlertReports(state.team)
+    state.photo_summary = PhotoSummary(state.home_model)
 
 
 def _zone(name: str) -> ZoneInfo:
@@ -1064,6 +1070,37 @@ async def ask_about_air(request: Request, body: AlertQuestion, s: OfDevice) -> d
     zone, device = _zone(body.tz), s.air_device_id
     return await _with_agent(request, "air", body.text, lambda: request.app.state.team.agents["air"].answer(
         f"dashboard/{device}", body.text, zone, about=f"(The sensor of the device {device}.) "))
+
+
+class SummaryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    start: int = Field(ge=0, description="unix time")
+    end: int = Field(le=4_000_000_000, description="unix time, not included")
+    tz: str = Field(default="UTC", max_length=60)
+    device: str | None = Field(default=None, max_length=100, description="only this camera")
+
+
+@app.post("/v1/admin/photos/summary", dependencies=[Admin])
+async def summary_of_photos(request: Request, body: SummaryRequest) -> dict:
+    """All descriptions of the photos of a period, and what they say together. Without any, OpenAI is not asked."""
+    state, zone = request.app.state, _zone(body.tz)
+    if not 0 < body.end - body.start <= 90 * 86400:
+        raise HTTPException(422, "the start must be before the end, and they can be 90 days apart")
+    if body.device and not devices.valid_name(body.device):
+        raise HTTPException(422, "not a device name")
+    media_store(request)
+
+    async def work() -> dict:
+        s = state.settings
+        names = [body.device] if body.device else await _device_names(request.app)
+        photos = await taken(state.http, s, names, body.start, body.end)
+        looked = [p for p in photos if ALERT_ID.match(p["alert_id"])][-MOST_PHOTOS:]
+        found, unreadable = await described(looked, lambda p: alert_details.part(_described(request, s.for_device(p["device"]), p["alert_id"])))
+        found = _with_photos(s, found)
+        summary = await state.photo_summary.summarise(Talk(zone), found) if found else None
+        return {"start": body.start, "end": body.end, "device": body.device, "pictures": len(photos), "looked": len(looked),
+                "unreadable": unreadable, "photos": found, "summary": summary}
+    return await _with_agent(request, "photos", "A summary of the photo descriptions", work)
 
 
 async def _with_agent(request: Request, agent: str, question: str, work):

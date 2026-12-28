@@ -37,7 +37,8 @@ What the code does not say. Setup and endpoints are in README.md.
   them. A source only reads, and never gives out photos, signed links or the network monitor's data.
 - **detect_image_engine_local** runs on the user's PC and stores `<alert id>.result.json` next to a photo in Azure. Its fields are
   `StoredResult` in its `detect_local/web.py`, ours `PhotoResult` in `app/tools/alert_details.py`. The gateway never writes that file, and
-  the agents do not get it: it says what goes on in the home.
+  the agents do not get it: it says what goes on in the home. Only the Summary page sends the descriptions to OpenAI, without the photos,
+  when the user presses its button (`app/photo_summary.py`). They are not logged, also not on the Activity page.
 - There can be several Pis with the same sensor. Every dashboard page about a sensor therefore gets the
   device picker (README, "Adding a page for a new sensor"), and nothing in the dashboard may depend on
   `AIR_DEVICE_ID`: it is only the default for calls that name no device.

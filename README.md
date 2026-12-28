@@ -61,6 +61,10 @@ pages open with it too if that device has their sensor. **All cameras** shows th
 - **Agents:** the [agents of the home](#changing-and-adding-agents): change their roles, add your own and choose what each can read.
 - **Temperature:** a sentinel's temperature sensor over 24 h, 7 or 30 days, with the lowest, highest
   and average value, and the humidity and air pressure if the sensor measures them.
+- **Summary:** what the cameras saw in a period that you choose (24 h, 7 or 30 days, or from one date and time to another, at most 90 days):
+  an AI reads all the descriptions of its photos and writes what they say together, the main moments with their photos, and what was unusual.
+  Below are all the descriptions it used. Photos that your detection program has not processed have none, and are left out. The
+  descriptions go to OpenAI, with their time and camera, only when you press the button; the photos do not. It looks at the newest 1500 photos at most.
 - **Alerts:** everything that raised an alert at home, from all devices in one list: movements with their
   photo, air alarms, trouble with an air sensor, devices that were offline or partly not working, and
   what the network monitor found (medium and above). A click on one opens its photo with
@@ -458,6 +462,7 @@ The `/v1/admin/*` endpoints used by the dashboard accept only `ADMIN_API_KEY`.
 | GET, POST | `/v1/admin/agents` | `{"title", "about", "role", "data": ["air"], "services": ["weather"], "asks": ["alerts"]}` | the agents of the home and what they can read; POST adds one (admin key) |
 | PUT, DELETE | `/v1/admin/agents/<key>` | as above, and `report` for `alerts` | changes one; DELETE removes it, or brings back the original of the three (admin key) |
 | POST | `/v1/admin/agents/<key>/ask` | `{"text": "..."}` | its `answer` and the `talk` (admin key) |
+| POST | `/v1/admin/photos/summary` | `{"start": 1798000000, "end": 1798086400, "tz": "Europe/Zurich", "device": null}` | all descriptions of the photos of a period (`photos`), and the `summary` that the AI wrote of them, or null without any. `device`: only that camera (admin key) |
 | GET | `/v1/admin/sentinel/descriptions?ids=<alert id>&ids=…` | none | what the detection program wrote about up to 60 photos: `{"text", "error"}`, or null for one without a description (admin key) |
 | GET | `/v1/admin/sentinel/pictures?hours=168` | none | all pictures of the camera, newest first, each with its `tag`: `movement`, `air` or `sensor` (`&tag=` for one of them), and the `counts` of each. A movement whose clip is in the media storage has a signed `clip_url` and `clip_download_url`. The rest as the next one (admin key) |
 | GET | `/v1/admin/sentinel/alerts?hours=168` | none | movement alerts, newest first, with signed `thumb_url` / `image_url`, and their `total`. `start`/`end` (unix time) instead of `hours`; `limit` and `offset` for pages (admin key) |

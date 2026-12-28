@@ -139,6 +139,12 @@ export type AlertReport = {
   headline: string; level: ReportLevel; summary: string; advice: string[]; at: number; stale: boolean; talk?: AgentMessage[];
   findings: { title: string; text: string; level: ReportLevel; alerts: HomeAlert[] }[];
 };
+export type DescribedPhoto = HomeAlert & { description: string };
+/** POST /v1/admin/photos/summary. `looked`: how many of the pictures, the newest, it looked for a description of. */
+export type PhotoSummary = {
+  start: number; end: number; device: string | null; pictures: number; looked: number; unreadable: number; photos: DescribedPhoto[];
+  summary: { headline: string; summary: string; moments: { title: string; text: string; photos: DescribedPhoto[] }[]; unusual: string[] } | null;
+};
 /** An agent of the home, as it is defined now. `needs`: sources that cannot be taken from it. */
 export type AgentFields = { title: string; about: string; role: string; report: string; data: string[]; services: string[]; asks: string[] };
 export type HomeAgent = AgentFields & { key: string; needs: string[]; original: boolean; changed: boolean };

@@ -23,6 +23,7 @@ import Sensors from "./Sensors";
 import Embeddings from "./Embeddings";
 import { Poll, usePoll } from "./hooks";
 import Shell from "./kit/Shell";
+import Summary from "./Summary";
 import { ALL_DEVICES, FEATURES, NEW_DEVICE, Sensor, preferred, remember, withSensor } from "./sensors";
 
 /** What it takes to ask the gateway something. */
@@ -40,6 +41,7 @@ type Page = { icon: IconName; view: View; sensor?: Sensor; all?: { name: string;
 const PAGES = {
   Overview: { icon: "overview", view: Overview },
   Alerts: { icon: "alert", view: Alerts },
+  Summary: { icon: "logs", view: Summary },
   Devices: { icon: "pi", view: Devices },
   Sensors: { icon: "sound", view: Sensors },
   Camera: { icon: "camera", view: Camera, sensor: "camera", all: { name: "All cameras", view: AllCameras } },
@@ -63,7 +65,7 @@ export const sensorPages = (sensors: Sensor[]) =>
   TABS.flatMap((tab) => { const { sensor, icon } = pageOf(tab); return sensor && sensors.includes(sensor) ? [{ tab, icon }] : []; });
 
 const GROUPS: { title: string | null; tabs: Tab[] }[] = [
-  { title: null, tabs: ["Overview", "Alerts"] },
+  { title: null, tabs: ["Overview", "Alerts", "Summary"] },
   { title: "Home", tabs: ["Devices", "Sensors"] },
   { title: "Assistant", tabs: ["Agents", "Activity", "Ask", "Transit", "Knowledge", "Embeddings"] },
   { title: null, tabs: ["Settings"] },
@@ -124,7 +126,7 @@ function Dashboard({ session, logout }: { session: Session; logout: () => void }
   const { route, complete } = useRoute();
   const { tab, device, page = null } = route;
   const { view: View, sensor, all } = pageOf(tab);
-  const listed = sensor || tab === "Overview" || tab === "Alerts" || tab === "Devices" || tab === "Sensors";
+  const listed = sensor || tab === "Overview" || tab === "Alerts" || tab === "Summary" || tab === "Devices" || tab === "Sensors";
   const poll = usePoll<DeviceList>(session, listed ? "/v1/admin/devices" : null, useCheckSeconds() * 1000, logout);
   const list = useMemo(() => poll.data && completed(poll.data), [poll.data]);
   const devices = { ...poll, data: list };
