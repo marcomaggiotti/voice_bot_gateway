@@ -7,6 +7,7 @@ import { useSave } from "./DeviceForm";
 import { usePoll } from "./hooks";
 
 const PATH = "/v1/admin/agents", NEW = "+add";
+const AIR_QUESTIONS = ["Compare the last 24 hours with the weather outside", "Does the dust come from outside?", "When should I air the rooms today?"];
 const EMPTY: AgentFields = { title: "", about: "", role: "", report: "", data: [], services: [], asks: [] };
 type Changed = (page: AgentPage) => void;
 
@@ -16,7 +17,7 @@ export default function Agents({ session, onAuthError, device: key }: ViewProps)
   const page = changed ?? data, access = { session, onAuthError };
   if (!page) return <p className={error ? "error" : "muted"}>{error ?? "Loading…"}</p>;
   const agent = page.agents.find((a) => a.key === key);
-  if (!key) return <List page={page} />;
+  if (!key) return <List {...access} page={page} />;
   const back = <a className="small" href={href("Agents")}>‹ All agents</a>;
   if (key !== NEW && !agent) return <div className="stack">{back}<p className="muted">There is no such agent.</p></div>;
   return (
@@ -26,7 +27,7 @@ export default function Agents({ session, onAuthError, device: key }: ViewProps)
       <div key={key} className={agent ? "alerts-top" : ""}>
         <Form {...access} agent={agent ?? null} page={page} onChanged={setChanged} />
         {agent && (
-          <AgentChat {...access} title={`Ask: ${agent.title}`} path={`${PATH}/${agent.key}/ask`} examples={[]} ready={page.ready}
+          <AgentChat {...access} title={`Ask: ${agent.title}`} path={`${PATH}/${agent.key}/ask`} examples={agent.key === "air" ? AIR_QUESTIONS : []} ready={page.ready}
                      note={page.ready ? "It answers as it was last saved. What it reads goes to OpenAI." : "The agents need OPENAI_API_KEY on the gateway."} />
         )}
       </div>
@@ -36,7 +37,7 @@ export default function Agents({ session, onAuthError, device: key }: ViewProps)
 
 const titles = (keys: string[], all: { key: string; title: string }[]) => keys.map((k) => all.find((x) => x.key === k)?.title ?? k).join(", ");
 
-function List({ page }: { page: AgentPage }) {
+function List({ page, ...access }: Access & { page: AgentPage }) {
   return (
     <div className="stack">
       <div className="row agents-head">
@@ -56,6 +57,9 @@ function List({ page }: { page: AgentPage }) {
           </li>
         ))}
       </ul>
+      {page.agents.some((a) => a.key === "air") && (
+        <AgentChat {...access} title="Ask the air agent" agent="air" path={`${PATH}/air/ask`} examples={AIR_QUESTIONS} ready={page.ready} />
+      )}
       <p className="muted small">The voice assistant's own agents (cooking, news, trams) are not here: they are part of the gateway's code.</p>
     </div>
   );
