@@ -12,6 +12,7 @@ const SENSOR_PROBLEMS: Record<string, string> = { disconnected: "Air sensor unpl
 
 /** Why the camera took it, and how serious that is. */
 export function tagOf(p: Picture): { text: string; level: "" | "high" | "critical" } {
+  if (p.tag === "air" && p.type === "pm_peak") return { text: `${p.label ?? PM_NAMES[p.metric] ?? p.metric} peak`, level: "" };
   if (p.tag === "air") return { text: `${p.label ?? PM_NAMES[p.metric] ?? p.metric} alarm`, level: "high" };
   if (p.tag === "sensor") return { text: SENSOR_PROBLEMS[p.problem] ?? "Air sensor problem", level: "critical" };
   return { text: TAGS.movement, level: "" };
@@ -26,7 +27,7 @@ export function details(p: Picture): string {
   }
   const lasted = p.active || !p.end ? "ongoing" : duration((p.end - p.start) / 60);
   if (p.tag === "sensor") return line(p.label, lasted);
-  return line(`Peak ${p.peak.toFixed(1)} µg/m³, alarm at ${p.threshold}`, lasted);
+  return line(`Peak ${p.peak.toFixed(1)} µg/m³, ${p.type === "pm_peak" ? "photo from" : "alarm at"} ${p.threshold}`, lasted);
 }
 
 /** What there is to know about the clip of a movement when it cannot be played here. */

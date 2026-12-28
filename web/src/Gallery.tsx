@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Access, href } from "./App";
 import { AuthError, Picture, PicturePage, PictureTag, Session, call, gatewayUrl } from "./api";
+import Description, { Descriptions, useDescriptions } from "./Description";
 import Icon from "./Icon";
 import { Choice, Period, periodText } from "./controls";
 import { usePoll } from "./hooks";
@@ -49,6 +50,7 @@ export default function Gallery({ session, onAuthError }: Access) {
   const [opened, setOpened] = useState<{ id: string; playing: boolean } | null>(null);
   const open = opened ? list.findIndex((p) => p.alert_id === opened.id) : -1;
   const show = (p: Picture, playing = false) => setOpened({ id: p.alert_id, playing });
+  const descriptions = useDescriptions({ session, onAuthError }, list.map((p) => p.alert_id));
   const selection = useSelection(list);
   const [gathering, setGathering] = useState<{ busy: boolean; error?: string }>({ busy: false });
 
@@ -105,14 +107,14 @@ export default function Gallery({ session, onAuthError }: Access) {
       )}
       <ul className={stale ? "gallery refreshing" : "gallery"}>
         {list.map((p) => (
-          <Shot key={p.alert_id} session={session} picture={p} selected={selection.has(p)} onOpen={() => show(p)} onPlay={() => show(p, true)}
+          <Shot key={p.alert_id} session={session} picture={p} descriptions={descriptions} selected={selection.has(p)} onOpen={() => show(p)} onPlay={() => show(p, true)}
                 onSelect={(on, range) => selection.toggle(p, on, range)} />
         ))}
       </ul>
       {pages > 1 && <Pager page={page} pages={pages} onPage={setPage} />}
       <SelectionBar session={session} onAuthError={onAuthError} pictures={selection.pictures} onClear={selection.clear} />
       {opened && open >= 0 && (
-        <Lightbox session={session} onAuthError={onAuthError} list={list} index={open} playing={opened.playing} onIndex={(i) => show(list[i])}
+        <Lightbox session={session} onAuthError={onAuthError} list={list} index={open} descriptions={descriptions} playing={opened.playing} onIndex={(i) => show(list[i])}
                   onClose={() => setOpened(null)} selected={selection.has(list[open])} onSelect={(on) => selection.toggle(list[open], on)} />
       )}
     </section>
@@ -146,8 +148,8 @@ function Tag({ picture }: { picture: Picture }) {
   return <span className={`badge sev photo-tag ${level}`}>{text}</span>;
 }
 
-function Shot({ session, picture: p, selected, onOpen, onPlay, onSelect }: {
-  session: Session; picture: Picture; selected: boolean; onOpen: () => void; onPlay: () => void; onSelect: (on: boolean, range: boolean) => void;
+function Shot({ session, picture: p, descriptions, selected, onOpen, onPlay, onSelect }: {
+  session: Session; picture: Picture; descriptions: Descriptions; selected: boolean; onOpen: () => void; onPlay: () => void; onSelect: (on: boolean, range: boolean) => void;
 }) {
   return (
     <li className={selected ? "selected" : ""}>
@@ -156,6 +158,7 @@ function Shot({ session, picture: p, selected, onOpen, onPlay, onSelect }: {
         <strong>{shortStamp(p.ts)}</strong>
         <span className="muted small">{details(p)}</span>
       </button>
+      <Description id={p.alert_id} all={descriptions} />
       <div className="shot-over">
         <label className="pick" title="Select. With Shift: all up to here">
           <input type="checkbox" checked={selected} aria-label={`Select: ${tagOf(p).text}, ${stamp(p.ts)}`}
@@ -276,8 +279,8 @@ function Shown({ session, picture: p, playing }: { session: Session; picture: Pi
   );
 }
 
-function Lightbox({ session, onAuthError, list, index, playing, onIndex, onClose, selected, onSelect }: Access & {
-  list: Picture[]; index: number; playing: boolean; onIndex: (i: number) => void; onClose: () => void; selected: boolean; onSelect: (on: boolean) => void;
+function Lightbox({ session, onAuthError, list, index, descriptions, playing, onIndex, onClose, selected, onSelect }: Access & {
+  list: Picture[]; index: number; descriptions: Descriptions; playing: boolean; onIndex: (i: number) => void; onClose: () => void; selected: boolean; onSelect: (on: boolean) => void;
 }) {
   const p = list[index];
   const { work, result, run, forget } = useFiles({ session, onAuthError });
@@ -306,6 +309,7 @@ function Lightbox({ session, onAuthError, list, index, playing, onIndex, onClose
           <strong>{stamp(p.ts)}</strong>
           <span>{details(p)}</span>
           {note && <span>{note}</span>}
+          <Description key={p.alert_id} id={p.alert_id} all={descriptions} open />
           {result?.bad && <span role="status">{result.text}</span>}
           <span className="nav">
             <label><input type="checkbox" checked={selected} onChange={(e) => onSelect(e.target.checked)} />Select</label>
