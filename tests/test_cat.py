@@ -78,6 +78,7 @@ def test_only_movements_count(photos):  # noqa: F811
     assert (r["total"], r["photos"], r["checked"], r["looked"], r["unreadable"]) == (1, 4, 2, 4, 1)
     assert [p["ts"] for p in r["seen"]] == [T + 100] and "sig=" in r["seen"][0]["thumb_url"]
     assert [p["ts"] for p in r["perhaps"]] == [T + 200]
+    assert [(m["ts"], m["what"]) for m in r["moments"]] == [(T + 100, "cat"), (T + 200, "perhaps"), (T + 300, "unknown"), (T + 400, "unknown")]
 
 
 def test_only_the_newest_are_looked_at(photos, monkeypatch):  # noqa: F811

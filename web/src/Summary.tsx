@@ -6,7 +6,7 @@ import { AuthError, PhotoSummary, call, gatewayUrl } from "./api";
 import { Period } from "./controls";
 import { Photo } from "./Gallery";
 import { useKept } from "./kept";
-import { inGallery, shortStamp } from "./pictures";
+import { inGallery, nameOf, shortStamp } from "./pictures";
 import { withSensor } from "./sensors";
 
 const DAY = 86400, LONGEST = 90 * DAY;
@@ -113,7 +113,7 @@ function Result({ session, result: r }: Pick<ViewProps, "session"> & { result: P
                 {m.photos.length > 0 && (
                   <div className="finding-photos">
                     {m.photos.map((p) => (
-                      <a key={p.id} href={inGallery(p.device, p.alert_id)} aria-label={`Open in the gallery: ${p.title}, ${shortStamp(p.ts)}`}>
+                      <a key={p.id} href={inGallery(p.device, p.alert_id)} aria-label={`Open in the gallery: ${nameOf(p)}, ${p.title}`}>
                         <Photo src={p.thumb_url ? gatewayUrl(session, p.thumb_url) : null} /><span className="muted small">{shortStamp(p.ts)}</span>
                       </a>
                     ))}
@@ -132,7 +132,7 @@ function Result({ session, result: r }: Pick<ViewProps, "session"> & { result: P
               {newest.map((p) => (
                 <li key={p.id}>
                   <a href={inGallery(p.device, p.alert_id)}>{shortStamp(p.ts)}</a>{" "}
-                  <span className="muted small">{p.title} · {p.device}</span>
+                  <span className="muted small">{nameOf(p)} · {p.title} · {p.device}</span>
                   <div className="small">{p.description}</div>
                 </li>
               ))}

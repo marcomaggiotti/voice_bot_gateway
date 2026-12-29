@@ -396,6 +396,7 @@ def test_all_pictures_are_one_gallery_with_tags(sentinel_app):
 
     everything = gallery()
     assert [p["tag"] for p in everything] == ["movement", "air", "movement", "sensor"], "newest first"
+    assert [p["code"] for p in everything] == ["MOVE0", "PM100", "MOVE0", "SENS0"], "the types, for the names"
     assert all(p["thumb_url"] and p["image_url"] for p in everything) and "_rid" not in everything[0]
     assert [p["alert_id"] for p in gallery("&tag=air")] == [f"pm-pm10-{now - 200}"]
     assert [p["ts"] for p in gallery("&tag=movement&limit=1&offset=1")] == [now - 300]

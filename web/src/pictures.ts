@@ -35,9 +35,16 @@ function what(p: Picture): string {
 /** The alert that a picture belongs to. */
 export function alertOf(p: Picture, device: string): HomeAlert {
   const { text, level } = tagOf(p), span = p.tag === "movement" ? { ts: p.ts, end: null, active: false } : { ts: p.start, end: p.end, active: p.active };
-  return { id: `${device}/${p.alert_id}`, alert_id: p.alert_id, device, kind: p.tag, level: level || "info", title: text, detail: what(p), ...span,
+  return { id: `${device}/${p.alert_id}`, alert_id: p.alert_id, device, kind: p.tag, level: level || "info", title: text, code: p.code, detail: what(p), ...span,
            thumb_url: p.thumb_url, image_url: p.image_url };
 }
+
+/** The name of an alert: 29122026_1233_MOVE2, its local date, time and type (app/tools/alerts.py). What it is in words is its tag. */
+export function nameOf({ ts, code, title }: Pick<HomeAlert, "ts" | "code" | "title">): string {
+  const d = new Date(ts * 1000);
+  return code ? `${two(d.getDate())}${two(d.getMonth() + 1)}${d.getFullYear()}_${two(d.getHours())}${two(d.getMinutes())}_${code}` : title;
+}
+export const pictureName = (p: Picture) => nameOf(alertOf(p, ""));
 
 /** Where a photo is in the gallery of its camera. Everything that shows a photo leads there. */
 export const inGallery = (device: string | null | undefined, alertId: string) => href("Camera", device, alertId);
@@ -74,7 +81,7 @@ export async function download(job: Job): Promise<Saved> {
   const { made, saved } = await collect(job, async (photo) => photo);
   const used = new Set<string>();
   const entries = made.map(({ picture: p, result: data }) => {
-    const name = `${cameraOf(job)}_${dayOf(p.ts)}_${clockOf(p.ts)}_${tagOf(p).text.toLowerCase().replace(/[^a-z0-9.]+/g, "-")}`;
+    const name = pictureName(p).replace(/[^\w.-]+/g, "-");
     let unique = name;
     for (let n = 2; used.has(unique); n++) unique = `${name}_${n}`;
     used.add(unique);
@@ -120,7 +127,7 @@ async function forPrint(photo: Blob, p: Picture, maxWidth: number): Promise<PdfP
   image.close();
   const jpeg = await new Promise<Blob | null>((done) => canvas.toBlob(done, "image/jpeg", .85));
   if (!jpeg) throw new Error("the browser could not convert it");
-  return { jpeg, width: canvas.width, height: canvas.height, title: longStamp(p.ts), lines: [tagOf(p).text, details(p)] };
+  return { jpeg, width: canvas.width, height: canvas.height, title: pictureName(p), lines: [`${longStamp(p.ts)} · ${tagOf(p).text}`, details(p)] };
 }
 
 /** Loads the photos, a few at a time, and makes something of each, the oldest first. A photo that is missing or broken is left out. */

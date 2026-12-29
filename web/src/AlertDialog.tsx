@@ -4,7 +4,7 @@ import { Access, href } from "./App";
 import { AlertDetails, Detection, HomeAlert, Part, PhotoResult, gatewayUrl } from "./api";
 import { duration, usePoll } from "./hooks";
 import Icon from "./Icon";
-import { shortStamp, stamp } from "./pictures";
+import { nameOf, shortStamp } from "./pictures";
 import Sparkline from "./Sparkline";
 
 export const PAGE_OF = { movement: "Camera", air: "Air", sensor: "Air", device: "Devices", network: "Network" } as const;
@@ -18,6 +18,10 @@ export function AlertBadge({ alert: a }: { alert: HomeAlert }) {
   if (a.active) return <span className={`badge sev ${a.level}`}>going on</span>;
   return a.level !== "info" && a.kind === "network" ? <span className={`badge sev ${a.level}`}>{a.level}</span> : null;
 }
+
+/** What kind of alert it is, in words. */
+export const KindTag = ({ alert: a }: { alert: Pick<HomeAlert, "title" | "level" | "code"> }) =>
+  a.code ? <span className={`badge sev ${a.level === "info" ? "" : a.level}`}>{a.title}</span> : null; // without a code, the title is the name
 
 export type Clip = { url: string; download: string };
 
@@ -42,10 +46,10 @@ export default function AlertDialog({ session, onAuthError, alert, position, onN
   const details = stale ? null : data;
 
   return (
-    <dialog ref={dialog} className={alert.image_url ? "alert-dialog" : "alert-dialog no-photo"} aria-label={`${alert.title}, ${stamp(alert.ts)}`} onClose={onClose}
+    <dialog ref={dialog} className={alert.image_url ? "alert-dialog" : "alert-dialog no-photo"} aria-label={`${nameOf(alert)}, ${alert.title}`} onClose={onClose}
             onMouseDown={(e) => { if (e.target === dialog.current) dialog.current.close(); }}>
       <header>
-        <h2>{alert.title} <AlertBadge alert={alert} />{position && <span className="muted small"> {position}</span>}</h2>
+        <h2><span className="alert-name">{nameOf(alert)}</span> <KindTag alert={alert} /> <AlertBadge alert={alert} />{position && <span className="muted small"> {position}</span>}</h2>
         <button className="ghost" disabled={!onNewer} onClick={onNewer} aria-label="Newer">←</button>
         <button className="ghost" disabled={!onOlder} onClick={onOlder} aria-label="Older">→</button>
         <button onClick={() => dialog.current?.close()}>Close</button>
@@ -158,7 +162,7 @@ function When({ alert: a, details: d }: { alert: HomeAlert; details: AlertDetail
   const long = lasted(a);
   return (
     <section>
-      <h3>Alert</h3>
+      <h3>Alert <span className="alert-name">{nameOf(a)}</span></h3>
       <Facts rows={[
         ["Time", new Date(a.ts * 1000).toLocaleString(undefined, { dateStyle: "full", timeStyle: "medium" })],
         [a.active ? "Going on for" : "Lasted", long && (a.end && !a.active ? `${long}, until ${shortStamp(a.end)}` : long)],

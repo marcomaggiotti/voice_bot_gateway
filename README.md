@@ -71,6 +71,12 @@ pages open with it too if that device has their sensor. **All cameras** shows th
     finds, so process the photos in the gallery of `detect-local web`.
   - The camera takes at most one movement photo in the minutes that you set on its page, so several movements close together count once.
   - When only the description mentions a cat, the photo is listed, but not counted: the text can also be "no cat".
+  - **Report:** the charts on this page are yours: **Add a chart**, **Edit**, move and **Remove** (with Undo). There are 26 styles, from columns
+    and lines to a clock of the 24 hours, a map of the week and pictograms of cats (`web/src/charts/catalogue.ts`). Each compares the cat or all
+    movements by day, day of the week, hour, part of the day, camera, or what was in the photo; as a total or an average per day. The gateway
+    keeps them, so every browser shows the same ones. They also work before any photo was checked, with all movements.
+  - Below are the statistics: mean per day with its 95% interval, standard deviation, median, and a Rayleigh test of whether the times gather
+    around one time of the day. **Print or save as PDF** makes a report of it, and **Data (CSV)** has every movement, for a spreadsheet.
 - **Alerts:** everything that raised an alert at home, from all devices in one list: movements with their
   photo, air alarms, trouble with an air sensor, devices that were offline or partly not working, and
   what the network monitor found (medium and above). A click on one opens its photo with
@@ -86,6 +92,11 @@ pages open with it too if that device has their sensor. **All cameras** shows th
     Pi takes a photo at each peak without sending a message; *Photo of a peak from* on the Air page changes the limit or
     turns it off. For peaks from before the Pi had this there is only a photo if something moved at that time.
   - **Descriptions:** under each picture stands `description: available` or `description: none`. A click opens the text in place.
+  - **Names:** each alert is named by its local date, time and type, such as `29122026_1233_MOVE2`, also in the files that you download.
+    `PM100` is PM10, `PM025` PM2.5 and `PM010` PM1 (which the SDS011 does not measure). `MOVE1` to `MOVE3` are a small (below 5% of the picture),
+    medium and large (from 20%) movement by day, `MOVE4` to `MOVE6` the same at night, `MOVE0` one of unknown size; 7 to 9 are free. `SENS1` is an
+    unplugged air sensor, `SENS2` a swapped, `SENS3` a silent one, `SENS4` one with impossible and `SENS5` one with unchanging values; `DEVI1` is a
+    device offline, `DEVI2` a part of it not working, `NETW0` the network. What it is in words is the tag beside the name.
   - **Pictures:** all in one gallery, whatever they were taken for. A tag says why: a movement, an
     air alarm (PM2.5 / PM10) or a problem of the air sensor. The last 6 show at once, the others on the
     next pages, 6 on each. Filter them by tag and by date. A click opens the large view, with all that is
@@ -474,6 +485,7 @@ The `/v1/admin/*` endpoints used by the dashboard accept only `ADMIN_API_KEY`.
 | POST | `/v1/admin/agents/<key>/ask` | `{"text": "..."}` | its `answer` and the `talk` (admin key) |
 | POST | `/v1/admin/photos/summary` | `{"start": 1798000000, "end": 1798086400, "tz": "Europe/Zurich", "device": null}` | all descriptions of the photos of a period (`photos`), and the `summary` that the AI wrote of them, or null without any. `device`: only that camera (admin key) |
 | GET | `/v1/admin/cat?start=&end=&tz=&device=` | none | the movement photos with a cat in a period of at most 90 days: `total`, `days`, `hours`, `rush_hours`, `seen` (the photos) and how many photos were `checked` (admin key) |
+| GET, PUT | `/v1/admin/charts/cat` | `{"charts": [...], "version": 3}` | the charts on the Cat page; null: those it starts with. A PUT with an older `version` is refused (admin key) |
 | GET | `/v1/admin/sentinel/pictures/<alert id>/place` | none | where a picture is in the gallery, with the same `?tag=` and period: `{"ts", "newer"}`, null if it is not in it (admin key) |
 | GET | `/v1/admin/sentinel/descriptions?ids=<alert id>&ids=…` | none | what the detection program wrote about up to 60 photos: `{"text", "error"}`, or null for one without a description (admin key) |
 | GET | `/v1/admin/sentinel/pictures?hours=168` | none | all pictures of the camera, newest first, each with its `tag`: `movement`, `air` or `sensor` (`&tag=` for one of them), and the `counts` of each. A movement whose clip is in the media storage has a signed `clip_url` and `clip_download_url`. The rest as the next one (admin key) |

@@ -7,6 +7,7 @@ import time
 import httpx
 import pytest
 
+from app.tools.alerts import code_of
 from tests.test_gateway import client  # noqa: F401 (fixture)
 from tests.test_sentinel_alerts import ADMIN, COSMOS_KEY
 
@@ -117,6 +118,20 @@ def alerts(c, **params):
     return r.json()
 
 
+@pytest.mark.parametrize("doc, code", [
+    ({"type": "motion_alert"}, "MOVE0"), ({"type": "motion_alert", "score": 4.9, "mode": "day"}, "MOVE1"),
+    ({"type": "motion_alert", "score": 5, "mode": "day"}, "MOVE2"), ({"type": "motion_alert", "score": 14.7}, "MOVE2"),
+    ({"type": "motion_alert", "score": 20, "mode": "day"}, "MOVE3"), ({"type": "motion_alert", "score": 0, "mode": "night"}, "MOVE4"),
+    ({"type": "motion_alert", "score": 45, "mode": "night"}, "MOVE6"),
+    ({"type": "pm_peak", "metric": "pm10"}, "PM100"), ({"type": "pm_alarm", "metric": "pm25"}, "PM025"), ({"type": "pm_alarm", "metric": "pm1"}, "PM010"),
+    ({"type": "sensor_alert", "problem": "identity"}, "SENS2"), ({"type": "sensor_alert", "problem": "new"}, "SENS0"),
+    ({"type": "pi_outage"}, "DEVI1"), ({"type": "pi_outage", "parts": {"air": "silent"}}, "DEVI2"), ({"type": "net_event"}, "NETW0"),
+])
+def test_the_type_in_the_name_of_an_alert(doc, code):
+    """Names are in files that the user saved, so a code never changes its meaning."""
+    assert code_of(doc) == code and len(code) == 5
+
+
 def test_one_list_of_all_alerts(home):
     c, backend = home
     page = alerts(c)
@@ -132,6 +147,8 @@ def test_one_list_of_all_alerts(home):
     assert "image_url" not in by_id["attic/pm-pm10-2"] and by_id["attic/pm-pm10-2"]["level"] == "medium"
     assert by_id["hall/hall-o1"]["detail"] == "the Pi had restarted, the other devices were silent too"
     assert by_id["hall/hall-o2"]["title"] == "Part not working"
+    assert {a["id"]: a["code"] for a in page["alerts"] if a["kind"] == "air"} == {"attic/pm-pm25-1": "PM025", "attic/pm-pm10-2": "PM100"}
+    assert by_id["hall/motion-20261227-081502"]["code"] == "MOVE5", "medium, at night"
 
     before = backend.queries
     assert [a["kind"] for a in alerts(c, kind="air", limit=1, offset=1)["alerts"]] == ["air"] and backend.queries == before, "from memory"
