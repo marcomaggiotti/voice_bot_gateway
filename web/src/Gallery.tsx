@@ -10,7 +10,7 @@ import Icon from "./Icon";
 import { Choice, PERIODS, Period, periodText } from "./controls";
 import { usePoll } from "./hooks";
 import type { PerPage } from "./pdf";
-import { Job, Saved, TAGS, alertOf, clipNote, details, download, inGallery, makePdf, shortStamp, stamp, tagOf } from "./pictures";
+import { Job, Saved, TAGS, alertOf, clipNote, details, download, inGallery, makePdf, pictureName, shortStamp, stamp, tagOf } from "./pictures";
 
 const PAGE_SIZE = 6;
 const LIST_SIZE = 500; // the most that the gateway lists at once
@@ -233,15 +233,15 @@ function Shot({ session, picture: p, descriptions, selected, onOpen, onPlay, onS
 }) {
   return (
     <li className={selected ? "selected" : ""}>
-      <button className="shot" id={`picture-${p.alert_id}`} onClick={onOpen} aria-label={`Open: ${tagOf(p).text}, ${stamp(p.ts)}`}>
+      <button className="shot" id={`picture-${p.alert_id}`} onClick={onOpen} aria-label={`Open: ${pictureName(p)}, ${tagOf(p).text}`}>
         <span className="shot-photo"><Photo src={p.thumb_url ? gatewayUrl(session, p.thumb_url) : null} /><Tag picture={p} /></span>
-        <strong>{shortStamp(p.ts)}</strong>
-        <span className="muted small">{details(p)}</span>
+        <strong className="alert-name">{pictureName(p)}</strong>
+        <span className="muted small">{shortStamp(p.ts)} · {details(p)}</span>
       </button>
       <Description id={p.alert_id} all={descriptions} />
       <div className="shot-over">
         <label className="pick" title="Select. With Shift: all up to here">
-          <input type="checkbox" checked={selected} aria-label={`Select: ${tagOf(p).text}, ${stamp(p.ts)}`}
+          <input type="checkbox" checked={selected} aria-label={`Select: ${pictureName(p)}, ${tagOf(p).text}`}
                  onChange={(e) => onSelect(e.target.checked, (e.nativeEvent as MouseEvent).shiftKey)} />
         </label>
         {clipOf(p) && <button className="shot-clip" onClick={onPlay} aria-label={`Play the clip of ${stamp(p.ts)}`}><Icon name="play" />Clip</button>}

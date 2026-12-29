@@ -734,3 +734,7 @@ button.link { justify-self: start; margin: 0; padding: 0; background: transparen
   .table-scroll { max-height: none; overflow: visible; }
   * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
 }
+.alert-name { white-space: nowrap; }
+.shot .alert-name { font-size: .85rem; letter-spacing: -.01em; }
+.alert-about h3 .alert-name { color: var(--text-primary); margin-left: .5rem; }
+@media (max-width: 600px) { .alert-dialog > header { flex-wrap: wrap; } .alert-dialog > header h2 { flex: 1 0 100%; } }

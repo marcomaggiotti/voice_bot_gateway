@@ -111,6 +111,7 @@ export type AlertKind = "movement" | "air" | "sensor" | "device" | "network";
 /** An alert of any kind, from any device: GET /v1/admin/alerts. */
 export type HomeAlert = {
   id: string; alert_id: string; device: string; kind: AlertKind; level: "info" | "medium" | "high" | "critical"; title: string; detail: string;
+  code?: string; // the type of alert, for its name; the title is the kind in words
   ts: number; end: number | null; active: boolean; thumb_url?: string; image_url?: string;
 };
 /** A part of the details that can be missing without the others; `error` says why. Both null: there is nothing. */
@@ -165,7 +166,7 @@ export type AlertPage = {
   alerts: HomeAlert[]; total: number; active: number; counts: Record<AlertKind, number>; report: AlertReport | null; agent: boolean;
 };
 /** A picture that the camera took. Its tag says why: a movement, an air alarm that began, or trouble with the air sensor. */
-export type Picture = (MotionAlert & { tag: "movement" }) | (PmAlarm & { tag: "air" }) | (SensorAlert & { tag: "sensor" });
+export type Picture = ((MotionAlert & { tag: "movement" }) | (PmAlarm & { tag: "air" }) | (SensorAlert & { tag: "sensor" })) & { code?: string };
 export type PictureTag = Picture["tag"];
 export type PicturePage = { pictures: Picture[]; counts: Record<PictureTag, number> };
 export type Sensitivity = "low" | "medium" | "high";

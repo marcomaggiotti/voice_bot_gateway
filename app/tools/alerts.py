@@ -4,9 +4,11 @@ offline or partly not working, and what the network monitor found.
 Each has the same fields, whatever document in Cosmos DB it comes from:
 
   {"id": "attic/motion-20261227-081502", "alert_id": "motion-20261227-081502", "device": "attic", "kind": "movement", "level": "info",
-   "title": "Movement", "detail": "3.2% of the picture moved, day", "ts": ..., "end": null, "active": false}
+   "title": "Movement", "code": "MOVE1", "detail": "3.2% of the picture moved, day", "ts": ..., "end": null, "active": false}
 
 Two cameras can see something in the same second, so the device is part of the id. `level` is "info", "medium", "high" or "critical". A movement is "info": it may be anybody. So is a dust peak below the alarm.
+`title` says what kind of alert it is, which the dashboard shows as a tag. The name of an alert is its local date and time with `code`,
+29122026_1233_MOVE2, which the browser puts together: only it knows the user's time zone.
 """
 
 from __future__ import annotations
@@ -40,8 +42,36 @@ def alert_of(doc: dict, device: str) -> dict:
     kind, level, title, detail = _DESCRIBE[doc["type"]](doc)
     alert_id = str(doc.get("alert_id") or doc["id"])
     return {"id": f"{device}/{alert_id}", "alert_id": alert_id, "device": device, "kind": kind, "level": level, "title": title,
-            "detail": detail, "ts": int(doc.get("start") or doc["ts"]), "end": doc.get("end"), "active": bool(doc.get("active")),
+            "code": code_of(doc), "detail": detail, "ts": int(doc.get("start") or doc["ts"]), "end": doc.get("end"), "active": bool(doc.get("active")),
             "photo": doc["type"] == "motion_alert" or bool(doc.get("image"))}
+
+
+# The user's identifiers, always five characters. A number must keep its meaning: names are in files that the user saved.
+DUST = {"pm1": "PM010", "pm25": "PM025", "pm10": "PM100"}
+SENSOR = {"disconnected": "SENS1", "identity": "SENS2", "silent": "SENS3", "implausible": "SENS4", "stuck": "SENS5"}
+MEDIUM, LARGE = 5, 20  # % of the picture that moved
+
+
+def code_of(doc: dict) -> str:
+    """Which type of alert it is."""
+    match doc["type"]:
+        case "motion_alert":
+            return f"MOVE{_movement_type(doc.get('score'), doc.get('mode'))}"
+        case "pm_alarm" | "pm_peak":
+            return DUST.get(doc.get("metric"), "PM000")
+        case "sensor_alert":
+            return SENSOR.get(doc.get("problem"), "SENS0")
+        case "pi_outage":
+            return "DEVI2" if doc.get("parts") else "DEVI1"
+        case _:
+            return "NETW0"
+
+
+def _movement_type(score: float | None, mode: str | None) -> int:
+    """0: not known; by day 1 small, 2 medium, 3 large; at night 4, 5, 6. 7 to 9 are free."""
+    if score is None:
+        return 0
+    return 1 + (score >= MEDIUM) + (score >= LARGE) + (3 if mode == "night" else 0)
 
 
 def _movement(d: dict) -> tuple:

@@ -4,8 +4,9 @@ import type { Access } from "./App";
 import { AirPeak, gatewayUrl } from "./api";
 import Description, { useDescriptions } from "./Description";
 import { Photo } from "./Gallery";
+import { KindTag } from "./AlertDialog";
 import { duration } from "./hooks";
-import { inGallery, shortStamp } from "./pictures";
+import { inGallery, nameOf, shortStamp } from "./pictures";
 
 const NAMES = { pm25: "PM2.5", pm10: "PM10" } as const;
 const AHEAD = 24; // small photos loaded before they are asked for
@@ -40,9 +41,9 @@ export function PeakCard({ peak, side, from, onClose, ...access }: Access & {
         <ul className="peak-photos">
           {peak.photos.map((a) => (
             <li key={a.id}>
-              <a href={inGallery(a.device, a.alert_id)} aria-label={`Open in the gallery: ${a.title}, ${shortStamp(a.ts)}`}>
+              <a href={inGallery(a.device, a.alert_id)} aria-label={`Open in the gallery: ${nameOf(a)}, ${a.title}`}>
                 <Photo src={a.thumb_url ? gatewayUrl(access.session, a.thumb_url) : null} />
-                <span className="small">{a.title}, {new Date(a.ts * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}</span>
+                <span className="small">{nameOf(a)}</span> <KindTag alert={a} />
               </a>
               <Description id={a.alert_id} all={descriptions} />
             </li>

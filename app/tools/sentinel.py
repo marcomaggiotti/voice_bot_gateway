@@ -29,6 +29,7 @@ import httpx
 
 from app.tools import alarm_lights
 from app.tools.air import query, read_doc, upsert_doc
+from app.tools.alerts import code_of
 
 EVENT_DAYS = 7
 ONLINE_SECONDS = 180  # the Pi uploads its status every minute
@@ -111,13 +112,13 @@ async def motion_alerts(http: httpx.AsyncClient, settings, since: int, until: in
 async def pictures(http: httpx.AsyncClient, settings, since: int, until: int, tag: str | None, limit: int,
                    offset: int = 0) -> tuple[list[dict], dict[str, int]]:
     """One page of the camera's pictures in [since, until), newest first, each with its `tag`: why the
-    camera took it. All of them, or those with one tag. And how many there are with each."""
+    camera took it, and `code`: the type of alert (app/tools/alerts.py). All of them, or those with one tag. And how many there are with each."""
     which = _with_tag(tag)
     rows, *counts = await asyncio.gather(
         _page(http, settings, which, since, until, limit, offset),
         *(_count(http, settings, p, since, until) for p in PICTURES.values()))
     tags = {"motion_alert": "movement", "pm_alarm": "air", "pm_peak": "air", "sensor_alert": "sensor"}
-    return [{**row, "tag": tags[row["type"]]} for row in rows], dict(zip(PICTURES, counts))
+    return [{**row, "tag": tags[row["type"]], "code": code_of(row)} for row in rows], dict(zip(PICTURES, counts))
 
 
 def _with_tag(tag: str | None) -> str:

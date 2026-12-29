@@ -1,7 +1,7 @@
 // All alerts of the home: what the agent makes of them, the list, and what raises an alert.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Access, ViewProps, href } from "./App";
-import AlertDialog, { AlertBadge, PAGE_OF, lasted } from "./AlertDialog";
+import AlertDialog, { AlertBadge, KindTag, PAGE_OF, lasted } from "./AlertDialog";
 import AgentChat, { TalkOf, zone } from "./AgentChat";
 import { AlarmLightsCard, MovementAlerts, useLights, usePiSettings } from "./CameraControls";
 import { AlertKind, AlertPage, AlertReport, AuthError, Device, HomeAlert, SentinelSettings, Session, call, gatewayUrl } from "./api";
@@ -9,7 +9,7 @@ import { PERIODS, Period } from "./controls";
 import { Photo } from "./Gallery";
 import { ago, usePoll } from "./hooks";
 import { useKept } from "./kept";
-import { inGallery, shortStamp } from "./pictures";
+import { inGallery, nameOf, shortStamp } from "./pictures";
 import { inUse, preferred, withSensor } from "./sensors";
 
 const KINDS: Record<AlertKind, string> = { movement: "Movement", air: "Air alarm", sensor: "Air sensor", device: "Devices", network: "Network" };
@@ -69,16 +69,16 @@ export default function Alerts(props: ViewProps) {
 
 /** Clicking anywhere on it opens the alert, except on the link to the device: its photo in the gallery, or what is known about it. */
 function Item({ alert: a, session, onOpen }: { alert: HomeAlert; session: Session; onOpen: () => void }) {
-  const label = `${a.title}, ${shortStamp(a.ts)}, ${a.device}`;
+  const name = nameOf(a), label = `${name}, ${a.title}, ${a.device}`;
   return (
     <li>
       {a.image_url
         ? <span className="alarm-photo"><Photo src={a.thumb_url ? gatewayUrl(session, a.thumb_url) : null} /></span>
         : <span />}
       <div>
-        {a.image_url ? <a className="open-alert" href={inGallery(a.device, a.alert_id)} aria-label={`Open in the gallery: ${label}`}>{a.title}</a>
-          : <button className="open-alert" aria-haspopup="dialog" aria-label={`Open: ${label}`} onClick={onOpen}>{a.title}</button>}{" "}
-        <AlertBadge alert={a} />
+        {a.image_url ? <a className="open-alert" href={inGallery(a.device, a.alert_id)} aria-label={`Open in the gallery: ${label}`}>{name}</a>
+          : <button className="open-alert" aria-haspopup="dialog" aria-label={`Open: ${label}`} onClick={onOpen}>{name}</button>}{" "}
+        <KindTag alert={a} /> <AlertBadge alert={a} />
         <div className="small">{shortStamp(a.ts)}{lasted(a) && ` · ${lasted(a)}`} · <a href={href(PAGE_OF[a.kind], a.device)}>{a.device}</a></div>
         {a.detail && <div className="muted small">{a.detail}</div>}
       </div>
@@ -149,7 +149,7 @@ function Findings({ report: r, session }: { report: AlertReport; session: Sessio
               {f.alerts.some((a) => a.image_url) && (
                 <div className="finding-photos">
                   {f.alerts.filter((a) => a.image_url).map((a) => (
-                    <a key={a.id} href={inGallery(a.device, a.alert_id)} aria-label={`Open in the gallery: ${a.title}, ${shortStamp(a.ts)}`}>
+                    <a key={a.id} href={inGallery(a.device, a.alert_id)} aria-label={`Open in the gallery: ${nameOf(a)}, ${a.title}`}>
                       <Photo src={gatewayUrl(session, a.thumb_url!)} /><span className="muted small">{shortStamp(a.ts)}</span>
                     </a>
                   ))}
