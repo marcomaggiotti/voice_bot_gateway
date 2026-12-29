@@ -4,6 +4,7 @@ import { Access, ViewProps, href } from "./App";
 import type { Device } from "./api";
 import { presence } from "./DevicePicker";
 import { NEW_DEVICE, inUse, withSensor } from "./sensors";
+import { percent } from "./Movement";
 import { useLive, useLiveSwitch } from "./useLive";
 
 const PICTURES_PER_SECOND = 2; // of all cameras together: what the gateway sends in a month is limited, and its computer is a small one
@@ -73,7 +74,7 @@ function Tile({ session, onAuthError, camera, on, everyMs }: Access & { camera: 
   const { name, online } = camera, device = presence(camera);
   const scoped = useMemo(() => ({ ...session, device: name }), [session, name]);
   const { frame, live, late, error } = useLive({ session: scoped, onAuthError }, on, everyMs);
-  const state = live ? "Live" : !online ? device.text : !on ? "Stopped" : late ? "No picture arrives" : "Waiting for the camera…";
+  const state = live ? frame?.motion ? `Live · ${percent(frame.motion.moved)} moves` : "Live" : !online ? device.text : !on ? "Stopped" : late ? "No picture arrives" : "Waiting for the camera…";
   return (
     <li>
       <a className="live" href={href("Camera", name)} title={`Open ${name}: its pictures and settings`}>

@@ -4,6 +4,7 @@ import { DayNight, SaveState, usePiSettings } from "./CameraControls";
 import Gallery from "./Gallery";
 import type { SentinelSettings } from "./api";
 import { ago, usePoll } from "./hooks";
+import Movement, { percent } from "./Movement";
 import { useLive, useLiveSwitch } from "./useLive";
 
 export default function Camera({ session, onAuthError, page }: ViewProps) {
@@ -13,7 +14,7 @@ export default function Camera({ session, onAuthError, page }: ViewProps) {
   return (
     <div className="stack">
       <div className="camera-top">
-        <Live session={session} onAuthError={onAuthError} online={view.data?.status_ts != null ? view.data.online : null} />
+        <Live session={session} onAuthError={onAuthError} online={view.data?.status_ts != null ? view.data.online : null} armed={pi.value("armed") ?? null} />
         <section className="card panel">
           <h2>Camera settings</h2>
           {view.error && <p className="error">{view.error}</p>}
@@ -28,7 +29,7 @@ export default function Camera({ session, onAuthError, page }: ViewProps) {
   );
 }
 
-function Live({ session, onAuthError, online }: Access & { online: boolean | null }) {
+function Live({ session, onAuthError, online, armed }: Access & { online: boolean | null; armed: boolean | null }) {
   const { on, toggle, note: stopped } = useLiveSwitch();
   const { frame, live, late, error } = useLive({ session, onAuthError }, on);
   let note: ReactNode;
@@ -46,7 +47,9 @@ function Live({ session, onAuthError, online }: Access & { online: boolean | nul
         {frame ? <img src={frame.url} alt="Live view from the Raspberry Pi camera" className={on && !live ? "dim" : ""} />
                : <span className="muted small">{on ? "Waiting for the first frame…" : "No live view"}</span>}
         {frame && <span className="stamp">{new Date(frame.taken * 1000).toLocaleTimeString()}</span>}
+        {live && frame?.motion && <span className={frame.motion.moved >= frame.motion.needed ? "stamp moved much" : "stamp moved"}>{percent(frame.motion.moved)} moves</span>}
       </div>
+      {frame && on && <Movement key={session.device} frame={frame} live={live} armed={armed} />}
       <div className="row live-actions">
         <button className={on ? "ghost" : ""} onClick={toggle}>{on ? "Stop" : "Show live view"}</button>
         <span className="muted small" role="status">{note}</span>

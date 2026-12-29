@@ -35,9 +35,18 @@ export function useLiveSwitch(initially = false) {
            note: state === "left" ? `Stopped: nobody was here for ${LEFT_MS / 60_000} minutes, and it uses the gateway's monthly traffic.` : null };
 }
 
+/** In % of the picture: what moved since the frame before, and what is needed for an alert. Null: not measured, or an older sentinel. */
+export type Motion = { moved: number; needed: number } | null;
+export type Frame = { url: string; taken: number; motion: Motion };
+
+function motionOf(headers: Headers): Motion {
+  const moved = headers.get("X-Motion"), needed = headers.get("X-Motion-Needed");
+  return moved && needed ? { moved: Number(moved), needed: Number(needed) } : null;
+}
+
 /** `live`: pictures are arriving now. If not, `frame` is the last one there was. `late`: they should be, for a while. */
 export function useLive({ session, onAuthError }: Access, on: boolean, everyMs = 1000) {
-  const [frame, setFrame] = useState<{ url: string; taken: number } | null>(null);
+  const [frame, setFrame] = useState<Frame | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [, setTick] = useState(0);
   const seq = useRef(0);
@@ -92,7 +101,7 @@ export function useLive({ session, onAuthError }: Access, on: boolean, everyMs =
           const url = URL.createObjectURL(blob);
           if (shown.current) URL.revokeObjectURL(shown.current);
           shown.current = url;
-          setFrame({ url, taken: Number(res.headers.get("X-Frame-Time") || 0) });
+          setFrame({ url, taken: Number(res.headers.get("X-Frame-Time") || 0), motion: motionOf(res.headers) });
         }
       } catch (e) {
         if (e instanceof AuthError) { auth.current(); return; }
