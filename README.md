@@ -97,6 +97,9 @@ pages open with it too if that device has their sensor. **All cameras** shows th
     medium and large (from 20%) movement by day, `MOVE4` to `MOVE6` the same at night, `MOVE0` one of unknown size; 7 to 9 are free. `SENS1` is an
     unplugged air sensor, `SENS2` a swapped, `SENS3` a silent one, `SENS4` one with impossible and `SENS5` one with unchanging values; `DEVI1` is a
     device offline, `DEVI2` a part of it not working, `NETW0` the network. What it is in words is the tag beside the name.
+  - **How much moves:** on the live view, the percentage of the picture that moves right now, the last minute of it, and the line from which there
+    is an alert. The Pi measures it, about five times a second, and sends the highest with each picture; also while movement alerts are off.
+    A sudden change of the light has no number.
   - **Pictures:** all in one gallery, whatever they were taken for. A tag says why: a movement, an
     air alarm (PM2.5 / PM10) or a problem of the air sensor. The last 6 show at once, the others on the
     next pages, 6 on each. Filter them by tag and by date. A click opens the large view, with all that is

@@ -6,7 +6,7 @@ import time
 from typing import Callable
 
 MAX_CAMERAS = 16
-NO_FRAME = {"seq": 0, "ts": 0.0, "received": 0.0, "data": b""}
+NO_FRAME = {"seq": 0, "ts": 0.0, "received": 0.0, "data": b"", "motion": None}
 
 
 class LiveFrames:
@@ -29,9 +29,10 @@ class LiveFrames:
         unnamed = [d for d in on if d not in self._named]
         return unnamed[0] if len(unnamed) == 1 else None
 
-    def put(self, device: str, data: bytes, taken: float) -> int:
+    def put(self, device: str, data: bytes, taken: float, motion: tuple[float, float] | None = None) -> int:
+        """`motion`: how much of the picture moved, and how much is needed for an alert, in %."""
         seq = self.get(device)["seq"] + 1
-        self._frames[device] = {"seq": seq, "ts": taken, "received": self.clock(), "data": data}
+        self._frames[device] = {"seq": seq, "ts": taken, "received": self.clock(), "data": data, "motion": motion}
         if len(self._frames) > MAX_CAMERAS:
             del self._frames[min(self._frames, key=lambda d: self._frames[d]["received"])]
         return seq

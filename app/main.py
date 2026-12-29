@@ -84,7 +84,9 @@ Raspberry Pi uploads (X-Device-Key: SENTINEL_DEVICE_KEY; ?device= says which Pi 
                              whether the LED strips flash (GET /v1/lights)
   POST /v1/sentinel/alerts/{id}/clip    where the Pi uploads a movement's clip: signed links to
                              the media storage. DELETE: the Pi does not have this clip any more
-  PUT  /v1/sentinel/live                                    live view frame (kept in memory)
+  PUT  /v1/sentinel/live                                    live view frame (kept in memory).
+                             X-Motion, X-Motion-Needed: how much of the picture moved, and how
+                             much is needed for an alert, in %; the dashboard gets them back
 
 Air quality (X-API-Key: either key, or none when AIR_PUBLIC=true)
   GET  /air                 chart page of the Raspberry Pi's PM2.5 / PM10 readings
@@ -193,7 +195,7 @@ app.add_middleware(
     allow_origins=[o.strip() for o in get_settings().cors_allow_origins.split(",") if o.strip()],
     allow_methods=["GET", "POST", "PUT", "DELETE"],
     allow_headers=["X-API-Key", "Content-Type"],
-    expose_headers=["X-Agent", "X-Transcript", "X-Answer", "X-Session-Id", "X-Frame-Seq", "X-Frame-Time"],
+    expose_headers=["X-Agent", "X-Transcript", "X-Answer", "X-Session-Id", "X-Frame-Seq", "X-Frame-Time", "X-Motion", "X-Motion-Needed"],
 )
 
 
@@ -1593,6 +1595,7 @@ def _link_clips(request: Request, s: Settings, rows: list[dict]) -> None:
 async def upload_live_frame(
     request: Request, s: OfDevice, device: str | None = Query(None),
     x_frame_time: Annotated[str | None, Header()] = None,
+    x_motion: Annotated[str | None, Header()] = None, x_motion_needed: Annotated[str | None, Header()] = None,
 ) -> dict:
     data = await _read_jpeg(request, LIVE_MAX_BYTES)
     try:
@@ -1603,7 +1606,16 @@ async def upload_live_frame(
     camera = frames.sender(device, s.air_device_id)
     if camera is None:
         raise HTTPException(409, "several cameras are live and this one does not say its name: update its sentinel")
-    return {"seq": frames.put(camera, data, taken)}
+    return {"seq": frames.put(camera, data, taken, _motion(x_motion, x_motion_needed))}
+
+
+def _motion(moved: str | None, needed: str | None) -> tuple[float, float] | None:
+    """In %. None from an older sentinel, and while the camera learns the scene: the picture counts without it."""
+    try:
+        values = float(moved or ""), float(needed or "")
+    except ValueError:
+        return None
+    return values if all(0 <= v <= 100 for v in values) else None
 
 
 def _period(
@@ -1842,8 +1854,9 @@ async def sentinel_live_frame(request: Request, s: OfDevice, after: int = Query(
     # with the gateway.
     if not frame["data"] or frame["seq"] == after:
         return Response(status_code=204, headers={"X-Frame-Seq": str(frame["seq"])})
+    motion = dict(zip(("X-Motion", "X-Motion-Needed"), map(str, frame["motion"] or ())))
     return Response(frame["data"], media_type="image/jpeg", headers={
-        "X-Frame-Seq": str(frame["seq"]), "X-Frame-Time": f"{frame['ts']:.3f}", "Cache-Control": "no-store"})
+        **motion, "X-Frame-Seq": str(frame["seq"]), "X-Frame-Time": f"{frame['ts']:.3f}", "Cache-Control": "no-store"})
 
 
 # ------------------------------------------------- alarm lights (white and red on a movement)

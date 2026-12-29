@@ -657,6 +657,12 @@ def test_live_view(sentinel_app):
     assert client.get("/v1/admin/sentinel/live/frame?after=7", headers=ADMIN).status_code == 200, \
         "the gateway restarted and counts from 1 again"
 
+    assert "x-motion" not in frame.headers, "an older sentinel does not say it"
+    for moved, needed, shown in (("14.7", "5.0", ("14.7", "5.0")), ("0.0", "1.2", ("0.0", "1.2")), ("nan", "5", (None, None)), ("3", "", (None, None))):
+        client.put("/v1/sentinel/live", content=JPEG, headers={**DEVICE, "X-Motion": moved, "X-Motion-Needed": needed})
+        got = client.get("/v1/admin/sentinel/live/frame", headers=ADMIN).headers
+        assert (got.get("x-motion"), got.get("x-motion-needed")) == shown
+
     assert client.post("/v1/admin/sentinel/live", json={"seconds": 0}, headers=ADMIN).json()["live_until"] == 0
     assert cosmos.docs["sentinel-pi-cmd-live"]["live_until"] == 0
 
