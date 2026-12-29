@@ -22,6 +22,7 @@ import Microphones from "./Microphones";
 import Sensors from "./Sensors";
 import Embeddings from "./Embeddings";
 import { Poll, usePoll } from "./hooks";
+import { forgetAll } from "./kept";
 import Shell from "./kit/Shell";
 import Summary from "./Summary";
 import { ALL_DEVICES, FEATURES, NEW_DEVICE, Sensor, preferred, remember, withSensor } from "./sensors";
@@ -32,7 +33,7 @@ export type Access = { session: Session; onAuthError: () => void };
 export type ViewProps = Access & {
   devices: Poll<DeviceList>;
   device: string | null; // the one named in the address; on the Agents page, an agent
-  page: string | null; // one of that device's own (DevicePages.tsx), or one of its sensors (Sensors.tsx)
+  page: string | null; // one of that device's own (DevicePages.tsx), one of its sensors (Sensors.tsx), or a picture of its camera (Gallery.tsx)
 };
 type View = (props: ViewProps) => React.ReactNode;
 /** `sensor`: the page is about one device that has it, chosen above the page. `all`: or about all of them together. */
@@ -115,7 +116,7 @@ function useRoute() {
 
 export default function App() {
   const [session, setSession] = useState<Session | null>(loadSession);
-  const logout = useCallback(() => { saveSession(null); setSession(null); }, []);
+  const logout = useCallback(() => { forgetAll(); saveSession(null); setSession(null); }, []);
   if (!session) {
     return <Login onLogin={(s) => { saveSession(s); setSession(s); }} />;
   }

@@ -7,7 +7,8 @@ import {
 } from "./api";
 import { Photo } from "./Gallery";
 import { ago, duration, usePoll } from "./hooks";
-import { shortStamp, stamp } from "./pictures";
+import { useKept } from "./kept";
+import { inGallery, shortStamp, stamp } from "./pictures";
 import { FeatureName, sendsAlerts } from "./sensors";
 
 const RANGES = [
@@ -55,7 +56,7 @@ export function level(key: "pm25" | "pm10", v: number | null | undefined) {
 }
 
 export default function Air({ session, onAuthError }: ViewProps) {
-  const [range, setRange] = useState<Range>({ kind: "preset", hours: 24 });
+  const [range, setRange] = useKept<Range>(`air range ${session.device}`, { kind: "preset", hours: 24 });
   const [filter, setFilter] = useState<ValueFilter | null>(null);
   const params = new URLSearchParams();
   if (range.kind === "preset") params.set("hours", String(range.hours));
@@ -328,7 +329,7 @@ function Alarms({ session, onAuthError, view, error, reload }: {
                   <td className="num">{fmt(a.peak)}</td>
                   <td className="num">{duration(((a.active ? now : a.end ?? now) - a.start) / 60)}</td>
                   <td>{a.image_url && a.thumb_url
-                    ? <a href={gatewayUrl(session, a.image_url)} target="_blank" rel="noopener">
+                    ? <a href={inGallery(session.device, a.alert_id)}>
                         <img className="alarm-thumb" src={gatewayUrl(session, a.thumb_url)} alt={`Photo at the start of the ${NAMES[a.metric] ?? a.metric} alarm`} loading="lazy" />
                       </a>
                     : "—"}</td>
@@ -444,7 +445,7 @@ function SensorProblems({ session, onAuthError }: Access) {
         {alerts.map((a) => (
           <li key={a.id}>
             {a.image_url
-              ? <a className="alarm-photo" href={gatewayUrl(session, a.image_url)} target="_blank" rel="noopener"
+              ? <a className="alarm-photo" href={inGallery(session.device, a.alert_id)}
                    aria-label={`Photo of the moment: ${a.label}`}>
                   <Photo src={a.thumb_url ? gatewayUrl(session, a.thumb_url) : null} />
                 </a>

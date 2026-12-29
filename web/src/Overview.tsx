@@ -13,6 +13,7 @@ import Sparkline from "./Sparkline";
 import { duration, usePoll, when } from "./hooks";
 import { FEATURES, NEW_DEVICE, Sensor, partName, partsText, preferred, withSensor } from "./sensors";
 import { Check, Issue, Option, inShort, issuesOf, optionsOf, runChecks, stateOf } from "./checks";
+import { inGallery } from "./pictures";
 import { latestUpdates } from "./updates";
 
 const MINUTE = 60_000;
@@ -69,7 +70,7 @@ export default function Overview(props: ViewProps) {
   const updates = latestUpdates({
     motions: motions.data?.alerts ?? [], alarms: alarmList, sensor: sensorList, outages: outages.data?.outages ?? [],
     events: sentinel.data?.events ?? [], requests: requests.data ?? [],
-    mics: { device: mics.device?.name ?? "", events: heard.data?.events ?? [] },
+    mics: { device: mics.device?.name ?? "", events: heard.data?.events ?? [] }, camera: camera.device?.name,
   }, FEED_LENGTH);
   const waiting = (c: Poll<unknown>, from?: Source) => !c.data && !c.error && !from?.none;
   const failed = devices.data?.error != null || [devices, sentinel, alarms, sensor, lights].some((c) => c.error);
@@ -110,7 +111,7 @@ export default function Overview(props: ViewProps) {
           <ul>
             {updates.map((u) => (
               <li key={u.id}>
-                <a href={href(u.tab, u.device)}>
+                <a href={href(u.tab, u.device, u.photo)}>
                   <span className={`feed-icon ${u.level ?? ""}`}><Icon name={u.icon} /></span>
                   <span className="feed-text">
                     <strong>{u.title}</strong>
@@ -245,7 +246,11 @@ function CameraCard({ from, settings, motions, today }: {
           <Figure value={today ?? "—"} unit="today" />
           <p className="muted small">{plural(motions.data?.total ?? 0, "movement")} in the last 7 days</p>
         </div>
-        {last?.thumb_url && <img src={gatewayUrl(from.session, last.thumb_url)} alt="The last movement" onError={hide} />}
+        {last?.thumb_url && (
+          <a href={inGallery(from.device?.name, last.alert_id)} aria-label="Open the last movement in the gallery">
+            <img src={gatewayUrl(from.session, last.thumb_url)} alt="The last movement" onError={hide} />
+          </a>
+        )}
       </div>
     </Feature>
   );

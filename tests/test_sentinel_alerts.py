@@ -273,6 +273,8 @@ class FakeCosmos:
         found = [{**d, "_rid": "x"} for d in self.docs.values() if d.get("type") in wanted
                  and (not wanted[d["type"]] or d.get("image") is True)
                  and (since <= d.get("ts", 0) < until or (ongoing and d.get("active") is True))]
+        if "@id" in given:
+            found = [d for d in self.docs.values() if given["@id"] in (d["id"], d.get("alert_id"))]
         if "COUNT(1)" in body["query"]:
             return httpx.Response(200, json={"Documents": [len(found)]})
         if "ORDER BY c.ts DESC" in body["query"]:
@@ -399,6 +401,33 @@ def test_all_pictures_are_one_gallery_with_tags(sentinel_app):
     assert [p["ts"] for p in gallery("&tag=movement&limit=1&offset=1")] == [now - 300]
     assert client.get("/v1/admin/sentinel/pictures", params={"tag": "cat"}, headers=ADMIN).status_code == 422
     assert client.get("/v1/admin/sentinel/pictures").status_code == 401
+
+
+def test_where_a_picture_is_in_the_gallery(sentinel_app):
+    client, cosmos, _ = sentinel_app
+    now = int(time.time())
+    both = now - 300  # PM2.5 and PM10 reached their limits with the same reading
+    for doc_type, alert_id, ts, image in (
+            ("motion_alert", "motion-20261226-133500", now - 100, None), ("pm_alarm", f"pm-pm10-{both}", both, True), ("pm_alarm", f"pm-pm25-{both}", both, True),
+            ("motion_alert", "motion-20261226-132200", now - 400, None), ("pm_alarm", f"pm-pm25-{now - 500}", now - 500, False),
+            ("motion_alert", "motion-20261201-120000", now - 25 * 86400, None)):
+        cosmos.docs[alert_id] = {"id": f"sentinel-pi-{alert_id}", "type": doc_type, "alert_id": alert_id, "ts": ts, "image": image}
+
+    def place(alert_id, query="hours=1"):
+        r = client.get(f"/v1/admin/sentinel/pictures/{alert_id}/place?{query}", headers=ADMIN)
+        assert r.status_code == 200, r.text
+        return r.json()["newer"]
+
+    listed = client.get("/v1/admin/sentinel/pictures?hours=1", headers=ADMIN).json()["pictures"]
+    assert len(listed) == 4 and [place(p["alert_id"]) for p in listed] == [0, 1, 2, 3], "as in the list"
+    assert place("motion-20261226-132200", "hours=1&tag=movement") == 1
+    assert place("motion-20261226-132200", "hours=1&tag=air") is None, "it has another tag"
+    assert place(f"pm-pm25-{now - 500}") is None, "an alarm without a photo"
+    assert place("motion-20261201-120000") is None and place("motion-20261201-120000", "hours=720") == 4
+    base = "/v1/admin/sentinel/pictures"
+    assert client.get(f"{base}/motion-20200101-000000/place", headers=ADMIN).status_code == 404
+    assert client.get(f"{base}/report-1/place", headers=ADMIN).status_code == 422
+    assert client.get(f"{base}/motion-20261226-133500/place").status_code == 401
 
 
 @pytest.fixture

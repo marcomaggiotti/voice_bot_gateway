@@ -8,7 +8,8 @@ import { AlertKind, AlertPage, AlertReport, AuthError, Device, HomeAlert, Sentin
 import { PERIODS, Period } from "./controls";
 import { Photo } from "./Gallery";
 import { ago, usePoll } from "./hooks";
-import { shortStamp } from "./pictures";
+import { useKept } from "./kept";
+import { inGallery, shortStamp } from "./pictures";
 import { inUse, preferred, withSensor } from "./sensors";
 
 const KINDS: Record<AlertKind, string> = { movement: "Movement", air: "Air alarm", sensor: "Air sensor", device: "Devices", network: "Network" };
@@ -19,13 +20,16 @@ const EXAMPLES = ["What caused the last air alarm, and did the weather play a pa
 
 export default function Alerts(props: ViewProps) {
   const { session, onAuthError } = props;
-  const [hours, setHours] = useState(PERIODS[0].hours);
-  const [kind, setKind] = useState<AlertKind | null>(null);
-  const [limit, setLimit] = useState(PAGE);
+  const [hours, setHours] = useKept("alerts hours", PERIODS[0].hours);
+  const [kind, setKind] = useKept<AlertKind | null>("alerts kind", null);
+  const [limit, setLimit] = useKept("alerts limit", PAGE);
   const query = new URLSearchParams({ days: String(hours / 24), limit: String(limit), tz: zone, ...(kind ? { kind } : {}) });
   const list = usePoll<AlertPage>(session, `/v1/admin/alerts?${query}`, EVERY_MS, onAuthError);
   const { data } = list;
-  const [open, setOpen] = useState<string | null>(null); // by its id, so that a new alert does not swap it for another
+  const [open, setOpen] = useState<HomeAlert | null>(null);
+  // Those with a photo open in the gallery; the arrows go through the others.
+  const others = data?.alerts.filter((a) => !a.image_url) ?? [], at = others.findIndex((a) => a.id === open?.id);
+  const next = (a: HomeAlert | undefined) => a && (() => setOpen(a));
   const access = { session, onAuthError };
   return (
     <div className="stack">
@@ -52,26 +56,28 @@ export default function Alerts(props: ViewProps) {
           </div>
         )}
         {data && !data.alerts.length && <p className="muted">None in this period.</p>}
-        {data && data.alerts.length > 0 && <ul className="home-alerts">{data.alerts.map((a) => <Item key={a.id} alert={a} session={session} onOpen={() => setOpen(a.id)} />)}</ul>}
+        {data && data.alerts.length > 0 && <ul className="home-alerts">{data.alerts.map((a) => <Item key={a.id} alert={a} session={session} onOpen={() => setOpen(a)} />)}</ul>}
         {data && data.total > data.alerts.length && limit < 200 && (
           <button className="ghost" onClick={() => setLimit((n) => Math.min(n + PAGE * 2, 200))} disabled={list.loading}>Show more</button>
         )}
       </section>
       <WhatRaisesOne {...props} />
-      {open && data && <AlertDialog {...access} alerts={data.alerts} id={open} onOpen={setOpen} onClose={() => setOpen(null)} />}
+      {open && <AlertDialog {...access} alert={others[at] ?? open} onNewer={next(others[at - 1])} onOlder={at < 0 ? undefined : next(others[at + 1])} onClose={() => setOpen(null)} />}
     </div>
   );
 }
 
-/** Clicking anywhere on it opens the alert, except on the link to the device. */
+/** Clicking anywhere on it opens the alert, except on the link to the device: its photo in the gallery, or what is known about it. */
 function Item({ alert: a, session, onOpen }: { alert: HomeAlert; session: Session; onOpen: () => void }) {
+  const label = `${a.title}, ${shortStamp(a.ts)}, ${a.device}`;
   return (
     <li>
       {a.image_url
         ? <span className="alarm-photo"><Photo src={a.thumb_url ? gatewayUrl(session, a.thumb_url) : null} /></span>
         : <span />}
       <div>
-        <button className="open-alert" aria-haspopup="dialog" aria-label={`Open: ${a.title}, ${shortStamp(a.ts)}, ${a.device}`} onClick={onOpen}>{a.title}</button>{" "}
+        {a.image_url ? <a className="open-alert" href={inGallery(a.device, a.alert_id)} aria-label={`Open in the gallery: ${label}`}>{a.title}</a>
+          : <button className="open-alert" aria-haspopup="dialog" aria-label={`Open: ${label}`} onClick={onOpen}>{a.title}</button>}{" "}
         <AlertBadge alert={a} />
         <div className="small">{shortStamp(a.ts)}{lasted(a) && ` · ${lasted(a)}`} · <a href={href(PAGE_OF[a.kind], a.device)}>{a.device}</a></div>
         {a.detail && <div className="muted small">{a.detail}</div>}
@@ -85,7 +91,7 @@ function Item({ alert: a, session, onOpen }: { alert: HomeAlert; session: Sessio
 /** Its report, only when the user asks for it: each look costs a little at OpenAI. If nothing happened since the last one,
  *  the gateway returns that one at once. */
 function Agent({ session, onAuthError, days, page }: Access & { days: number; page: AlertPage | null }) {
-  const [report, setReport] = useState<AlertReport | null>(null);
+  const [report, setReport] = useKept<AlertReport | null>(`alerts report ${days}`, null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const here = useRef(true);
@@ -112,7 +118,7 @@ function Agent({ session, onAuthError, days, page }: Access & { days: number; pa
   return (
     <section className="card panel" aria-busy={busy}>
       <h2>{report ? <>{question} <span className={`badge sev ${report.level}`}>{LEVELS[report.level]}</span></> : "Report of the alerts agent"}</h2>
-      {report && <Findings report={report} session={session} onAuthError={onAuthError} />}
+      {report && <Findings report={report} session={session} />}
       {page?.agent === false ? <p className="notice">The agent needs OPENAI_API_KEY on the gateway.</p>
         : nothing && !report ? <p className="muted">Nothing happened: no alerts in the last {period}.</p>
         : (
@@ -129,12 +135,9 @@ function Agent({ session, onAuthError, days, page }: Access & { days: number; pa
   );
 }
 
-function Findings({ report: r, ...access }: Access & { report: AlertReport }) {
-  const { session } = access;
-  const [open, setOpen] = useState<{ alerts: HomeAlert[]; id: string } | null>(null);
+function Findings({ report: r, session }: { report: AlertReport; session: Session }) {
   return (
     <>
-      {open && <AlertDialog {...access} {...open} onOpen={(id) => setOpen({ ...open, id })} onClose={() => setOpen(null)} />}
       <p className="headline">{r.headline}</p>
       <p>{r.summary}</p>
       {r.findings.length > 0 && (
@@ -146,9 +149,9 @@ function Findings({ report: r, ...access }: Access & { report: AlertReport }) {
               {f.alerts.some((a) => a.image_url) && (
                 <div className="finding-photos">
                   {f.alerts.filter((a) => a.image_url).map((a) => (
-                    <button key={a.id} aria-haspopup="dialog" aria-label={`Open: ${a.title}, ${shortStamp(a.ts)}`} onClick={() => setOpen({ alerts: f.alerts, id: a.id })}>
+                    <a key={a.id} href={inGallery(a.device, a.alert_id)} aria-label={`Open in the gallery: ${a.title}, ${shortStamp(a.ts)}`}>
                       <Photo src={gatewayUrl(session, a.thumb_url!)} /><span className="muted small">{shortStamp(a.ts)}</span>
-                    </button>
+                    </a>
                   ))}
                 </div>
               )}

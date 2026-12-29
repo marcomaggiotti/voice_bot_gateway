@@ -1,12 +1,11 @@
-// The peaks of the air chart: a click on one shows the photos of that time, and a click on a photo all that is known.
-import { useEffect, useState } from "react";
+// The peaks of the air chart: a click on one shows the photos of that time, and a click on a photo opens it in the gallery.
+import { useEffect } from "react";
 import type { Access } from "./App";
-import AlertDialog from "./AlertDialog";
-import { AirPeak, HomeAlert, gatewayUrl } from "./api";
+import { AirPeak, gatewayUrl } from "./api";
 import Description, { useDescriptions } from "./Description";
 import { Photo } from "./Gallery";
 import { duration } from "./hooks";
-import { shortStamp } from "./pictures";
+import { inGallery, shortStamp } from "./pictures";
 
 const NAMES = { pm25: "PM2.5", pm10: "PM10" } as const;
 const AHEAD = 24; // small photos loaded before they are asked for
@@ -23,10 +22,9 @@ export function usePhotosAhead({ session }: Access, peaks: AirPeak[]) {
 export function PeakCard({ peak, side, from, onClose, ...access }: Access & {
   peak: AirPeak; side: React.CSSProperties; from: number | null | undefined; onClose: () => void;
 }) {
-  const [open, setOpen] = useState<HomeAlert | null>(null);
   const descriptions = useDescriptions(access, peak.photos.map((a) => a.alert_id));
   useEffect(() => {
-    const key = (e: KeyboardEvent) => { if (e.key === "Escape" && !document.querySelector("dialog[open]")) onClose(); };
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [onClose]);
@@ -42,16 +40,15 @@ export function PeakCard({ peak, side, from, onClose, ...access }: Access & {
         <ul className="peak-photos">
           {peak.photos.map((a) => (
             <li key={a.id}>
-              <button aria-haspopup="dialog" aria-label={`Open: ${a.title}, ${shortStamp(a.ts)}`} onClick={() => setOpen(a)}>
+              <a href={inGallery(a.device, a.alert_id)} aria-label={`Open in the gallery: ${a.title}, ${shortStamp(a.ts)}`}>
                 <Photo src={a.thumb_url ? gatewayUrl(access.session, a.thumb_url) : null} />
                 <span className="small">{a.title}, {new Date(a.ts * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}</span>
-              </button>
+              </a>
               <Description id={a.alert_id} all={descriptions} />
             </li>
           ))}
         </ul>
       )}
-      {open && <AlertDialog {...access} alerts={peak.photos} id={open.id} onOpen={(id) => setOpen(peak.photos.find((a) => a.id === id)!)} onClose={() => setOpen(null)} />}
     </div>
   );
 }

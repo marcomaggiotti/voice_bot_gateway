@@ -1,14 +1,16 @@
 // The camera's pictures in one gallery, whatever they were taken for: a tag says why. They can be filtered,
-// and selected to download them or to put them in a PDF. The clip of a movement plays in the large view.
+// and selected to download them or to put them in a PDF. Each has an address (#camera/<device>/<alert id>): every
+// photo elsewhere in the dashboard leads to it, and the arrows of the large view go on from there.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Access, href } from "./App";
+import AlertDialog, { Clip } from "./AlertDialog";
 import { AuthError, Picture, PicturePage, PictureTag, Session, call, gatewayUrl } from "./api";
 import Description, { Descriptions, useDescriptions } from "./Description";
 import Icon from "./Icon";
-import { Choice, Period, periodText } from "./controls";
+import { Choice, PERIODS, Period, periodText } from "./controls";
 import { usePoll } from "./hooks";
 import type { PerPage } from "./pdf";
-import { Job, Saved, TAGS, clipNote, details, download, makePdf, shortStamp, stamp, tagOf } from "./pictures";
+import { Job, Saved, TAGS, alertOf, clipNote, details, download, inGallery, makePdf, shortStamp, stamp, tagOf } from "./pictures";
 
 const PAGE_SIZE = 6;
 const LIST_SIZE = 500; // the most that the gateway lists at once
@@ -22,24 +24,35 @@ const midnight = (day: string, plusDays = 0) => {
   const [y, m, d] = day.split("-").map(Number);
   return new Date(y, m - 1, d + plusDays).getTime() / 1000;
 };
-const today = () => {
-  const d = new Date();
+const dayOf = (ts: number) => {
+  const d = new Date(ts * 1000);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
+const today = () => dayOf(Date.now() / 1000);
 const dayName = (day: string) => new Date(midnight(day) * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 const count = (n: number) => `${n.toLocaleString()} ${n === 1 ? "picture" : "pictures"}`;
 /** Where the clip of a movement is, if it can be played here. */
-const clipOf = (p: Picture) => p.tag === "movement" && p.clip_url ? { url: p.clip_url, download: p.clip_download_url ?? p.clip_url } : null;
+const clipOf = (p: Picture): Clip | null => p.tag === "movement" && p.clip_url ? { url: p.clip_url, download: p.clip_download_url ?? p.clip_url } : null;
 
-export default function Gallery({ session, onAuthError }: Access) {
+const queryOf = ({ tag, hours, from, to }: Search) =>
+  `${from ? `start=${midnight(from)}&end=${midnight(to || from, 1)}` : `hours=${hours}`}${tag ? `&tag=${tag}` : ""}`;
+/** All pictures from then until now. */
+const since = (ts: number): Search => {
+  const period = PERIODS.find((p) => p.hours >= 168 && ts > Date.now() / 1000 - p.hours * 3600);
+  return { tag: null, hours: period?.hours ?? 168, from: period ? "" : dayOf(ts), to: period ? "" : today() };
+};
+
+/** `picture`: the one that the address names. */
+export default function Gallery({ session, onAuthError, picture }: Access & { picture: string | null }) {
   const [search, setSearch] = useState<Search>({ tag: null, hours: 168, from: "", to: "" });
   const [page, setPage] = useState(0);
   const { tag, hours, from, to } = search;
   const last = to || from;
   const typing = [from, to].some((d) => d && d < "2020"); // the year is half typed
   const badDates = typing || (!!from && last < from);
-  const query = `/v1/admin/sentinel/pictures?${from ? `start=${midnight(from)}&end=${midnight(last, 1)}` : `hours=${hours}`}${tag ? `&tag=${tag}` : ""}`;
-  const { data, error, stale } = usePoll<PicturePage>(session, badDates ? null : `${query}&limit=${PAGE_SIZE}&offset=${page * PAGE_SIZE}`, 30_000, onAuthError);
+  const [sought, setSought] = useState(picture); // its page is being looked for
+  const query = `/v1/admin/sentinel/pictures?${queryOf(search)}`;
+  const { data, error, stale } = usePoll<PicturePage>(session, badDates || sought ? null : `${query}&limit=${PAGE_SIZE}&offset=${page * PAGE_SIZE}`, 30_000, onAuthError);
   const list = data?.pictures ?? [], counts = data?.counts;
   const all = counts && Object.values(counts).reduce((a, b) => a + b, 0);
   const total = (tag ? counts?.[tag] : all) ?? 0;
@@ -47,9 +60,40 @@ export default function Gallery({ session, onAuthError }: Access) {
   useEffect(() => { if (data && !stale && page >= pages) setPage(pages - 1); }, [data, stale, page, pages]);
 
   // The open one is tracked by its id, so a new picture arriving does not swap it for another.
-  const [opened, setOpened] = useState<{ id: string; playing: boolean } | null>(null);
+  const [opened, setOpened] = useState<{ id: string; playing: boolean; picture?: Picture } | null>(null);
   const open = opened ? list.findIndex((p) => p.alert_id === opened.id) : -1;
-  const show = (p: Picture, playing = false) => setOpened({ id: p.alert_id, playing });
+  const show = (p: Picture, playing = false) => setOpened({ id: p.alert_id, playing, picture: p });
+  const shown = open >= 0 ? list[open] : opened?.picture;
+  const searches = useRef(0);
+  const [missing, setMissing] = useState<string | null>(null);
+  const seek = (id: string) => { searches.current++; setMissing(null); setSought(id); };
+  useEffect(() => {
+    if (!sought) return;
+    let left = false;
+    find(session, sought, search).then((found) => {
+      if (left) return;
+      if (found) {
+        setSearch(found.search);
+        setPage(Math.floor(found.newer / PAGE_SIZE));
+        setOpened((o) => (o?.id === sought ? o : { id: sought, playing: false }));
+      } else setMissing("This picture is not in the gallery: it may have been deleted.");
+    }).catch((e) => {
+      if (left) return;
+      if (e instanceof AuthError) onAuthError();
+      else setMissing(`The picture could not be looked for: ${(e as Error).message}`);
+    }).finally(() => { if (!left) setSought(null); });
+    return () => { left = true; };
+  }, [sought]);
+  useEffect(() => {
+    if (picture) seek(picture); else setOpened(null);
+  }, [picture]);
+  useEffect(() => { // new pictures moved it to another page
+    if (open >= 0) searches.current = 0;
+    else if (opened && data && !stale && !sought && !turning && searches.current < 3) seek(opened.id);
+  }, [opened, open, data, stale, sought]);
+  const named = opened?.id ?? sought;
+  useEffect(() => { history.replaceState(null, "", named ? inGallery(session.device, named) : href("Camera", session.device)); }, [named, session.device]);
+
   // In the large view, the arrows go on to the pictures of the next page.
   const [turning, setTurning] = useState<"newer" | "older" | null>(null);
   const turn = (to: "newer" | "older") => { setTurning(to); setPage(page + (to === "older" ? 1 : -1)); };
@@ -67,7 +111,15 @@ export default function Gallery({ session, onAuthError }: Access) {
     setPage(0);
     setTurning(null);
     setOpened(null);
+    setMissing(null);
   }
+  function close() {
+    setTurning(null);
+    setOpened(null);
+    document.getElementById(`picture-${opened?.id}`)?.focus(); // also when the user came here from another page
+  }
+  const newer = open > 0 ? () => show(list[open - 1]) : open === 0 && page > 0 && !turning && !stale ? () => turn("newer") : undefined;
+  const older = open < 0 || stale ? undefined : open < list.length - 1 ? () => show(list[open + 1]) : page < pages - 1 && !turning ? () => turn("older") : undefined;
 
   async function selectAll() {
     setGathering({ busy: true });
@@ -107,6 +159,8 @@ export default function Gallery({ session, onAuthError }: Access) {
         </div>
       </div>
       {badDates && !typing && <p className="error">"To" is before "From".</p>}
+      {sought && !opened && <p className="muted" role="status">Looking for the picture…</p>}
+      {missing && <p className="error" role="alert">{missing}</p>}
       {(error || gathering.error) && <p className="error">{error ?? gathering.error}</p>}
       {data && !list.length && (
         <p className="muted">
@@ -122,13 +176,29 @@ export default function Gallery({ session, onAuthError }: Access) {
       </ul>
       {pages > 1 && <Pager page={page} pages={pages} onPage={setPage} />}
       <SelectionBar session={session} onAuthError={onAuthError} pictures={selection.pictures} onClear={selection.clear} />
-      {opened && open >= 0 && (
-        <Lightbox session={session} onAuthError={onAuthError} list={list} index={open} descriptions={descriptions} playing={opened.playing} onIndex={(i) => show(list[i])}
-                  onNewer={page > 0 && !turning ? () => turn("newer") : undefined} onOlder={page < pages - 1 && !turning ? () => turn("older") : undefined}
-                  onClose={() => { setTurning(null); setOpened(null); }} selected={selection.has(list[open])} onSelect={(on) => selection.toggle(list[open], on)} />
+      {opened && shown && (
+        <AlertDialog session={session} onAuthError={onAuthError} alert={alertOf(shown, session.device ?? "")} onNewer={newer} onOlder={older} onClose={close}
+                     position={open >= 0 && !stale ? `${page * PAGE_SIZE + open + 1} of ${total}` : undefined}
+                     photo={{ clip: clipOf(shown), note: clipNote(shown), playing: opened.playing, actions: (
+                       <Actions session={session} onAuthError={onAuthError} picture={shown} selected={selection.has(shown)} onSelect={(on) => selection.toggle(shown, on)} />
+                     ) }} />
       )}
     </section>
   );
+}
+
+/** On which page of the gallery a picture is: with the search of now, or if it is not in that, among all since then. */
+async function find(session: Session, id: string, search: Search): Promise<{ search: Search; newer: number } | null> {
+  const place = (s: Search) => call<{ ts: number; newer: number | null }>(session, `/v1/admin/sentinel/pictures/${encodeURIComponent(id)}/place?${queryOf(s)}`);
+  try {
+    const { ts, newer } = await place(search);
+    if (newer != null) return { search, newer };
+    const wider = since(ts), there = await place(wider);
+    return there.newer == null ? null : { search: wider, newer: there.newer };
+  } catch (e) {
+    if (e instanceof Error && e.message.includes("no such picture")) return null;
+    throw e;
+  }
 }
 
 /** The pictures chosen, also those of other pages and filters. `list`: those on the screen now. */
@@ -163,7 +233,7 @@ function Shot({ session, picture: p, descriptions, selected, onOpen, onPlay, onS
 }) {
   return (
     <li className={selected ? "selected" : ""}>
-      <button className="shot" onClick={onOpen} aria-label={`Open: ${tagOf(p).text}, ${stamp(p.ts)}`}>
+      <button className="shot" id={`picture-${p.alert_id}`} onClick={onOpen} aria-label={`Open: ${tagOf(p).text}, ${stamp(p.ts)}`}>
         <span className="shot-photo"><Photo src={p.thumb_url ? gatewayUrl(session, p.thumb_url) : null} /><Tag picture={p} /></span>
         <strong>{shortStamp(p.ts)}</strong>
         <span className="muted small">{details(p)}</span>
@@ -268,70 +338,15 @@ export function Photo({ src, full = false }: { src: string | null; full?: boolea
   return <img src={src} alt={full ? "The picture in full size" : ""} loading={full ? "eager" : "lazy"} onError={() => setFailed(src)} />;
 }
 
-/** The photo and, in its place, the clip of the movement. It comes straight from the media storage. */
-function Shown({ session, picture: p, playing }: { session: Session; picture: Picture; playing: boolean }) {
-  const clip = clipOf(p), photo = p.image_url ? gatewayUrl(session, p.image_url) : null;
-  // The link that it started with: the list brings a new one every hour, which would start it again.
-  const [source, setSource] = useState(playing && clip ? clip.url : null);
-  const [failed, setFailed] = useState(false);
-  const video = useRef<HTMLVideoElement>(null);
-  useEffect(() => { video.current?.focus(); }, [source]); // so that the space bar and the arrow keys are for the clip
-  if (source && !failed) {
-    return <video ref={video} src={source} poster={photo ?? undefined} controls autoPlay playsInline onError={() => setFailed(true)}
-                  aria-label={`Clip of the movement, ${stamp(p.ts)}`} />;
-  }
-  return (
-    <div className="shown">
-      <Photo src={photo} full />
-      {clip && !failed && <button className="play" onClick={() => setSource(clip.url)} aria-label="Play the clip"><Icon name="play" /></button>}
-      {failed && <span className="shown-note" role="alert">The clip cannot be played here. Download it instead.</span>}
-    </div>
-  );
-}
-
-function Lightbox({ session, onAuthError, list, index, descriptions, playing, onIndex, onNewer, onOlder, onClose, selected, onSelect }: Access & {
-  list: Picture[]; index: number; descriptions: Descriptions; playing: boolean; onIndex: (i: number) => void; onNewer?: () => void; onOlder?: () => void; onClose: () => void; selected: boolean; onSelect: (on: boolean) => void;
-}) {
-  const p = list[index];
-  const newer = index > 0 ? () => onIndex(index - 1) : onNewer, older = index < list.length - 1 ? () => onIndex(index + 1) : onOlder;
+/** What the large view offers beside the photo. */
+function Actions({ session, onAuthError, picture: p, selected, onSelect }: Access & { picture: Picture; selected: boolean; onSelect: (on: boolean) => void }) {
   const { work, result, run, forget } = useFiles({ session, onAuthError });
-  const closeRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => { if (!playing) closeRef.current?.focus(); }, []); // a clip that plays has it
   useEffect(forget, [p.alert_id, forget]);
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-      if (e.target instanceof HTMLVideoElement) return; // there they go back and forward in the clip
-      if (e.key === "ArrowLeft") newer?.();
-      if (e.key === "ArrowRight") older?.();
-    };
-    window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
-  }, [onClose, newer, older]);
-
-  const clip = clipOf(p), note = clipNote(p);
   return (
-    <div className="lightbox" role="dialog" aria-modal="true" aria-label={`${tagOf(p).text}, ${stamp(p.ts)}`}
-         onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <figure>
-        <Shown key={p.alert_id} session={session} picture={p} playing={playing} />
-        <figcaption>
-          <Tag picture={p} />
-          <strong>{stamp(p.ts)}</strong>
-          <span>{details(p)}</span>
-          {note && <span>{note}</span>}
-          <Description key={p.alert_id} id={p.alert_id} all={descriptions} open />
-          {result?.bad && <span role="status">{result.text}</span>}
-          <span className="nav">
-            <label><input type="checkbox" checked={selected} onChange={(e) => onSelect(e.target.checked)} />Select</label>
-            <button className="ghost" disabled={!!work} onClick={() => run([p], download)}>{work ? "Loading…" : clip ? "Download photo" : "Download"}</button>
-            {clip && <a className="button ghost" href={clip.download}>Download clip</a>}
-            <button className="ghost" disabled={!newer} onClick={newer} aria-label="Newer">←</button>
-            <button className="ghost" disabled={!older} onClick={older} aria-label="Older">→</button>
-            <button ref={closeRef} onClick={onClose}>Close</button>
-          </span>
-        </figcaption>
-      </figure>
-    </div>
+    <>
+      <label><input type="checkbox" checked={selected} onChange={(e) => onSelect(e.target.checked)} />Select</label>
+      <button className="ghost" disabled={!!work} onClick={() => run([p], download)}>{work ? "Loading…" : "Download photo"}</button>
+      {result?.bad && <span className="error small" role="status">{result.text}</span>}
+    </>
   );
 }

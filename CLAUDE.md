@@ -35,6 +35,8 @@ What the code does not say. Setup and endpoints are in README.md.
 - **The user edits the agents of the home** (Agents page). `ALERTS`, `AIR` and `WEATHER` in the code are only their originals; what the
   user changed is in Cosmos DB and wins. The keys of agents and of `SOURCES` (`app/agent_sources.py`) are stored: do not rename
   them. A source only reads, and never gives out photos, signed links or the network monitor's data.
+- **A stored photo opens in one place**, the gallery of its camera (the user's wish): link to it with `inGallery` of `web/src/pictures.ts`,
+  never to the image itself or to a pop-up. `useKept` keeps what a page would lose on the way there and back.
 - **detect_image_engine_local** runs on the user's PC and stores `<alert id>.result.json` next to a photo in Azure. Its fields are
   `StoredResult` in its `detect_local/web.py`, ours `PhotoResult` in `app/tools/alert_details.py`. The gateway never writes that file, and
   the agents do not get it: it says what goes on in the home. Only the Summary page sends the descriptions to OpenAI, without the photos,

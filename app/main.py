@@ -56,6 +56,8 @@ about AIR_DEVICE_ID.
   GET  /v1/admin/sentinel/pictures       the camera's pictures, each with its tag (movement, air
                                  alarm, air sensor): ?tag=, and the same as the next one. A
                                  movement also has signed links to its clip in the media storage
+  GET  /v1/admin/sentinel/pictures/{id}/place   where a picture is in that list, with the same ?tag= and period:
+                                 how many are newer; null if it is not in it
   GET  /v1/admin/sentinel/descriptions?ids=&ids=  what the detection program wrote about these photos
   POST /v1/admin/photos/summary  {"start", "end", "tz", "device"}: what all descriptions of a period say together (app/photo_summary.py)
   GET  /v1/admin/air/peaks?over= the peaks of the /v1/air chart, each with the photos of that time (app/tools/air_peaks.py)
@@ -1568,9 +1570,12 @@ async def sentinel_alerts(
             "alerts": rows}
 
 
+Tag = Literal["movement", "air", "sensor"]
+
+
 @app.get("/v1/admin/sentinel/pictures", dependencies=[Admin])
 async def sentinel_pictures(
-    request: Request, s: OfDevice, during: During, tag: Literal["movement", "air", "sensor"] | None = None,
+    request: Request, s: OfDevice, during: During, tag: Tag | None = None,
     limit: int = Query(24, ge=1, le=500), offset: Offset = 0,
 ) -> dict:
     _cosmos_ready(s)
@@ -1581,6 +1586,21 @@ async def sentinel_pictures(
     _link_photos(s, rows)
     _link_clips(request, s, rows)
     return {"device_id": s.air_device_id, "counts": counts, "offset": offset, "limit": limit, "pictures": rows}
+
+
+@app.get("/v1/admin/sentinel/pictures/{alert_id}/place", dependencies=[Admin])
+async def place_of_a_picture(request: Request, s: OfDevice, alert_id: str, during: During, tag: Tag | None = None) -> dict:
+    if not ALERT_ID.match(alert_id):
+        raise HTTPException(422, "bad alert id")
+    _cosmos_ready(s)
+    http = request.app.state.http
+    try:
+        doc = await alert_details.find(http, s, alert_id)
+        if doc is None:
+            raise HTTPException(404, "no such picture")
+        return {"ts": int(doc["ts"]), "newer": await sentinel.place(http, s, doc, *during, tag)}
+    except httpx.HTTPError as exc:
+        raise _cosmos_error(exc) from exc
 
 
 DESCRIPTIONS_AT_ONCE = 8

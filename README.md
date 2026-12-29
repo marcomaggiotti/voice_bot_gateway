@@ -76,14 +76,18 @@ pages open with it too if that device has their sensor. **All cameras** shows th
 - **Camera:** the Pi's camera, with day / night mode. Also the live view on request
   (a frame a second while the page is open).
   - **Peaks in the Air chart:** each peak of PM2.5 or PM10 from 25 µg/m³ on shows a small photo of that time, or a circle if there
-    is none or no room for it. A click on it, or near it, shows the photos of that time, and a click on a photo opens it with its time, the dust, the weather and its description. The
+    is none or no room for it. A click on it, or near it, shows the photos of that time, and a click on a photo opens it in the gallery. The
     Pi takes a photo at each peak without sending a message; *Photo of a peak from* on the Air page changes the limit or
     turns it off. For peaks from before the Pi had this there is only a photo if something moved at that time.
   - **Descriptions:** under each picture stands `description: available` or `description: none`. A click opens the text in place.
   - **Pictures:** all in one gallery, whatever they were taken for. A tag says why: a movement, an
     air alarm (PM2.5 / PM10) or a problem of the air sensor. The last 6 show at once, the others on the
-    next pages, 6 on each. Filter them by tag and by date. The
-    clip of a movement plays in the large view and can be downloaded.
+    next pages, 6 on each. Filter them by tag and by date. A click opens the large view, with all that is
+    known (see [One alert in detail](#one-alert-in-detail)); its arrows go through all pictures of the search. The
+    clip of a movement plays there and can be downloaded.
+  - **Every photo leads to the gallery:** a click on one on the Overview, Alerts, Summary or Air page opens it there, on its page
+    among the others. Each picture has an address (`#camera/<device>/<alert id>`), so a bookmark or a reload finds it again. The
+    browser's Back button returns to the page you came from, with its report, summary and period.
   - **Select pictures** (with Shift: all up to there), also on several pages and with several
     filters, to download them, together in a ZIP file, or to make a PDF with 2, 6 or 12 on a page
     and the date, tag and values of each. The browser makes these files, of up to 1000 pictures.
@@ -137,7 +141,7 @@ for another one, and the only one that `AIR_PUBLIC` opens. The dashboard finds t
 
 ## One alert in detail
 
-A click on an alert shows its photo and, for the time when it began:
+A click on an alert opens its photo in the gallery (one without a photo opens on the page). Beside it, for the time when it began:
 
 - **In the photo:** the description, the answer to your prompt, the objects with their outlines, and the action with
   its reason. They come from `detect-local web`, the gallery of the program that looks at the photos on your own PC (repo
@@ -463,6 +467,7 @@ The `/v1/admin/*` endpoints used by the dashboard accept only `ADMIN_API_KEY`.
 | PUT, DELETE | `/v1/admin/agents/<key>` | as above, and `report` for `alerts` | changes one; DELETE removes it, or brings back the original of the three (admin key) |
 | POST | `/v1/admin/agents/<key>/ask` | `{"text": "..."}` | its `answer` and the `talk` (admin key) |
 | POST | `/v1/admin/photos/summary` | `{"start": 1798000000, "end": 1798086400, "tz": "Europe/Zurich", "device": null}` | all descriptions of the photos of a period (`photos`), and the `summary` that the AI wrote of them, or null without any. `device`: only that camera (admin key) |
+| GET | `/v1/admin/sentinel/pictures/<alert id>/place` | none | where a picture is in the gallery, with the same `?tag=` and period: `{"ts", "newer"}`, null if it is not in it (admin key) |
 | GET | `/v1/admin/sentinel/descriptions?ids=<alert id>&ids=…` | none | what the detection program wrote about up to 60 photos: `{"text", "error"}`, or null for one without a description (admin key) |
 | GET | `/v1/admin/sentinel/pictures?hours=168` | none | all pictures of the camera, newest first, each with its `tag`: `movement`, `air` or `sensor` (`&tag=` for one of them), and the `counts` of each. A movement whose clip is in the media storage has a signed `clip_url` and `clip_download_url`. The rest as the next one (admin key) |
 | GET | `/v1/admin/sentinel/alerts?hours=168` | none | movement alerts, newest first, with signed `thumb_url` / `image_url`, and their `total`. `start`/`end` (unix time) instead of `hours`; `limit` and `offset` for pages (admin key) |

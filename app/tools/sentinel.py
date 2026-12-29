@@ -22,6 +22,7 @@ The lights settings are the gateway's own (app/tools/alarm_lights.py). They are 
 from __future__ import annotations
 
 import asyncio
+import math
 import time
 
 import httpx
@@ -111,12 +112,27 @@ async def pictures(http: httpx.AsyncClient, settings, since: int, until: int, ta
                    offset: int = 0) -> tuple[list[dict], dict[str, int]]:
     """One page of the camera's pictures in [since, until), newest first, each with its `tag`: why the
     camera took it. All of them, or those with one tag. And how many there are with each."""
-    which = PICTURES[tag] if tag else " OR ".join(f"({p})" for p in PICTURES.values())
+    which = _with_tag(tag)
     rows, *counts = await asyncio.gather(
         _page(http, settings, which, since, until, limit, offset),
         *(_count(http, settings, p, since, until) for p in PICTURES.values()))
     tags = {"motion_alert": "movement", "pm_alarm": "air", "pm_peak": "air", "sensor_alert": "sensor"}
     return [{**row, "tag": tags[row["type"]]} for row in rows], dict(zip(PICTURES, counts))
+
+
+def _with_tag(tag: str | None) -> str:
+    return PICTURES[tag] if tag else " OR ".join(f"({p})" for p in PICTURES.values())
+
+
+async def place(http: httpx.AsyncClient, settings, doc: dict, since: int, until: int, tag: str | None) -> int | None:
+    """How many pictures come before this one in the list of `pictures`; None: it is not in it."""
+    ts, alert_id = doc["ts"], doc.get("alert_id")
+    if not since <= ts < until:
+        return None
+    after = math.nextafter(ts, math.inf)  # two alarms can begin with the same reading
+    newer, same = await asyncio.gather(_count(http, settings, _with_tag(tag), after, until),
+                                       _page(http, settings, _with_tag(tag), ts, after, 100, 0))
+    return next((newer + i for i, d in enumerate(same) if d.get("alert_id") == alert_id), None)
 
 
 async def pm_alarms(http: httpx.AsyncClient, settings, since: int, limit: int = 300) -> list[dict]:
