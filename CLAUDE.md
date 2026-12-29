@@ -37,6 +37,8 @@ What the code does not say. Setup and endpoints are in README.md.
   them. A source only reads, and never gives out photos, signed links or the network monitor's data.
 - **A photo without a result is unknown, not "no cat"** (`app/cat.py`): only what the user processed on the PC says anything. Keep the two apart
   in every number.
+- **The charts of the Cat page are the user's** (`app/charts.py`, `web/src/charts/`). The names of styles and values are stored: do not rename
+  them, and add a style in both places. In every style a place without a checked photo is empty and says so; there is never a second scale.
 - **A stored photo opens in one place**, the gallery of its camera (the user's wish): link to it with `inGallery` of `web/src/pictures.ts`,
   never to the image itself or to a pop-up. `useKept` keeps what a page would lose on the way there and back.
 - **detect_image_engine_local** runs on the user's PC and stores `<alert id>.result.json` next to a photo in Azure. Its fields are

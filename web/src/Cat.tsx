@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { zone } from "./AgentChat";
 import { ViewProps } from "./App";
 import { AuthError, CatData, HomeAlert, call, gatewayUrl } from "./api";
-import { Columns } from "./Columns";
+import Board from "./charts/Board";
 import { Choice } from "./controls";
 import { Photo } from "./Gallery";
 import { useKept } from "./kept";
@@ -12,11 +12,9 @@ import { withSensor } from "./sensors";
 
 const PERIODS = [{ value: 1, label: "Today" }, { value: 7, label: "7 days" }, { value: 30, label: "30 days" }, { value: 90, label: "90 days" }];
 const NEWEST = 6, SHOWN_DAYS = 7;
-const CAT = [{ name: "Cat", color: "var(--series-1)" }];
 const times = (n: number) => `${n.toLocaleString()} ${n === 1 ? "time" : "times"}`;
 const photos = (n: number) => `${n.toLocaleString()} ${n === 1 ? "photo" : "photos"}`;
 const hour = (h: number) => `${String(h).padStart(2, "0")}:00`;
-const span = (h: number) => `${hour(h)} to ${hour((h + 1) % 24)}`;
 const dayName = (day: string) => new Date(`${day}T12:00`).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
 const axisDay = (day: string) => new Date(`${day}T12:00`).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 const clock = (ts: number) => new Date(ts * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
@@ -70,18 +68,18 @@ export default function Cat({ session, onAuthError, devices }: ViewProps) {
         {error && <p className="error" role="alert">{error}</p>}
         {busy && !kept && <p className="muted" role="status">It reads what was found in each photo. With many photos this can take a minute.</p>}
       </section>
-      {kept && <div className={wanted ? "stack refreshing" : "stack"}><Result session={session} d={kept.data} /></div>}
+      {kept && <div className={wanted ? "stack refreshing" : "stack"}><Result session={session} onAuthError={onAuthError} d={kept.data} /></div>}
     </div>
   );
 }
 
-function Result({ session, d }: Pick<ViewProps, "session"> & { d: CatData }) {
-  const open = d.photos - d.checked, blank = d.days.filter((x) => !x.checked).length;
+function Result({ session, onAuthError, d }: Pick<ViewProps, "session" | "onAuthError"> & { d: CatData }) {
+  const open = d.photos - d.checked;
   const newest = [...d.seen].reverse();
   return (
     <>
       {open > 0 && (
-        <section className="card panel" role="note">
+        <section className="card panel no-print" role="note">
           <strong>{d.checked ? `${photos(open)} of ${d.photos.toLocaleString()} not checked for a cat` : "No movement photo is checked for a cat yet"}</strong>
           <p className="small">
             The cat can be in them too, so the real numbers can be higher. To count them, select them in the gallery of your detection program
@@ -95,25 +93,11 @@ function Result({ session, d }: Pick<ViewProps, "session"> & { d: CatData }) {
       {d.checked > 0 && (
         <>
           <Tiles d={d} />
-          {d.total > 0 && (
-            <>
-              {d.days.length > 1 && (
-                <section className="card">
-                  <h2>Per day</h2>
-                  <Columns series={CAT} label="How often the cat moved, by day"
-                           rows={d.days.map((x, i) => ({ id: i, axis: axisDay(x.day), values: [x.cat], name: `${dayName(x.day)}${x.checked ? "" : ", no photo checked"}` }))} />
-                  {blank > 0 && <p className="muted small">{blank} {blank === 1 ? "day has" : "days have"} no checked photo: empty here does not mean that the cat did not move.</p>}
-                </section>
-              )}
-              <section className="card">
-                <h2>Rush hours</h2>
-                <Columns series={CAT} label="How often the cat moved, by hour of the day"
-                         rows={d.hours.map((x, h) => ({ id: h, name: span(h), axis: hour(h), values: [x.cat] }))} />
-                <p className="muted small">{d.rush_hours.length ? `All days together. Busiest: ${d.rush_hours.map((h) => `${span(h)} (${times(d.hours[h].cat)})`).join(", ")}.`
-                  : "All days together. Too few times yet to name rush hours."}</p>
-              </section>
-            </>
-          )}
+        </>
+      )}
+      <Board session={session} onAuthError={onAuthError} d={d} />
+      {d.checked > 0 && (
+        <>
           {newest.length > 0 && (
             <section className="card panel">
               <h2>Last seen</h2>

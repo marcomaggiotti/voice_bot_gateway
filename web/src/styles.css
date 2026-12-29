@@ -678,3 +678,59 @@ button.link { justify-self: start; margin: 0; padding: 0; background: transparen
 .cat-times { display: flex; flex-wrap: wrap; gap: .25rem .7rem; font-variant-numeric: tabular-nums; }
 .cat-times a { color: var(--accent); }
 @media (max-width: 600px) { .chart.columns text { font-size: 22px; } } /* the chart is shrunk to less than half */
+
+/* ---- Charts of a report ---- */
+.table-scroll.whole { max-height: none; }
+:root { --c0: #a3a3a3; --c1: #257de0; --c2: #f47230; --c3: #00b894; --c4: #f2a600; --c5: #ee7fac; --c6: #008a17; --c7: #6a4ce2; --c8: #ec4647; } /* neighbours can be told apart, also colour-blind */
+@media (prefers-color-scheme: dark) {
+  :root { --c0: #707070; --c1: #338ced; --c2: #e76624; --c3: #00a888; --c4: #d28e05; --c5: #e24d8b; --c6: #0aac23; --c7: #9887ef; --c8: #eb6263; }
+}
+.board-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.board-bar h2 { margin: 0 auto 0 0; }
+.removed { margin: 0; }
+.board { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr)); gap: 1rem; align-items: start; }
+.chart-card.wide { grid-column: 1 / -1; }
+.chart-card header { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; margin-bottom: .6rem; }
+.chart-card h3, .chart-preview h3 { margin: 0; flex: 1 1 10rem; color: var(--text-primary); font-size: 1rem; overflow-wrap: anywhere; }
+.chart-card header button { padding: .25rem .55rem; font-size: .85rem; }
+.chart-note { white-space: pre-wrap; overflow-wrap: anywhere; margin: .5rem 0; }
+.nothing { padding: 2rem 0; text-align: center; }
+.drawing { position: relative; min-width: 0; }
+.chart.drawn { display: block; width: auto; max-width: 100%; height: auto; margin: 0 auto; }
+.chart.drawn text { font-size: 12px; }
+.chart.drawn .strong { fill: var(--text-primary); font-weight: 600; }
+.chart.drawn .figure { fill: var(--text-primary); font-size: 24px; font-weight: 600; font-variant-numeric: normal; }
+.chart.drawn .series { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart.drawn .ringed, .chart.drawn .part { stroke: var(--surface-1); stroke-width: 2; }
+.chart.drawn .track { fill: var(--border); opacity: .5; }
+.chart.drawn .leader { fill: none; stroke: var(--text-secondary); stroke-width: 1; }
+.chart.drawn .leader.over { stroke: var(--text-primary); pointer-events: none; }
+.chart.drawn .needle { fill: var(--text-primary); }
+.chart.drawn .axis { stroke: var(--text-secondary); }
+.chart.drawn .hole { fill: var(--surface-1); }
+.chart.drawn .shore { fill: none; stroke: var(--surface-1); stroke-width: 1; }
+.legend .key.square { width: 10px; height: 10px; border-radius: 2px; }
+.chart-dialog { width: min(1100px, calc(100vw - 2rem)); }
+.chart-error { margin: .8rem 1.1rem 0; }
+.chart-edit { display: grid; grid-template-columns: minmax(0, 3fr) minmax(260px, 2fr); gap: 1.2rem; padding: 1rem 1.1rem; }
+.chart-preview { min-width: 0; }
+.chart-preview h3 { margin-bottom: .6rem; }
+.chart-form { display: grid; gap: .7rem; align-content: start; }
+.chart-form label { display: grid; gap: .25rem; margin: 0; }
+.styles-title { margin: 0 1.1rem .5rem; }
+.chart-styles { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: .6rem; padding: 0 1.1rem 1.1rem; }
+.chart-style { display: flex; flex-direction: column; gap: .2rem; padding: .6rem; text-align: left; background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--border); border-radius: 8px; }
+.chart-style:hover { border-color: var(--accent); }
+.chart-style.active { border-color: var(--accent); background: var(--selected); }
+.chart-example { display: block; height: 130px; overflow: hidden; pointer-events: none; }
+.chart-example > span { display: block; width: 300px; transform: scale(.44); transform-origin: 0 0; }
+.chart-example :is(.legend, p) { display: none; }
+@media (max-width: 600px) { .chart-card h3, .board-bar h2 { flex: 1 0 100%; } }
+@media (max-width: 760px) { .chart-edit { grid-template-columns: 1fr; } .chart-styles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media print {
+  .k-app { padding: 0 !important; }
+  .k-side, .k-bar, .k-scrim, .sensor-bar, .no-print, .cat-choices, .chart-card header button, .board-bar button, .removed { display: none !important; }
+  .card, .chart-card { break-inside: avoid; }
+  .table-scroll { max-height: none; overflow: visible; }
+  * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+}

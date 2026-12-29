@@ -61,6 +61,7 @@ about AIR_DEVICE_ID.
   GET  /v1/admin/sentinel/descriptions?ids=&ids=  what the detection program wrote about these photos
   POST /v1/admin/photos/summary  {"start", "end", "tz", "device"}: what all descriptions of a period say together (app/photo_summary.py)
   GET  /v1/admin/cat?start=&end=&tz=&device=  how often the cat was seen, by day and by hour, and its photos (app/cat.py)
+  GET/PUT /v1/admin/charts/cat   the charts that the user put on the Cat page (app/charts.py)
   GET  /v1/admin/air/peaks?over= the peaks of the /v1/air chart, each with the photos of that time (app/tools/air_peaks.py)
   GET  /v1/admin/sentinel/alerts         movement alerts, with signed photo URLs: ?hours=, or
                                          ?start=&end= (unix time); pages with &limit=&offset=
@@ -120,13 +121,14 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Res
 from openai import AsyncOpenAI
 from pydantic import BaseModel, ConfigDict, Field
 
-from app import activity, cat, media, speech
+from app import activity, cat, charts, media, speech
 from app.agents import Orchestrator
 from app.agent_sources import DATA, SERVICES, SOURCES, Home
 from app.air_agents import AIR, WEATHER
 from app.alert_agent import ALERTS, AlertReports
 from app.home_agents import Refused, Team
 from app.langchain_agents import COMMON, Model, NotAvailable, Talk
+from app.charts import MOST as MOST_CHARTS, Chart
 from app.config import Settings, get_settings
 from app.memory import ConversationMemory
 from app.photo_summary import FILES_AT_ONCE, MOST as MOST_PHOTOS, PhotoSummary, described, taken
@@ -1135,7 +1137,38 @@ async def cat_statistics(
     said = ["unknown"] * (len(photos) - len(looked)) + [cat.seen(r["data"]) for r in results]
     found = {what: _with_photos(s, [p for p, w in zip(photos, said) if w == what]) for what in ("cat", "perhaps")}
     return {"start": start, "end": end, "device": device, "looked": len(looked), "unreadable": sum(bool(r["error"]) for r in results),
-            **cat.statistics([(p["ts"], w) for p, w in zip(photos, said)], start, end, zone), "seen": found["cat"], "perhaps": found["perhaps"]}
+            **cat.statistics([(p["ts"], w) for p, w in zip(photos, said)], start, end, zone), "seen": found["cat"], "perhaps": found["perhaps"],
+            "moments": [{"ts": p["ts"], "device": p["device"], "alert_id": p["alert_id"], "what": w} for p, w in zip(photos, said)]}
+
+
+class ChartList(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    charts: list[Chart] | None = Field(max_length=MOST_CHARTS, description="null: those that the page starts with")
+    version: int = Field(ge=0, description="of the charts that were changed")
+
+
+@app.get("/v1/admin/charts/{page}", dependencies=[Admin])
+async def report_charts(request: Request, page: charts.Page) -> dict:
+    s = request.app.state.settings
+    _cosmos_ready(s)
+    try:
+        return await charts.read(request.app.state.http, s, page)
+    except httpx.HTTPError as exc:
+        raise _cosmos_error(exc) from exc
+
+
+@app.put("/v1/admin/charts/{page}", dependencies=[Admin])
+async def change_report_charts(request: Request, page: charts.Page, body: ChartList) -> dict:
+    s = request.app.state.settings
+    _cosmos_ready(s)
+    if len({c.id for c in body.charts or []}) != len(body.charts or []):
+        raise HTTPException(422, "two charts have the same id")
+    try:
+        return await charts.store(request.app.state.http, s, page, body.charts, body.version, int(time.time()))
+    except charts.Changed:
+        raise HTTPException(409, "The charts were changed in another window. Reload the page, then try again.") from None
+    except httpx.HTTPError as exc:
+        raise _cosmos_error(exc, writing=True) from exc
 
 
 async def _with_agent(request: Request, agent: str, question: str, work):

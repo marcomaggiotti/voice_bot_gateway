@@ -146,6 +146,7 @@ export type CatData = {
   start: number; end: number; device: string | null; total: number; photos: number; checked: number; looked: number; unreadable: number;
   days: { day: string; cat: number; checked: number; photos: number }[]; hours: { cat: number; checked: number }[];
   per_day: number | null; busiest_day: { day: string; cat: number } | null; rush_hours: number[]; seen: HomeAlert[]; perhaps: HomeAlert[];
+  moments: { ts: number; device: string; alert_id: string; what: "cat" | "perhaps" | "none" | "unknown" }[]; // every movement, oldest first
 };
 /** POST /v1/admin/photos/summary. `looked`: how many of the pictures, the newest, it looked for a description of. */
 export type PhotoSummary = {
