@@ -65,6 +65,12 @@ pages open with it too if that device has their sensor. **All cameras** shows th
   an AI reads all the descriptions of its photos and writes what they say together, the main moments with their photos, and what was unusual.
   Below are all the descriptions it used. Photos that your detection program has not processed have none, and are left out. The
   descriptions go to OpenAI, with their time and camera, only when you press the button; the photos do not. It looks at the newest 1500 photos at most.
+- **Cat:** how often the cat moved, per day and per hour of the day, for today, 7, 30 or 90 days, with its rush hours, the average, and
+  every time as a link to its photo (`app/cat.py`). It counts the movement photos in which your detection program found a `cat`:
+  - A photo that you did not process there is shown as "not checked", never as "no cat". `detect-local run` does not store what it
+    finds, so process the photos in the gallery of `detect-local web`.
+  - The camera takes at most one movement photo in the minutes that you set on its page, so several movements close together count once.
+  - When only the description mentions a cat, the photo is listed, but not counted: the text can also be "no cat".
 - **Alerts:** everything that raised an alert at home, from all devices in one list: movements with their
   photo, air alarms, trouble with an air sensor, devices that were offline or partly not working, and
   what the network monitor found (medium and above). A click on one opens its photo with
@@ -467,6 +473,7 @@ The `/v1/admin/*` endpoints used by the dashboard accept only `ADMIN_API_KEY`.
 | PUT, DELETE | `/v1/admin/agents/<key>` | as above, and `report` for `alerts` | changes one; DELETE removes it, or brings back the original of the three (admin key) |
 | POST | `/v1/admin/agents/<key>/ask` | `{"text": "..."}` | its `answer` and the `talk` (admin key) |
 | POST | `/v1/admin/photos/summary` | `{"start": 1798000000, "end": 1798086400, "tz": "Europe/Zurich", "device": null}` | all descriptions of the photos of a period (`photos`), and the `summary` that the AI wrote of them, or null without any. `device`: only that camera (admin key) |
+| GET | `/v1/admin/cat?start=&end=&tz=&device=` | none | the movement photos with a cat in a period of at most 90 days: `total`, `days`, `hours`, `rush_hours`, `seen` (the photos) and how many photos were `checked` (admin key) |
 | GET | `/v1/admin/sentinel/pictures/<alert id>/place` | none | where a picture is in the gallery, with the same `?tag=` and period: `{"ts", "newer"}`, null if it is not in it (admin key) |
 | GET | `/v1/admin/sentinel/descriptions?ids=<alert id>&ids=…` | none | what the detection program wrote about up to 60 photos: `{"text", "error"}`, or null for one without a description (admin key) |
 | GET | `/v1/admin/sentinel/pictures?hours=168` | none | all pictures of the camera, newest first, each with its `tag`: `movement`, `air` or `sensor` (`&tag=` for one of them), and the `counts` of each. A movement whose clip is in the media storage has a signed `clip_url` and `clip_download_url`. The rest as the next one (admin key) |

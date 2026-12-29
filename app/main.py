@@ -60,6 +60,7 @@ about AIR_DEVICE_ID.
                                  how many are newer; null if it is not in it
   GET  /v1/admin/sentinel/descriptions?ids=&ids=  what the detection program wrote about these photos
   POST /v1/admin/photos/summary  {"start", "end", "tz", "device"}: what all descriptions of a period say together (app/photo_summary.py)
+  GET  /v1/admin/cat?start=&end=&tz=&device=  how often the cat was seen, by day and by hour, and its photos (app/cat.py)
   GET  /v1/admin/air/peaks?over= the peaks of the /v1/air chart, each with the photos of that time (app/tools/air_peaks.py)
   GET  /v1/admin/sentinel/alerts         movement alerts, with signed photo URLs: ?hours=, or
                                          ?start=&end= (unix time); pages with &limit=&offset=
@@ -119,7 +120,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Res
 from openai import AsyncOpenAI
 from pydantic import BaseModel, ConfigDict, Field
 
-from app import activity, media, speech
+from app import activity, cat, media, speech
 from app.agents import Orchestrator
 from app.agent_sources import DATA, SERVICES, SOURCES, Home
 from app.air_agents import AIR, WEATHER
@@ -128,7 +129,7 @@ from app.home_agents import Refused, Team
 from app.langchain_agents import COMMON, Model, NotAvailable, Talk
 from app.config import Settings, get_settings
 from app.memory import ConversationMemory
-from app.photo_summary import MOST as MOST_PHOTOS, PhotoSummary, described, taken
+from app.photo_summary import FILES_AT_ONCE, MOST as MOST_PHOTOS, PhotoSummary, described, taken
 from app.runtime import RuntimeSettings
 from app.tools import (
     air, air_peaks, alarm_lights, alert_details, alerts, device_link, device_setup, devices, knowledge, live, microphones, music, outdoors, pi_health, pi_watch, registry, sentinel, temperature, transit,
@@ -1103,6 +1104,38 @@ async def summary_of_photos(request: Request, body: SummaryRequest) -> dict:
         return {"start": body.start, "end": body.end, "device": body.device, "pictures": len(photos), "looked": len(looked),
                 "unreadable": unreadable, "photos": found, "summary": summary}
     return await _with_agent(request, "photos", "A summary of the photo descriptions", work)
+
+
+@app.get("/v1/admin/cat", dependencies=[Admin])
+async def cat_statistics(
+    request: Request, start: Annotated[int, Query(ge=0)], end: Annotated[int, Query(le=4_000_000_000)],
+    tz: str = Query("UTC", max_length=60), device: str | None = Query(None, max_length=100),
+) -> dict:
+    """The movement photos of a period in which the detection program found a cat."""
+    state, zone = request.app.state, _zone(tz)
+    if not 0 < end - start <= 91 * 86400:  # 90 days, with the hour that the clock may be set back
+        raise HTTPException(422, "the start must be before the end, and they can be 90 days apart")
+    if device and not devices.valid_name(device):
+        raise HTTPException(422, "not a device name")
+    s = state.settings
+    _cosmos_ready(s)
+    media_store(request)
+    turn = asyncio.Semaphore(FILES_AT_ONCE)
+
+    async def look(photo: dict) -> dict:
+        async with turn:
+            return await alert_details.part(_described(request, s.for_device(photo["device"]), photo["alert_id"]))
+    try:
+        names = [device] if device else await _device_names(request.app)
+        photos = [p for p in await taken(state.http, s, names, start, end) if p["kind"] == "movement" and ALERT_ID.match(p["alert_id"])]
+    except httpx.HTTPError as exc:
+        raise _cosmos_error(exc) from exc
+    looked = photos[-MOST_PHOTOS:]
+    results = await asyncio.gather(*map(look, looked))
+    said = ["unknown"] * (len(photos) - len(looked)) + [cat.seen(r["data"]) for r in results]
+    found = {what: _with_photos(s, [p for p, w in zip(photos, said) if w == what]) for what in ("cat", "perhaps")}
+    return {"start": start, "end": end, "device": device, "looked": len(looked), "unreadable": sum(bool(r["error"]) for r in results),
+            **cat.statistics([(p["ts"], w) for p, w in zip(photos, said)], start, end, zone), "seen": found["cat"], "perhaps": found["perhaps"]}
 
 
 async def _with_agent(request: Request, agent: str, question: str, work):

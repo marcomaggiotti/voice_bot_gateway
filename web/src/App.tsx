@@ -17,6 +17,7 @@ import AllCameras from "./AllCameras";
 import Temperature from "./Temperature";
 import Network from "./Network";
 import Camera from "./Camera";
+import Cat from "./Cat";
 import Devices from "./Devices";
 import Microphones from "./Microphones";
 import Sensors from "./Sensors";
@@ -43,6 +44,7 @@ const PAGES = {
   Overview: { icon: "overview", view: Overview },
   Alerts: { icon: "alert", view: Alerts },
   Summary: { icon: "logs", view: Summary },
+  Cat: { icon: "home", view: Cat },
   Devices: { icon: "pi", view: Devices },
   Sensors: { icon: "sound", view: Sensors },
   Camera: { icon: "camera", view: Camera, sensor: "camera", all: { name: "All cameras", view: AllCameras } },
@@ -66,7 +68,7 @@ export const sensorPages = (sensors: Sensor[]) =>
   TABS.flatMap((tab) => { const { sensor, icon } = pageOf(tab); return sensor && sensors.includes(sensor) ? [{ tab, icon }] : []; });
 
 const GROUPS: { title: string | null; tabs: Tab[] }[] = [
-  { title: null, tabs: ["Overview", "Alerts", "Summary"] },
+  { title: null, tabs: ["Overview", "Alerts", "Summary", "Cat"] },
   { title: "Home", tabs: ["Devices", "Sensors"] },
   { title: "Assistant", tabs: ["Agents", "Activity", "Ask", "Transit", "Knowledge", "Embeddings"] },
   { title: null, tabs: ["Settings"] },
@@ -127,7 +129,7 @@ function Dashboard({ session, logout }: { session: Session; logout: () => void }
   const { route, complete } = useRoute();
   const { tab, device, page = null } = route;
   const { view: View, sensor, all } = pageOf(tab);
-  const listed = sensor || tab === "Overview" || tab === "Alerts" || tab === "Summary" || tab === "Devices" || tab === "Sensors";
+  const listed = sensor || tab === "Overview" || tab === "Alerts" || tab === "Summary" || tab === "Cat" || tab === "Devices" || tab === "Sensors";
   const poll = usePoll<DeviceList>(session, listed ? "/v1/admin/devices" : null, useCheckSeconds() * 1000, logout);
   const list = useMemo(() => poll.data && completed(poll.data), [poll.data]);
   const devices = { ...poll, data: list };

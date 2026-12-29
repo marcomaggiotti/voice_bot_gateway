@@ -670,3 +670,11 @@ button.link { justify-self: start; margin: 0; padding: 0; background: transparen
 .described { list-style: none; margin: .5rem 0 0; padding: 0; max-height: 30rem; overflow: auto; }
 .described li { padding: .6rem 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
 .described a { color: var(--accent); font-size: .9rem; }
+
+/* ---- Cat ---- */
+.cat-choices { flex-wrap: wrap; align-items: center; }
+.cat-days td { vertical-align: top; }
+.cat-days td:first-child { white-space: nowrap; }
+.cat-times { display: flex; flex-wrap: wrap; gap: .25rem .7rem; font-variant-numeric: tabular-nums; }
+.cat-times a { color: var(--accent); }
+@media (max-width: 600px) { .chart.columns text { font-size: 22px; } } /* the chart is shrunk to less than half */
