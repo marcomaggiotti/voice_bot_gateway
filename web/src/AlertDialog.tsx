@@ -1,8 +1,9 @@
 // One alert: its photo with the objects that were found in it, and all that is known about that moment.
-import { ReactNode, useEffect, useRef, useState } from "react";
+import { ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Access, href } from "./App";
 import { AlertDetails, Detection, HomeAlert, Part, PhotoResult, gatewayUrl } from "./api";
 import { duration, usePoll } from "./hooks";
+import Icon from "./Icon";
 import { shortStamp, stamp } from "./pictures";
 import Sparkline from "./Sparkline";
 
@@ -18,38 +19,39 @@ export function AlertBadge({ alert: a }: { alert: HomeAlert }) {
   return a.level !== "info" && a.kind === "network" ? <span className={`badge sev ${a.level}`}>{a.level}</span> : null;
 }
 
-/** `alerts`: those that the arrows go through, the newest first. */
-export default function AlertDialog({ session, onAuthError, alerts, id, onOpen, onClose }: Access & {
-  alerts: HomeAlert[]; id: string; onOpen: (id: string) => void; onClose: () => void;
+export type Clip = { url: string; download: string };
+
+/** Without `onNewer` or `onOlder` there is none in that direction. `photo`: what the gallery knows about it. */
+export default function AlertDialog({ session, onAuthError, alert, position, onNewer, onOlder, onClose, photo }: Access & {
+  alert: HomeAlert; position?: string; onNewer?: () => void; onOlder?: () => void; onClose: () => void;
+  photo?: { clip: Clip | null; note: string; playing: boolean; actions: ReactNode };
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => { dialog.current?.showModal(); }, []);
-  const index = alerts.findIndex((a) => a.id === id), known = alerts[index];
-  // The list can lose it while it is open, such as when its period ends.
-  const [kept, setKept] = useState(known);
-  if (known && known !== kept) setKept(known);
-  const alert = known ?? kept;
+  useLayoutEffect(() => { dialog.current?.showModal(); }, []); // before a clip in it takes the focus
+  useLayoutEffect(() => { // at once, so that no key is lost right after a picture appears
+    const key = (e: KeyboardEvent) => { // not on the dialog: a button that gets disabled loses the focus
+      if (e.target instanceof HTMLVideoElement || (e.target instanceof Element && e.target.closest(".spark"))) return; // there the arrows have another use
+      if (e.key === "ArrowLeft") onNewer?.();
+      if (e.key === "ArrowRight") onOlder?.();
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [onNewer, onOlder]);
   const query = new URLSearchParams({ device: alert.device, alert_id: alert.alert_id });
   const { data, error, stale } = usePoll<AlertDetails>(session, `/v1/admin/alerts/details?${query}`, alert.active ? 60_000 : 0, onAuthError);
   const details = stale ? null : data;
-  const newer = alerts[index - 1], older = index < 0 ? undefined : alerts[index + 1];
 
   return (
     <dialog ref={dialog} className={alert.image_url ? "alert-dialog" : "alert-dialog no-photo"} aria-label={`${alert.title}, ${stamp(alert.ts)}`} onClose={onClose}
-            onMouseDown={(e) => { if (e.target === dialog.current) dialog.current.close(); }}
-            onKeyDown={(e) => {
-              if (e.target instanceof HTMLVideoElement || (e.target as Element).closest(".spark")) return; // there the arrows have another use
-              if (e.key === "ArrowLeft" && newer) onOpen(newer.id);
-              if (e.key === "ArrowRight" && older) onOpen(older.id);
-            }}>
+            onMouseDown={(e) => { if (e.target === dialog.current) dialog.current.close(); }}>
       <header>
-        <h2>{alert.title} <AlertBadge alert={alert} /></h2>
-        <button className="ghost" disabled={!newer} onClick={() => onOpen(newer!.id)} aria-label="Newer alert">←</button>
-        <button className="ghost" disabled={!older} onClick={() => onOpen(older!.id)} aria-label="Older alert">→</button>
+        <h2>{alert.title} <AlertBadge alert={alert} />{position && <span className="muted small"> {position}</span>}</h2>
+        <button className="ghost" disabled={!onNewer} onClick={onNewer} aria-label="Newer">←</button>
+        <button className="ghost" disabled={!onOlder} onClick={onOlder} aria-label="Older">→</button>
         <button onClick={() => dialog.current?.close()}>Close</button>
       </header>
       <div className="alert-body">
-        {alert.image_url && <PhotoOf key={alert.id} src={gatewayUrl(session, alert.image_url)} details={details} waiting={!details && !error} />}
+        {alert.image_url && <PhotoOf key={alert.id} src={gatewayUrl(session, alert.image_url)} details={details} waiting={!details && !error} {...photo} />}
         <div className="alert-about" aria-busy={!details && !error}>
           <When alert={alert} details={details} />
           {error && !details && <p className="error" role="alert">{error}</p>}
@@ -73,22 +75,33 @@ const COLOURS: Record<Detection["category"], string> = { person: "#c62828", pet:
 const percent = (part: number) => `${part * 100}%`;
 const sure = (d: { confidence: number }) => `${Math.round(d.confidence * 100)}%`;
 
-function PhotoOf({ src, details, waiting }: { src: string; details: AlertDetails | null; waiting: boolean }) {
-  const [playing, setPlaying] = useState<string | null>(null); // the link that it started with: a later one would start it again
+function PhotoOf({ src, details, waiting, clip, note, playing: from, actions }: {
+  src: string; details: AlertDetails | null; waiting: boolean; clip?: Clip | null; note?: string; playing?: boolean; actions?: ReactNode;
+}) {
+  const [playing, setPlaying] = useState<string | null>(from && clip ? clip.url : null); // the link that it started with: a later one would start it again
   const [clipFailed, setClipFailed] = useState(false);
   const [marked, setMarked] = useState(true);
-  const result = details?.photo.data, clip = details?.clip_url;
+  const result = details?.photo.data;
+  const video = useRef<HTMLVideoElement>(null);
+  useEffect(() => { video.current?.focus(); }, [playing]); // so that the space bar and the arrow keys are for the clip
   return (
     <div className="alert-photo">
       {playing && !clipFailed
-        ? <video src={playing} controls autoPlay playsInline onError={() => setClipFailed(true)} aria-label="Clip of the movement" />
-        : <Turned src={src} result={result ?? null} marked={marked} waiting={waiting} />}
+        ? <video ref={video} src={playing} controls autoPlay playsInline onError={() => setClipFailed(true)} aria-label="Clip of the movement" />
+        : (
+          <Turned src={src} result={result ?? null} marked={marked} waiting={waiting}>
+            {clip && !clipFailed && <button className="play" onClick={() => setPlaying(clip.url)} aria-label="Play the clip"><Icon name="play" /></button>}
+          </Turned>
+        )}
       <div className="row pager-start">
         {!!result?.detections.length && !playing && (
           <label><input type="checkbox" checked={marked} onChange={(e) => setMarked(e.target.checked)} />Show the objects</label>
         )}
-        {clip && !clipFailed && <button className="ghost" onClick={() => setPlaying(playing ? null : clip)}>{playing ? "Show the photo" : "Play the clip"}</button>}
-        {clipFailed && <span className="small" role="alert">The clip cannot be played here. <a href={details?.clip_download_url ?? clip ?? ""}>Download it</a></span>}
+        {actions}
+        {clip && <a className="button ghost" href={clip.download}>Download clip</a>}
+        {playing && !clipFailed && <button className="ghost" onClick={() => setPlaying(null)}>Show the photo</button>}
+        {clipFailed && <span className="small" role="alert">The clip cannot be played here. Download it instead.</span>}
+        {note && <span className="muted small">{note}</span>}
         <a className="small" href={src} target="_blank" rel="noopener">Open the photo alone</a>
       </div>
     </div>
@@ -96,7 +109,7 @@ function PhotoOf({ src, details, waiting }: { src: string; details: AlertDetails
 }
 
 /** Upright, as the detection program saw it: the outlines only fit then. */
-function Turned({ src, result, marked, waiting }: { src: string; result: PhotoResult | null; marked: boolean; waiting: boolean }) {
+function Turned({ src, result, marked, waiting, children }: { src: string; result: PhotoResult | null; marked: boolean; waiting: boolean; children: ReactNode }) {
   const [size, setSize] = useState<{ w: number; h: number } | null>(null);
   const [failed, setFailed] = useState(false);
   if (failed) return <span className="nophoto">Photo not uploaded yet</span>;
@@ -108,6 +121,7 @@ function Turned({ src, result, marked, waiting }: { src: string; result: PhotoRe
            onLoad={(e) => setSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
            style={{ width: sideways ? percent(w / h) : "100%", height: sideways ? percent(h / w) : "100%", transform: `translate(-50%, -50%) rotate(${rotate}deg)` }} />
       {marked && size && result && <Objects found={result.detections} />}
+      {children}
     </div>
   );
 }
@@ -148,7 +162,7 @@ function When({ alert: a, details: d }: { alert: HomeAlert; details: AlertDetail
       <Facts rows={[
         ["Time", new Date(a.ts * 1000).toLocaleString(undefined, { dateStyle: "full", timeStyle: "medium" })],
         [a.active ? "Going on for" : "Lasted", long && (a.end && !a.active ? `${long}, until ${shortStamp(a.end)}` : long)],
-        ["Device", <a href={href(PAGE_OF[a.kind], a.device)}>{a.device}</a>],
+        ["Device", <a href={href(a.kind === "movement" ? "Devices" : PAGE_OF[a.kind], a.device)}>{a.device}</a>],
         ["What", a.detail],
         ["Highest at", d?.peak_ts ? shortStamp(d.peak_ts) : null],
         ["Clip", d?.clip_url && d.duration ? `${Math.round(d.duration)} s` : null],

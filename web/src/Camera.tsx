@@ -6,7 +6,7 @@ import type { SentinelSettings } from "./api";
 import { ago, usePoll } from "./hooks";
 import { useLive, useLiveSwitch } from "./useLive";
 
-export default function Camera({ session, onAuthError }: ViewProps) {
+export default function Camera({ session, onAuthError, page }: ViewProps) {
   const view = usePoll<SentinelSettings>(session, "/v1/admin/sentinel/settings", 10000, onAuthError);
   const pi = usePiSettings({ session, onAuthError }, view.data, view.reload);
 
@@ -23,7 +23,7 @@ export default function Camera({ session, onAuthError }: ViewProps) {
             <a href={href("Alerts", session.device)}>Change them on the Alerts page</a></p>
         </section>
       </div>
-      <Gallery session={session} onAuthError={onAuthError} />
+      <Gallery session={session} onAuthError={onAuthError} picture={page} />
     </div>
   );
 }

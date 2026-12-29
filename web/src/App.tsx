@@ -17,11 +17,13 @@ import AllCameras from "./AllCameras";
 import Temperature from "./Temperature";
 import Network from "./Network";
 import Camera from "./Camera";
+import Cat from "./Cat";
 import Devices from "./Devices";
 import Microphones from "./Microphones";
 import Sensors from "./Sensors";
 import Embeddings from "./Embeddings";
 import { Poll, usePoll } from "./hooks";
+import { forgetAll } from "./kept";
 import Shell from "./kit/Shell";
 import Summary from "./Summary";
 import { ALL_DEVICES, FEATURES, NEW_DEVICE, Sensor, preferred, remember, withSensor } from "./sensors";
@@ -32,7 +34,7 @@ export type Access = { session: Session; onAuthError: () => void };
 export type ViewProps = Access & {
   devices: Poll<DeviceList>;
   device: string | null; // the one named in the address; on the Agents page, an agent
-  page: string | null; // one of that device's own (DevicePages.tsx), or one of its sensors (Sensors.tsx)
+  page: string | null; // one of that device's own (DevicePages.tsx), one of its sensors (Sensors.tsx), or a picture of its camera (Gallery.tsx)
 };
 type View = (props: ViewProps) => React.ReactNode;
 /** `sensor`: the page is about one device that has it, chosen above the page. `all`: or about all of them together. */
@@ -42,6 +44,7 @@ const PAGES = {
   Overview: { icon: "overview", view: Overview },
   Alerts: { icon: "alert", view: Alerts },
   Summary: { icon: "logs", view: Summary },
+  Cat: { icon: "home", view: Cat },
   Devices: { icon: "pi", view: Devices },
   Sensors: { icon: "sound", view: Sensors },
   Camera: { icon: "camera", view: Camera, sensor: "camera", all: { name: "All cameras", view: AllCameras } },
@@ -65,7 +68,7 @@ export const sensorPages = (sensors: Sensor[]) =>
   TABS.flatMap((tab) => { const { sensor, icon } = pageOf(tab); return sensor && sensors.includes(sensor) ? [{ tab, icon }] : []; });
 
 const GROUPS: { title: string | null; tabs: Tab[] }[] = [
-  { title: null, tabs: ["Overview", "Alerts", "Summary"] },
+  { title: null, tabs: ["Overview", "Alerts", "Summary", "Cat"] },
   { title: "Home", tabs: ["Devices", "Sensors"] },
   { title: "Assistant", tabs: ["Agents", "Activity", "Ask", "Transit", "Knowledge", "Embeddings"] },
   { title: null, tabs: ["Settings"] },
@@ -115,7 +118,7 @@ function useRoute() {
 
 export default function App() {
   const [session, setSession] = useState<Session | null>(loadSession);
-  const logout = useCallback(() => { saveSession(null); setSession(null); }, []);
+  const logout = useCallback(() => { forgetAll(); saveSession(null); setSession(null); }, []);
   if (!session) {
     return <Login onLogin={(s) => { saveSession(s); setSession(s); }} />;
   }
@@ -126,7 +129,7 @@ function Dashboard({ session, logout }: { session: Session; logout: () => void }
   const { route, complete } = useRoute();
   const { tab, device, page = null } = route;
   const { view: View, sensor, all } = pageOf(tab);
-  const listed = sensor || tab === "Overview" || tab === "Alerts" || tab === "Summary" || tab === "Devices" || tab === "Sensors";
+  const listed = sensor || tab === "Overview" || tab === "Alerts" || tab === "Summary" || tab === "Cat" || tab === "Devices" || tab === "Sensors";
   const poll = usePoll<DeviceList>(session, listed ? "/v1/admin/devices" : null, useCheckSeconds() * 1000, logout);
   const list = useMemo(() => poll.data && completed(poll.data), [poll.data]);
   const devices = { ...poll, data: list };

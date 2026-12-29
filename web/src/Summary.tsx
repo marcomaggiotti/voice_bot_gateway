@@ -1,12 +1,12 @@
 // What the descriptions of the photos of a period say together. An AI writes it when the user asks for it.
 import { useEffect, useRef, useState } from "react";
 import { ViewProps, href } from "./App";
-import AlertDialog from "./AlertDialog";
 import { zone } from "./AgentChat";
-import { AuthError, DescribedPhoto, PhotoSummary, call, gatewayUrl } from "./api";
+import { AuthError, PhotoSummary, call, gatewayUrl } from "./api";
 import { Period } from "./controls";
 import { Photo } from "./Gallery";
-import { shortStamp } from "./pictures";
+import { useKept } from "./kept";
+import { inGallery, shortStamp } from "./pictures";
 import { withSensor } from "./sensors";
 
 const DAY = 86400, LONGEST = 90 * DAY;
@@ -20,10 +20,10 @@ const count = (n: number, one: string) => `${n.toLocaleString()} ${n === 1 ? one
 
 export default function Summary({ session, onAuthError, devices }: ViewProps) {
   const cameras = withSensor(devices.data, "camera") ?? [];
-  const [camera, setCamera] = useState("");
-  const [hours, setHours] = useState(24); // 0: from and to count
-  const [from, setFrom] = useState(""), [to, setTo] = useState("");
-  const [result, setResult] = useState<PhotoSummary | null>(null);
+  const [camera, setCamera] = useKept("summary camera", "");
+  const [hours, setHours] = useKept("summary hours", 24); // 0: from and to count
+  const [from, setFrom] = useKept("summary from", ""), [to, setTo] = useKept("summary to", "");
+  const [result, setResult] = useKept<PhotoSummary | null>("summary", null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const here = useRef(true);
@@ -84,17 +84,15 @@ export default function Summary({ session, onAuthError, devices }: ViewProps) {
           OpenAI with their time and camera, the photos do not.
         </p>
       </section>
-      {result && <Result key={`${result.start}-${result.end}-${result.device}`} session={session} onAuthError={onAuthError} result={result} />}
+      {result && <Result key={`${result.start}-${result.end}-${result.device}`} session={session} result={result} />}
     </div>
   );
 }
 
-function Result({ session, onAuthError, result: r }: Pick<ViewProps, "session" | "onAuthError"> & { result: PhotoSummary }) {
-  const [open, setOpen] = useState<{ photos: DescribedPhoto[]; id: string } | null>(null);
+function Result({ session, result: r }: Pick<ViewProps, "session"> & { result: PhotoSummary }) {
   const newest = [...r.photos].reverse(), s = r.summary;
   return (
     <>
-      {open && <AlertDialog session={session} onAuthError={onAuthError} alerts={open.photos} id={open.id} onOpen={(id) => setOpen({ ...open, id })} onClose={() => setOpen(null)} />}
       <section className="card panel summary">
         <h2>{s ? s.headline : "Nothing to summarise"}</h2>
         <p className="muted small">
@@ -115,9 +113,9 @@ function Result({ session, onAuthError, result: r }: Pick<ViewProps, "session" |
                 {m.photos.length > 0 && (
                   <div className="finding-photos">
                     {m.photos.map((p) => (
-                      <button key={p.id} aria-haspopup="dialog" aria-label={`Open: ${p.title}, ${shortStamp(p.ts)}`} onClick={() => setOpen({ photos: m.photos, id: p.id })}>
+                      <a key={p.id} href={inGallery(p.device, p.alert_id)} aria-label={`Open in the gallery: ${p.title}, ${shortStamp(p.ts)}`}>
                         <Photo src={p.thumb_url ? gatewayUrl(session, p.thumb_url) : null} /><span className="muted small">{shortStamp(p.ts)}</span>
-                      </button>
+                      </a>
                     ))}
                   </div>
                 )}
@@ -133,7 +131,7 @@ function Result({ session, onAuthError, result: r }: Pick<ViewProps, "session" |
             <ul className="described">
               {newest.map((p) => (
                 <li key={p.id}>
-                  <button aria-haspopup="dialog" onClick={() => setOpen({ photos: newest, id: p.id })}>{shortStamp(p.ts)}</button>{" "}
+                  <a href={inGallery(p.device, p.alert_id)}>{shortStamp(p.ts)}</a>{" "}
                   <span className="muted small">{p.title} · {p.device}</span>
                   <div className="small">{p.description}</div>
                 </li>

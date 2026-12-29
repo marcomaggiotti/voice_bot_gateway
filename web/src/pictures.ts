@@ -1,5 +1,6 @@
 // The camera's pictures in words, and as files: one by one, together in a ZIP file, or in a PDF.
-import { AuthError, Picture, PictureTag, Session, callRaw } from "./api";
+import { href } from "./App";
+import { AuthError, HomeAlert, Picture, PictureTag, Session, callRaw } from "./api";
 import { duration } from "./hooks";
 import { PerPage, PdfPicture, canShow, cellWidth, pdf } from "./pdf";
 import { zip } from "./zip";
@@ -22,13 +23,24 @@ export function tagOf(p: Picture): { text: string; level: "" | "high" | "critica
 const line = (...parts: (string | false | 0 | null | undefined)[]) => parts.filter(Boolean).join(" · ").replace(/(\d) (?=[a-zµ])/g, "$1\u00a0");
 
 export function details(p: Picture): string {
-  if (p.tag === "movement") {
-    return line(p.mode === "night" ? "night" : "day", p.score != null && `${p.score}% of the picture moved`, p.duration && `${Math.round(p.duration)} s`);
-  }
-  const lasted = p.active || !p.end ? "ongoing" : duration((p.end - p.start) / 60);
-  if (p.tag === "sensor") return line(p.label, lasted);
-  return line(`Peak ${p.peak.toFixed(1)} µg/m³, ${p.type === "pm_peak" ? "photo from" : "alarm at"} ${p.threshold}`, lasted);
+  if (p.tag === "movement") return line(what(p), p.duration && `${Math.round(p.duration)} s`);
+  return line(what(p), p.active || !p.end ? "ongoing" : duration((p.end - p.start) / 60));
 }
+function what(p: Picture): string {
+  if (p.tag === "movement") return line(p.mode === "night" ? "night" : "day", p.score != null && `${p.score}% of the picture moved`);
+  if (p.tag === "sensor") return p.label;
+  return line(`Peak ${p.peak.toFixed(1)} µg/m³, ${p.type === "pm_peak" ? "photo from" : "alarm at"} ${p.threshold}`);
+}
+
+/** The alert that a picture belongs to. */
+export function alertOf(p: Picture, device: string): HomeAlert {
+  const { text, level } = tagOf(p), span = p.tag === "movement" ? { ts: p.ts, end: null, active: false } : { ts: p.start, end: p.end, active: p.active };
+  return { id: `${device}/${p.alert_id}`, alert_id: p.alert_id, device, kind: p.tag, level: level || "info", title: text, detail: what(p), ...span,
+           thumb_url: p.thumb_url, image_url: p.image_url };
+}
+
+/** Where a photo is in the gallery of its camera. Everything that shows a photo leads there. */
+export const inGallery = (device: string | null | undefined, alertId: string) => href("Camera", device, alertId);
 
 /** What there is to know about the clip of a movement when it cannot be played here. */
 export function clipNote(p: Picture): string {

@@ -11,7 +11,7 @@ import { partsText } from "./sensors";
 
 export type Update = {
   id: string; ts: number; icon: IconName; title: string; detail?: string; level?: Level | "good"; tab: Tab; device?: string;
-  thumb?: string;
+  thumb?: string; photo?: string; // its alert id: the update then leads to it in the gallery
 };
 
 const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -21,10 +21,10 @@ const EVENT_LEVEL: Partial<Record<Severity, Level>> = { critical: "critical", hi
 /** Everything that happened, newest first. Movements in a row are one line, or they hide the rest. */
 export function latestUpdates(src: {
   motions: MotionAlert[]; alarms: PmAlarm[]; sensor: SensorAlert[]; outages: Outage[]; events: NetEvent[]; requests: RequestLog[];
-  mics?: { device: string; events: MicEvent[] };
+  mics?: { device: string; events: MicEvent[] }; camera?: string;
 }, limit: number): Update[] {
   const items: (Update & { movement?: MotionAlert })[] = [];
-  for (const m of src.motions) items.push({ id: m.id, ts: m.ts, icon: "camera", title: "Movement", tab: "Camera", thumb: m.thumb_url, movement: m });
+  for (const m of src.motions) items.push({ id: m.id, ts: m.ts, icon: "camera", title: "Movement", tab: "Camera", device: src.camera, thumb: m.thumb_url, photo: m.thumb_url && m.alert_id, movement: m });
   for (const a of src.alarms) {
     const limitText = `${METRIC[a.metric]} above ${a.threshold} µg/m³`;
     items.push({ id: `${a.id}-start`, ts: a.start, icon: "air", title: "Air alarm", detail: `${limitText}, peak ${a.peak}`, level: "high", tab: "Air" });
