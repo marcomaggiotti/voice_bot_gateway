@@ -59,8 +59,8 @@ pages open with it too if that device has their sensor. **All cameras** shows th
 - **Air:** PM2.5 / PM10 from the Raspberry Pi's SDS011 (6 h to 30 days, or any range of up to
   31 days), the current values with their European AQI band, and a µg/m³ filter: the readings
   within a range (e.g. PM2.5 above 25), how many and for how long. Below: the PM2.5 / PM10 alarm
-  thresholds and the list of alarms, the problems of the sensor (unplugged, swapped, silent), the
-  Pi's status (each agent: air sensor, camera, network sentinel) and the data collection frequency. The
+  thresholds and the list of alarms, the problems of the sensor (unplugged, swapped, silent; 6 on a page). At
+  the top: the Pi's status (each agent: air sensor, camera, network sentinel) and the data collection frequency. The
   [air agent](#the-alerts-agent) answers questions about the readings on the Agents page and compares them with the weather outside.
 - **Agents:** the [agents of the home](#changing-and-adding-agents): change their roles, add your own and choose what each can read.
 - **Temperature:** a sentinel's temperature sensor over 24 h, 7 or 30 days, with the lowest, highest
@@ -127,6 +127,9 @@ pages open with it too if that device has their sensor. **All cameras** shows th
 - **Network:** the Pi's network sentinel. Devices on the network, their open ports and risk, the
   findings for each (risky services, known advisories such as the 2026 Tapo camera flaws), and the
   last 7 days of events: new devices, ports that opened, devices scanning the network, ARP spoofing.
+  A device or alert there that is one of your own (Devices page) has its name, model and options. It is recognised by its hardware address,
+  or else by the IP address that it reports. **The alert stays an alert, with the same level:** a hacked device is the one that scans the
+  others. The opened alert shows how to check it. If other hardware uses the address of your device, it says that instead.
   Only networks the Pi has cloud sync turned on for appear here (`sentinel-net cloud on` on the Pi).
 - **Microphones:** what a device's microphones do, such as the voice assistant's. Status: the level of
   each microphone, faulty ones, beamforming, alert mode. Activity: the commands and alerts, newest

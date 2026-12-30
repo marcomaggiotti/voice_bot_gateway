@@ -141,7 +141,7 @@ from app.memory import ConversationMemory
 from app.photo_summary import FILES_AT_ONCE, MOST as MOST_PHOTOS, PhotoSummary, described, taken
 from app.runtime import RuntimeSettings
 from app.tools import (
-    air, air_peaks, alarm_lights, alert_details, alerts, checks, combinations, device_link, device_setup, devices, knowledge, live, microphones, music, outdoors, pi_health, pi_watch, registry, sentinel, temperature, transit,
+    air, air_peaks, alarm_lights, alert_details, alerts, checks, combinations, device_link, device_setup, devices, knowledge, live, microphones, music, net_source, outdoors, pi_health, pi_watch, registry, sentinel, temperature, transit,
 )
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -1022,7 +1022,7 @@ def _with_photos(s: Settings, rows: list[dict]) -> list[dict]:
 
 
 def _shown_report(s: Settings, report: dict | None) -> dict | None:
-    return report and {**report, "findings": [{**f, "alerts": _with_photos(s, f["alerts"])} for f in report["findings"]]}
+    return report and {**report, "findings": [{**f, "alerts": [{k: v for k, v in a.items() if k != "net"} for a in _with_photos(s, f["alerts"])]} for f in report["findings"]]}
 
 
 Days = Annotated[float, Field(gt=0, le=90)]
@@ -1041,7 +1041,7 @@ async def all_alerts(
         raise _cosmos_error(exc) from exc
     rows = alerts.chosen(found, kind)
     return {"days": days, "counts": {k: len(alerts.chosen(found, k)) for k in alerts.KINDS}, "total": len(rows), "offset": offset,
-            "active": len(alerts.chosen(found, active=True)), "alerts": _with_photos(s, rows[offset:offset + limit]),
+            "active": len(alerts.chosen(found, active=True)), "alerts": await _with_sources(request, _with_photos(s, rows[offset:offset + limit])),
             "report": _shown_report(s, state.alert_reports.report(days, zone, found)), "agent": bool(s.openai_api_key)}
 
 
@@ -1056,7 +1056,7 @@ async def alert_with_details(request: Request, s: OfDevice, alert_id: Annotated[
         raise _cosmos_error(exc) from exc
     if doc is None:
         raise HTTPException(404, "no such alert")
-    [alert] = _with_photos(s, [alerts.alert_of(doc, s.air_device_id)])
+    [alert] = await _with_sources(request, _with_photos(s, [alerts.alert_of(doc, s.air_device_id)]))
     _link_clips(request, s, [doc])
 
     async def in_the_photo() -> dict | None:
@@ -1422,19 +1422,37 @@ async def air_peak_photos(
 async def sentinel_overview(request: Request, s: OfDevice) -> dict:
     if not (s.cosmos_endpoint and s.cosmos_key):
         raise HTTPException(503, "the sentinel is not configured (COSMOS_ENDPOINT / COSMOS_KEY)")
-    cache: dict = request.app.state.overviews
-    now = air.now()
+    state, now = request.app.state, air.now()
+    cache: dict = state.overviews
     hit = cache.get(s.air_device_id)
     if hit and now - hit[0] < AIR_CACHE_SECONDS:
         return hit[1]
     try:
-        result = await sentinel.overview(request.app.state.http, s, now)
+        result = await sentinel.overview(state.http, s, now)
     except httpx.HTTPStatusError as exc:
         raise HTTPException(502, f"Cosmos DB answered {exc.response.status_code}") from exc
     except httpx.HTTPError as exc:
         raise HTTPException(502, f"Cosmos DB unreachable: {type(exc).__name__}") from exc
+    if result["networks"]:
+        known = (await state.devices.listing(state.http, state.settings))["devices"]
+        net_source.name_rows(result["networks"], known)
+        result["events"] = [{**e, "source": net_source.source(e, result["networks"], known)} for e in result["events"]]
     cache[s.air_device_id] = (now, result)
     return result
+
+
+async def _with_sources(request: Request, rows: list[dict]) -> list[dict]:
+    """The page of alerts. `net` stays here: the agents, which read the same alerts, get nothing of the network."""
+    state, s = request.app.state, request.app.state.settings
+    networks: dict[str, list[dict]] = {}
+    for name in {a["device"] for a in rows if a.get("net")}:
+        try:
+            networks[name] = (await sentinel_overview(request, s.for_device(name)))["networks"]
+        except HTTPException:  # the alerts are still there
+            networks[name] = []
+    known = (await state.devices.listing(state.http, s))["devices"] if networks else []
+    return [{**{k: v for k, v in a.items() if k != "net"},
+             **({"source": net_source.source(a["net"], networks[a["device"]], known)} if a.get("net") else {})} for a in rows]
 
 
 # ------------------------------------------------- sentinel: alert photos, live view, settings

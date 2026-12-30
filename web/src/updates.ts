@@ -41,7 +41,7 @@ export function latestUpdates(src: {
     if (o.end) items.push({ ...pi, id: `${o.id}-end`, ts: o.end, title: o.parts ? "Works again" : "Back online", detail: `${what}, after ${minutes(o.start, o.end)}`, level: "good" });
   }
   src.events.forEach((e, i) => {
-    if (e.severity !== "info") items.push({ id: `event-${e.ts}-${i}`, ts: e.ts, icon: "network", title: "Network", detail: e.message, level: EVENT_LEVEL[e.severity], tab: "Network" });
+    if (e.severity !== "info") items.push({ id: `event-${e.ts}-${i}`, ts: e.ts, icon: "network", title: e.source?.device ? `Network: ${e.source.device.name}` : "Network", detail: e.message, level: EVENT_LEVEL[e.severity], tab: "Network" });
   });
   for (const r of src.requests) {
     items.push({ id: `request-${r.id}`, ts: new Date(r.at).getTime() / 1000, icon: "ask", title: r.error ? "Question failed" : "Question",
