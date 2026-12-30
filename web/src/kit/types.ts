@@ -34,6 +34,11 @@ export type Mark = { value: number; label: string };
 export type Row = { title: string; tone?: Tone; badge?: Part; text?: string; notes?: Part[]; time?: number; image?: string; href?: string; card?: Card };
 export type Shot = { image?: string; href?: string; title: Part; parts?: Part[] };
 
+/** `at`: its column and row, from 0. `text`: what it is doing now. `slot`: 1 to 4, the colour of its icon, as of the lines of a chart. */
+export type Node = { id: string; title: string; at: number[]; icon?: string; slot?: number; tone?: Tone; text?: Part; href?: string };
+/** `active`: something goes through it now. */
+export type Wire = { from: string; to: string; text?: string; active?: boolean };
+
 export type Card = Common & (
   | { kind: "card" }
   | { kind: "tiles"; items: Tile[] }
@@ -42,6 +47,7 @@ export type Card = Common & (
   | { kind: "table"; columns: { title: string; number?: boolean }[]; rows: Part[][] }
   | { kind: "rows"; items: Row[]; first?: number } // so many are in sight, the others behind "Show 12 more"
   | { kind: "facts"; items: { label: string; value: Part }[] }
+  | { kind: "flow"; nodes: Node[]; wires: Wire[]; rows?: string[] } // `rows`: a title above each row
   | { kind: "log"; lines: string[]; file: string } // the oldest line first; `file`: its name when it is saved, without .txt
   | { kind: "image"; src: string; alt: string }
   | { kind: "gallery"; items: Shot[] }
