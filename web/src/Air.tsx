@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import type { Access, ViewProps } from "./App";
+import { Access, ViewProps, href } from "./App";
 import { PeakCard, peakText, usePhotosAhead } from "./AirPeaks";
 import {
   Air as AirData, AirPeak, AirPoint, AuthError, Metric, PiAgent, PiHealth, PmAlarm, Sentinel, SentinelSettings, SensorAlert, Session,
@@ -7,9 +7,9 @@ import {
 } from "./api";
 import { Photo } from "./Gallery";
 import { ago, duration, usePoll } from "./hooks";
-import { useKept } from "./kept";
+import { keep, useKept } from "./kept";
 import Pager from "./Pager";
-import { inGallery, shortStamp, stamp } from "./pictures";
+import { inGallery, nameOf, shortStamp, stamp } from "./pictures";
 import { FeatureName, sendsAlerts } from "./sensors";
 
 const RANGES = [
@@ -143,7 +143,7 @@ export default function Air({ session, onAuthError }: ViewProps) {
         )}
       </section>
       {d?.filter && <Matches data={d} rangeLabel={rangeLabel} />}
-      <Alarms session={session} onAuthError={onAuthError} view={settings.data} error={settings.error}
+      <Alarms key={`alarms ${session.device}`} session={session} onAuthError={onAuthError} view={settings.data} error={settings.error}
               reload={settings.reload} />
       <SensorProblems key={session.device} session={session} onAuthError={onAuthError} />
     </div>
@@ -252,7 +252,7 @@ const LIMIT_NAMES: Record<Limit, string> = { pm25_alarm: "PM2.5 alarm at", pm10_
 function Alarms({ session, onAuthError, view, error, reload }: {
   session: Session; onAuthError: () => void; view: SentinelSettings | null; error: string | null; reload: () => void;
 }) {
-  const list = usePoll<{ alarms: PmAlarm[] }>(session, "/v1/admin/sentinel/alarms?days=30", 60000, onAuthError);
+  const list = usePoll<{ alarms: PmAlarm[] }>(session, "/v1/admin/sentinel/alarms?days=30&peaks=true", 60000, onAuthError);
   const [draft, setDraft] = useState<Partial<Record<Limit, string>>>({});
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -286,11 +286,14 @@ function Alarms({ session, onAuthError, view, error, reload }: {
     }
   }
 
-  const alarms = list.data?.alarms ?? [];
+  const alarms = list.data?.alarms ?? [], peaks = alarms.filter((a) => a.type === "pm_peak").length;
+  const [chosen, setPage] = useState(0);
+  const pages = Math.ceil(alarms.length / ALARMS_PER_PAGE);
+  const page = Math.max(0, Math.min(chosen, pages - 1)); // the list can get shorter
   const now = Date.now() / 1000;
   return (
     <section className="card">
-      <h2>PM alarms <span className="muted small">raised by the Pi, sent to Telegram, last 30 days</span></h2>
+      <h2>PM alarms and peaks <span className="muted small">{list.data ? `${count(alarms.length - peaks, "alarm")} and ${count(peaks, "peak")} in the last 30 days` : list.error ? "" : "loading…"}</span></h2>
       <form className="filters" onSubmit={save}>
         {limits.map((m) => (
           <label key={m}>
@@ -304,7 +307,7 @@ function Alarms({ session, onAuthError, view, error, reload }: {
       </form>
       <p className="muted small">
         An alarm starts when a reading reaches the value and ends when it falls below 90% of it. Empty means no alarm.
-        {effective.pm_photo !== undefined && " From the photo limit on, the camera takes a photo at each peak of PM2.5 or PM10, at most every 10 minutes, and no message is sent."}
+        {effective.pm_photo !== undefined && " From the photo limit on, the camera takes a photo at each peak of PM2.5 or PM10, at most every 10 minutes. A peak below the alarm value is no alarm: no message is sent."}
         {" "}For reference, the WHO 24-hour guidelines are PM2.5 15 and PM10 45 µg/m³.
       </p>
       {(error || message || list.error) && <p className="error small">{message ?? error ?? list.error}</p>}
@@ -313,25 +316,26 @@ function Alarms({ session, onAuthError, view, error, reload }: {
           {view?.online ? "Waiting for the Pi to apply the new alarm values." : "The Pi is offline. It applies the new alarm values when it is back."}
         </p>
       )}
-      {list.data && alarms.length === 0 && <p className="muted">No alarms in the last 30 days.</p>}
+      {list.data && alarms.length === 0 && <p className="muted">No alarms or peaks in the last 30 days.</p>}
       {alarms.length > 0 && (
-        <div className="table-scroll">
+        <div className="table-scroll whole">
           <table>
             <thead>
-              <tr><th>Started</th><th>Ended</th><th>Pollutant</th><th className="num">Alarm at</th><th className="num">Peak</th><th className="num">Lasted</th><th>Photo</th></tr>
+              <tr><th>Name</th><th>What</th><th>Started</th><th>Ended</th><th className="num">Limit</th><th className="num">Peak</th><th className="num">Lasted</th><th>Photo</th></tr>
             </thead>
             <tbody>
-              {alarms.map((a) => (
+              {alarms.slice(page * ALARMS_PER_PAGE, (page + 1) * ALARMS_PER_PAGE).map((a) => (
                 <tr key={a.id}>
+                  <td>{nameOf({ ts: a.start, code: a.code, title: "—" })}</td>
+                  <td><span className={a.type === "pm_peak" ? "badge sev" : "badge sev high"}>{a.label ?? NAMES[a.metric] ?? a.metric} {a.type === "pm_peak" ? "peak" : "alarm"}</span></td>
                   <td>{new Date(a.start * 1000).toLocaleString()}</td>
-                  <td>{a.active ? <span className="badge sev high">ongoing, now {fmt(a.value)}</span> : a.end ? new Date(a.end * 1000).toLocaleString() : "—"}</td>
-                  <td>{a.label ?? NAMES[a.metric] ?? a.metric}</td>
+                  <td>{a.active ? <span className={a.type === "pm_peak" ? "badge sev" : "badge sev high"}>ongoing, now {fmt(a.value)}</span> : a.end ? new Date(a.end * 1000).toLocaleString() : "—"}</td>
                   <td className="num">{fmt(a.threshold)}</td>
                   <td className="num">{fmt(a.peak)}</td>
                   <td className="num">{duration(((a.active ? now : a.end ?? now) - a.start) / 60)}</td>
                   <td>{a.image_url && a.thumb_url
                     ? <a href={inGallery(session.device, a.alert_id)}>
-                        <img className="alarm-thumb" src={gatewayUrl(session, a.thumb_url)} alt={`Photo at the start of the ${NAMES[a.metric] ?? a.metric} alarm`} loading="lazy" />
+                        <img className="alarm-thumb" src={gatewayUrl(session, a.thumb_url)} alt={`Photo at the start of the ${NAMES[a.metric] ?? a.metric} ${a.type === "pm_peak" ? "peak" : "alarm"}`} loading="lazy" />
                       </a>
                     : "—"}</td>
                 </tr>
@@ -340,6 +344,8 @@ function Alarms({ session, onAuthError, view, error, reload }: {
           </table>
         </div>
       )}
+      {pages > 1 && <Pager of="PM alarms and peaks" page={page} pages={pages} onPage={setPage} />}
+      <p className="small"><a href={href("Alerts")} onClick={() => { keep("alerts hours", 720); keep("alerts kind", "air"); }}>Show them on the Alerts page</a></p>
     </section>
   );
 }
@@ -432,7 +438,8 @@ function PiStatus({ data, error }: { data: Sentinel | null; error: string | null
   );
 }
 
-const PROBLEMS_PER_PAGE = 6;
+const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
+const PROBLEMS_PER_PAGE = 6, ALARMS_PER_PAGE = 10;
 
 /** When the sensor was unplugged, swapped, silent..., some with a photo of the moment. */
 function SensorProblems({ session, onAuthError }: Access) {

@@ -63,6 +63,8 @@ def test_peaks_come_with_signed_photos(sentinel_app):  # noqa: F811
     pictures = c.get("/v1/admin/sentinel/pictures?hours=6", headers=ADMIN).json()
     assert pictures["counts"]["air"] == 1 and pictures["pictures"][0]["tag"] == "air", "in the gallery too"
     assert c.get("/v1/admin/sentinel/alarms", headers=ADMIN).json()["alarms"] == [], "but it is no alarm"
+    listed = c.get("/v1/admin/sentinel/alarms", params={"peaks": True}, headers=ADMIN).json()["alarms"]
+    assert [(p["type"], p["code"], "image_url" in p) for p in listed] == [("pm_peak", "PM100", True), ("pm_peak", "PM025", False)]
     details = c.get("/v1/admin/alerts/details", params={"device": "sentinel-pi", "alert_id": peak}, headers=ADMIN)
     assert details.status_code in (200, 404)
 

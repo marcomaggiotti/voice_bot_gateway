@@ -13,7 +13,7 @@ import { useKept } from "./kept";
 import { inGallery, nameOf, shortStamp } from "./pictures";
 import { inUse, preferred, withSensor } from "./sensors";
 
-const KINDS: Record<AlertKind, string> = { movement: "Movement", combined: "Combined tasks", air: "Air alarm", sensor: "Air sensor", device: "Devices", network: "Network" };
+const KINDS: Record<AlertKind, string> = { movement: "Movement", combined: "Combined tasks", air: "Air alarms and peaks", sensor: "Air sensor", device: "Devices", network: "Network" };
 const LEVELS: Record<AlertReport["level"], string> = { good: "All calm", medium: "Worth a look", high: "Needs attention", critical: "Urgent" };
 const PAGE = 30;
 const EVERY_MS = 5 * 60_000; // each look has the links of 30 pictures, and what the gateway sends is limited
@@ -45,7 +45,7 @@ export default function Alerts(props: ViewProps) {
         <AgentChat {...access} title="Ask the alerts agent" agent="alerts" path="/v1/admin/alerts/ask" examples={EXAMPLES} ready={data?.agent !== false} />
       </div>
       <section className="card" aria-busy={list.stale}>
-        <h2>Alerts <span className="muted small">{data ? data.total : list.error ? "" : "loading…"}</span></h2>
+        <h2>Alerts <span className="muted small">{data ? `${data.total} in the last ${hours === 24 ? "24 hours" : `${hours / 24} days`}` : list.error ? "" : "loading…"}</span></h2>
         {data && (
           <div className="options" role="group" aria-label="Which alerts">
             {([null, ...Object.keys(KINDS)] as (AlertKind | null)[]).map((k) => (

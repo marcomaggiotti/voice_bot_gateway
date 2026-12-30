@@ -138,10 +138,11 @@ async def place(http: httpx.AsyncClient, settings, doc: dict, since: int, until:
     return next((newer + i for i, d in enumerate(same) if d.get("alert_id") == alert_id), None)
 
 
-async def pm_alarms(http: httpx.AsyncClient, settings, since: int, limit: int = 300) -> list[dict]:
-    """Alarms that started since `since`, plus any still going on."""
+async def pm_alarms(http: httpx.AsyncClient, settings, since: int, limit: int = 300, peaks: bool = False) -> list[dict]:
+    """Alarms that started since `since`, plus any still going on. `peaks`: also those below the alarm that were photographed."""
+    kinds = "(c.type = 'pm_alarm' OR c.type = 'pm_peak')" if peaks else "c.type = 'pm_alarm'"
     rows = await _docs(http, settings,
-                       "SELECT * FROM c WHERE c.type = 'pm_alarm' AND (c.ts >= @since OR c.active = true)",
+                       f"SELECT * FROM c WHERE {kinds} AND (c.ts >= @since OR c.active = true)",
                        [{"name": "@since", "value": since}])
     return sorted((_clean(r) for r in rows), key=lambda r: r["ts"], reverse=True)[:limit]
 
