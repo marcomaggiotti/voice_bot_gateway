@@ -30,7 +30,7 @@ PER_DEVICE = 3000
 CACHE_SECONDS = 30
 MAX_CACHED = 6
 FIELDS = ("c.id, c.alert_id, c.type, c.ts, c.start, c[\"end\"], c.active, c.score, c.mode, c.label, c.metric, c.threshold, c.peak,"
-          " c.image, c.detail, c.problem, c.parts, c.cause, c.home, c.severity, c.kind, c.message")
+          " c.image, c.detail, c.problem, c.parts, c.cause, c.home, c.severity, c.kind, c.message, c.ip, c.mac, c.network_id")
 WANTED = ("(c.type = 'motion_alert' OR c.type = 'combination_alert' OR c.type = 'pm_alarm' OR c.type = 'pm_peak' OR c.type = 'sensor_alert' OR c.type = 'pi_outage'"
           " OR (c.type = 'net_event' AND c.severity IN ('medium', 'high', 'critical')))")
 SQL = (f"SELECT {FIELDS} FROM c WHERE {WANTED} AND (c.ts >= @since OR c.active = true)"
@@ -43,7 +43,8 @@ def alert_of(doc: dict, device: str) -> dict:
     alert_id = str(doc.get("alert_id") or doc["id"])
     return {"id": f"{device}/{alert_id}", "alert_id": alert_id, "device": device, "kind": kind, "level": level, "title": title,
             "code": code_of(doc), "detail": detail, "ts": int(doc.get("start") or doc["ts"]), "end": doc.get("end"), "active": bool(doc.get("active")),
-            "photo": doc["type"] == "motion_alert" or bool(doc.get("image"))}
+            "photo": doc["type"] == "motion_alert" or bool(doc.get("image")),
+            **({"net": {k: doc.get(k) for k in ("ip", "mac", "network_id", "kind", "ts")}} if doc["type"] == "net_event" else {})}  # net_source.py
 
 
 # The user's identifiers, always five characters. A number must keep its meaning: names are in files that the user saved.

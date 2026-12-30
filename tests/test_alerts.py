@@ -57,6 +57,8 @@ class Home:
         if "'motion_alert'" in body["query"]:
             assert "IN ('medium', 'high', 'critical')" in body["query"]
             rows = [d for d in rows if d["type"] in ("motion_alert", "pm_alarm", "sensor_alert", "pi_outage") or d.get("severity") in ("medium", "high")]
+        elif "'net_summary'" in body["query"] or "'net_event'" in body["query"]:
+            rows = [d for d in rows if d["type"] in ("net_summary", "net_event") and f"'{d['type']}'" in body["query"]]
         elif "c.type = 'air'" in body["query"]:
             rows = [{"ts": t, "pm25": 80, "pm10": None if t // 300 % 3 else 90} for t in range(given["@since"], given["@until"], 300)]
         else:

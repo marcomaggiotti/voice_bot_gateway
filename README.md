@@ -127,6 +127,9 @@ pages open with it too if that device has their sensor. **All cameras** shows th
 - **Network:** the Pi's network sentinel. Devices on the network, their open ports and risk, the
   findings for each (risky services, known advisories such as the 2026 Tapo camera flaws), and the
   last 7 days of events: new devices, ports that opened, devices scanning the network, ARP spoofing.
+  A device or alert there that is one of your own (Devices page) has its name, model and options. It is recognised by its hardware address,
+  or else by the IP address that it reports. **The alert stays an alert, with the same level:** a hacked device is the one that scans the
+  others. The opened alert shows how to check it. If other hardware uses the address of your device, it says that instead.
   Only networks the Pi has cloud sync turned on for appear here (`sentinel-net cloud on` on the Pi).
 - **Microphones:** what a device's microphones do, such as the voice assistant's. Status: the level of
   each microphone, faulty ones, beamforming, alert mode. Activity: the commands and alerts, newest

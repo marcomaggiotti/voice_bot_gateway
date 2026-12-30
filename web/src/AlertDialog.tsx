@@ -4,6 +4,8 @@ import { Access, href } from "./App";
 import { AlertDetails, Detection, HomeAlert, Part, PhotoResult, gatewayUrl } from "./api";
 import { duration, usePoll } from "./hooks";
 import CheckMovement from "./CheckMovement";
+import { SourceDetails } from "./NetSource";
+import { Facts } from "./Facts";
 import Icon from "./Icon";
 import { nameOf, shortStamp } from "./pictures";
 import Sparkline from "./Sparkline";
@@ -59,6 +61,7 @@ export default function AlertDialog({ session, onAuthError, alert, position, onN
         {alert.image_url && <PhotoOf key={alert.id} src={gatewayUrl(session, alert.image_url)} details={details} waiting={!details && !error} {...photo} />}
         <div className="alert-about" aria-busy={!details && !error}>
           <When alert={alert} details={details} />
+          {alert.source && <SourceDetails source={alert.source} />}
           {alert.kind === "movement" && <CheckMovement key={alert.id} session={session} onAuthError={onAuthError} device={alert.device} alertId={alert.alert_id} />}
           {error && !details && <p className="error" role="alert">{error}</p>}
           {!details && !error && <p className="muted small" role="status">Reading the photo's description, the air and the weather…</p>}
@@ -153,10 +156,6 @@ function Objects({ found }: { found: Detection[] }) {
 // ------------------------------------------------------------------------ what is known
 
 /** [name, value]; one without a value is left out. */
-function Facts({ rows }: { rows: [string, ReactNode][] }) {
-  const known = rows.filter(([, value]) => value != null && value !== "" && value !== false);
-  return known.length ? <dl>{known.map(([name, value]) => <div key={name} style={{ display: "contents" }}><dt>{name}</dt><dd>{value}</dd></div>)}</dl> : null;
-}
 const unit = (value: number | null | undefined, name: string, digits = 1) => value == null ? null : `${value.toFixed(digits)}\u00a0${name}`;
 const clock = (ts: number) => new Date(ts * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 
@@ -168,7 +167,7 @@ function When({ alert: a, details: d }: { alert: HomeAlert; details: AlertDetail
       <Facts rows={[
         ["Time", new Date(a.ts * 1000).toLocaleString(undefined, { dateStyle: "full", timeStyle: "medium" })],
         [a.active ? "Going on for" : "Lasted", long && (a.end && !a.active ? `${long}, until ${shortStamp(a.end)}` : long)],
-        ["Device", <a href={href(a.kind === "movement" || a.kind === "combined" ? "Devices" : PAGE_OF[a.kind], a.device)}>{a.device}</a>],
+        [a.kind === "network" ? "Noticed by" : "Device", <a href={href(a.kind === "movement" || a.kind === "combined" ? "Devices" : PAGE_OF[a.kind], a.device)}>{a.device}</a>],
         ["What", a.detail],
         ["Highest at", d?.peak_ts ? shortStamp(d.peak_ts) : null],
         ["Clip", d?.clip_url && d.duration ? `${Math.round(d.duration)} s` : null],

@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import type { ViewProps } from "./App";
+import { ViewProps, href } from "./App";
 import { NetDevice, NetSummary, Sentinel, Severity } from "./api";
 import { ago, usePoll } from "./hooks";
+import { SourceLine } from "./NetSource";
 
 const SEV_LABEL: Record<Severity, string> = { critical: "Critical", high: "High", medium: "Medium", low: "Low", info: "Info" };
 
@@ -10,7 +11,7 @@ export function SevBadge({ sev, ok = "OK" }: { sev: Severity | null; ok?: string
 }
 
 const when = (ts: number | null | undefined) => (ts ? ago(new Date(ts * 1000).toISOString()) : "never");
-const deviceName = (d: NetDevice) => d.label || d.hostname || d.vendor || d.mac;
+const deviceName = (d: NetDevice) => d.device || d.label || d.hostname || d.vendor || d.mac;
 
 export default function Network({ session, onAuthError }: ViewProps) {
   const { data, error, loading, reload } = usePoll<Sentinel>(session, "/v1/admin/sentinel", 30000, onAuthError);
@@ -121,7 +122,7 @@ export default function Network({ session, onAuthError }: ViewProps) {
                     <tr key={i}>
                       <td className="small" title={new Date(e.ts * 1000).toLocaleString()}>{when(e.ts)}</td>
                       <td><SevBadge sev={e.severity} /></td>
-                      <td>{e.message}</td>
+                      <td>{e.message}{e.source && <SourceLine source={e.source} />}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -143,6 +144,7 @@ function DeviceDetail({ d }: { d: NetDevice }) {
     <div className="stack small-gap">
       <h2>{deviceName(d)}</h2>
       <dl className="meta">
+        {d.device && <><dt>Your device</dt><dd><a href={href("Devices", d.device)}>{d.device}</a></dd></>}
         <dt>IP</dt><dd>{d.ip ?? "—"}</dd>
         <dt>MAC</dt><dd><code>{d.mac}</code></dd>
         <dt>Vendor</dt><dd>{d.vendor ?? "unknown"}</dd>

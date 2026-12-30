@@ -52,13 +52,21 @@ export type NetDevice = {
   ip: string | null; mac: string; vendor: string | null; hostname: string | null; label: string | null;
   first_seen: number | null; last_seen: number | null; ports: NetPort[] | null; last_portscan: number | null;
   findings: Finding[]; worst: Severity | null;
+  device?: string | null; // the user's device that this is
 };
 export type NetSummary = {
   id: string; ts: number; counts: Record<Severity, number>; devices: NetDevice[];
   network: { id: string; name: string | null; cidr: string; gateway_ip: string; authorized_owner: string | null;
              authorized_at: number | null; last_discovery: number | null; last_portscan: number | null };
 };
-export type NetEvent = { network_id: string; ts: number; severity: Severity; kind: string; message: string; ip: string | null; mac: string | null };
+export type NetEvent = { network_id: string; ts: number; severity: Severity; kind: string; message: string; ip: string | null; mac: string | null; source?: NetSource | null };
+/** Whose the addresses of a network alert are (app/tools/net_source.py). `device`: one of the user's own, recognised `by` its hardware or only by its IP
+ * address. `address_of`: other hardware uses the address of that device. `network`: what the monitor knows. */
+export type NetSource = {
+  ip: string | null; mac: string | null; by: "hardware" | "address" | null; address_of: string | null;
+  device: { name: string; model: string | null; hostname: string | null; online: boolean; ts: number; features: FeatureName[]; login: string | null; scans: boolean } | null;
+  network: { label: string | null; hostname: string | null; vendor: string | null; first_seen: number | null; last_seen: number | null; ip: string | null; worst: Severity | null; ports: number[] } | null;
+};
 export type PiAgent = {
   agent: string; state: string; updated?: string; last_error?: string | null; detail?: string | null;
   hardware?: { model?: string; id?: string; address?: string; pixels?: [number, number]; photo?: [number, number]; port?: string; usb?: string; usb_name?: string };
@@ -122,6 +130,7 @@ export type HomeAlert = {
   id: string; alert_id: string; device: string; kind: AlertKind; level: "info" | "medium" | "high" | "critical"; title: string; detail: string;
   code?: string; // the type of alert, for its name; the title is the kind in words
   ts: number; end: number | null; active: boolean; thumb_url?: string; image_url?: string;
+  source?: NetSource | null; // of a network alert
 };
 /** A part of the details that can be missing without the others; `error` says why. Both null: there is nothing. */
 export type Part<T> = { data: T | null; error: string | null };

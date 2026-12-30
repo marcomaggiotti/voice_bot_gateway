@@ -7,6 +7,7 @@ import { AlarmLightsCard, MovementAlerts, useLights, usePiSettings } from "./Cam
 import { AlertKind, AlertPage, AlertReport, AuthError, Device, HomeAlert, SentinelSettings, Session, call, gatewayUrl } from "./api";
 import { PERIODS, Period } from "./controls";
 import { Photo } from "./Gallery";
+import { SourceLine } from "./NetSource";
 import { ago, usePoll } from "./hooks";
 import { useKept } from "./kept";
 import { inGallery, nameOf, shortStamp } from "./pictures";
@@ -81,6 +82,7 @@ function Item({ alert: a, session, onOpen }: { alert: HomeAlert; session: Sessio
         <KindTag alert={a} /> <AlertBadge alert={a} />
         <div className="small">{shortStamp(a.ts)}{lasted(a) && ` · ${lasted(a)}`} · <a href={href(PAGE_OF[a.kind], a.device)}>{a.device}</a></div>
         {a.detail && <div className="muted small">{a.detail}</div>}
+        {a.source && <SourceLine source={a.source} />}
       </div>
     </li>
   );

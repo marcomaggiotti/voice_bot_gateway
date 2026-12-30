@@ -88,15 +88,17 @@ def test_sentinel_endpoint(client, monkeypatch):
     queries = []
 
     def handler(request: httpx.Request):
+        if request.method == "GET":
+            return httpx.Response(404)
         body = json.loads(request.content)
         queries.append(body)
         q = body["query"]
         if "pi_status" in q:
-            docs = [{"type": "pi_status", "ts": 10, "_rid": "x", "agents": [{"agent": "air", "state": "running"}],
+            docs = [{"type": "pi_status", "deviceId": "sentinel-pi", "ts": 10, "_rid": "x", "agents": [{"agent": "air", "state": "running"}],
                      "collection": {"publish_seconds": 60, "working_period_min": 0}}]
         elif "net_summary" in q:
-            docs = [{"type": "net_summary", "ts": 5, "network": {"name": "Home"}, "devices": [], "counts": {}},
-                    {"type": "net_summary", "ts": 9, "network": {"name": "Luca"}, "devices": [], "counts": {}}]
+            docs = [{"type": "net_summary", "ts": 5, "network": {"id": "h", "name": "Home"}, "devices": [], "counts": {}},
+                    {"type": "net_summary", "ts": 9, "network": {"id": "l", "name": "Luca"}, "devices": [], "counts": {}}]
         else:
             docs = [{"ts": 1, "kind": "new_device"}, {"ts": 3, "kind": "port_scan"}]
         return httpx.Response(200, json={"Documents": docs})
