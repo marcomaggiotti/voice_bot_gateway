@@ -15,6 +15,7 @@ The commands must match the installers: deploy/install.sh in sentinel_sensor_gea
 
 from __future__ import annotations
 
+import ipaddress
 import re
 import shlex
 import textwrap
@@ -74,9 +75,51 @@ def programs(device: dict, gateway: str, cosmos: str | None) -> list[dict]:
     for s in software:
         second = len(software) > 1 and (s == "assistant" or len(missing) == 1)
         features = of_software(device["features"], s)
+        prepare, *others = steps(device["name"], features, s, gateway, cosmos, second)
         found.append({"software": s, "missing": s in missing, "address": address(gateway, device["name"], features, second),
-                      "steps": steps(device["name"], features, s, gateway, cosmos, second), "log": log_command(s)})
+                      "steps": [prepare, *_login(device, gateway), *others], "log": log_command(s)})
     return found
+
+
+def login_command(device: dict) -> str | None:
+    """From a computer at home. The router can give a Pi another IP address: then the one that it reported counts."""
+    login = device.get("login")
+    if not login:
+        return None
+    place, now = login["address"], (device.get("health") or {}).get("ip")
+    if now and is_ip(place) and is_ip(now):
+        place = now
+    port = f"-p {login['port']} " if login["port"] != 22 else ""
+    return f"ssh {port}{shlex.quote(login['user'] + '@' + place)}"
+
+
+def is_ip(place: str) -> bool:
+    try:
+        return bool(ipaddress.ip_address(place))
+    except ValueError:
+        return False
+
+
+def valid_address(place: str) -> bool:
+    """An IP address or a name in the home network, such as attic.local; it becomes part of a command."""
+    if is_ip(place):
+        ip = ipaddress.ip_address(place)
+        return "%" not in place and not (ip.is_loopback or ip.is_unspecified or ip.is_multicast)
+    labels = place.split(".")
+    return (len(place) <= 253 and not labels[-1].isdigit() and place.lower() != "localhost"
+            and all(re.fullmatch(r"[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?", label) for label in labels))
+
+
+def _login(device: dict, gateway: str) -> list[dict]:
+    line = login_command(device)
+    return [step("login", "Log in, and check that it reaches the gateway",
+                 text("Once the Pi is on and in your network, run this on a computer at home, in a terminal (on Windows: PowerShell). "
+                      "It asks for the password of the Pi."),
+                 command(line),
+                 text("If there is no answer, the Pi is off, has another address now, or SSH is not switched on (`sudo raspi-config`, "
+                      "Interface Options)."),
+                 text("All other commands are for the Pi. This one must answer with `ok`; a gateway that sleeps can take a minute:"),
+                 command(f"curl -sS {shlex.quote(gateway + '/health')}"))] if line else []
 
 
 def address(gateway: str, name: str, features: list[str], second: bool) -> str | None:

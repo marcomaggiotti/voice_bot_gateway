@@ -4,6 +4,7 @@ import shlex
 
 import pytest
 
+from app.tools import device_setup
 from app.tools.registry import FEATURES
 from tests.test_devices import NOW, add, home, pi, report  # noqa: F401 (fixture)
 from tests.test_gateway import client  # noqa: F401 (fixture)
@@ -110,3 +111,55 @@ def test_nothing_from_the_address_gets_into_a_command(home):  # noqa: F811
     assert "reboot" not in odd and "http://gw.example" in odd
     line = next(line for line in odd.splitlines() if "install.sh" in line)
     assert shlex.split(line)[-6:] == ["--name", "attic", "--with", "air", "--gateway", "http://gw.example"]
+
+
+AT_HOME = {"address": "192.168.1.50", "user": "pi"}
+
+
+def test_the_address_at_home_is_in_the_steps(home):  # noqa: F811
+    c, backend, _ = home
+    assert add(c, "attic", "camera", login=AT_HOME)["attic"]["login"] == {**AT_HOME, "port": 22}
+    first = programs(c, "attic")["sentinel"]["steps"][1]
+    assert first["id"] == "login" and list(commands(first["blocks"]))[0] == "ssh pi@192.168.1.50"
+    assert list(commands(first["blocks"]))[1] == f"curl -sS {GATEWAY}/health"
+    assert "192.168.1.50" not in on_the_pi(c, f"{GATEWAY}/setup/attic/camera"), "that page needs no key"
+
+    assert "attic already has the address" in add(c, "annex", "air", login=AT_HOME, status=409)
+    add(c, "annex", "air")
+    r = c.put("/v1/admin/devices/annex", json={"login": {"address": "annex.local", "user": "me", "port": 2222}}, headers=ADMIN)
+    annex = next(d for d in r.json()["devices"] if d["name"] == "annex")
+    assert annex["features"] == ["air"] and annex["watch"], "the rest stays"
+    assert list(commands(programs(c, "annex")["sentinel"]["steps"][1]["blocks"]))[0] == "ssh -p 2222 me@annex.local"
+    stored = next(d for d in backend.docs.values() if d.get("type") == "device_registry")
+    assert stored["devices"]["annex"]["login"]["address"] == "annex.local"
+
+
+def test_the_address_that_the_pi_reports_is_the_newer_one():
+    device = {"login": {**AT_HOME, "port": 22}, "health": {"ip": "192.168.1.77"}}
+    assert device_setup.login_command(device) == "ssh pi@192.168.1.77"
+    device["login"]["address"] = "attic.local"
+    assert device_setup.login_command(device) == "ssh pi@attic.local"
+
+
+@pytest.mark.parametrize("address,good", [
+    ("192.168.1.50", True), ("fd00::12", True), ("attic", True), ("attic-pi.local", True),
+    ("192.168.1.300", False), ("192.168.1", False), ("127.0.0.1", False), ("0.0.0.0", False), ("localhost", False), ("", False),
+    ("http://192.168.1.50", False), ("-oProxyCommand=x", False), ("a;reboot", False), ("$(reboot)", False), ("fe80::1%$(x)", False), ("a b", False),
+])
+def test_what_is_an_address(home, address, good):  # noqa: F811
+    c, *_ = home
+    add(c, "attic", "air", login={"address": address, "user": "pi"}, status=200 if good else 422)
+
+
+def test_a_user_name_is_no_option_of_ssh(home):  # noqa: F811
+    c, *_ = home
+    for user in ("-l", "a b", "$(x)", "", "a@b"):
+        add(c, "attic", "air", login={"address": "attic.local", "user": user}, status=422)
+
+
+def test_what_the_gateway_has_is_said_without_the_keys(home):  # noqa: F811
+    c, *_ = home
+    r = c.get("/v1/admin/devices", headers={**ADMIN, **RENDER})
+    s = c.app.state.settings
+    assert r.json()["ready"] == {"gateway": GATEWAY, "cosmos": True, "sentinel_key": bool(s.sentinel_device_key), "assistant_key": True}
+    assert s.gateway_api_key not in r.text and s.cosmos_key not in r.text

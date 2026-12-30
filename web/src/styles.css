@@ -792,3 +792,14 @@ button.link { justify-self: start; margin: 0; padding: 0; background: transparen
 .check-line, .check-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .5rem; }
 .check-line button { padding: .25rem .65rem; font-size: .85rem; }
 .check-line .badge { white-space: normal; }
+
+/* How a device is reached at home, and what it needs to communicate */
+.login-fields { display: grid; gap: .45rem; min-width: 0; margin: 0; padding: 0; border: 0; }
+.login-fields legend { padding: 0; margin-bottom: .45rem; font-size: .9rem; font-weight: 600; }
+.login-fields .row { align-items: end; }
+.login-fields label { flex: 1 1 11rem; max-width: 18rem; }
+.login-fields .port { flex: 0 1 6rem; }
+.ready { display: grid; gap: .5rem; margin: 0; padding: 0; list-style: none; }
+.ready li { display: flex; align-items: baseline; gap: .6rem; }
+.ready li > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.ready .badge { flex: none; }

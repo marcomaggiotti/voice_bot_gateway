@@ -220,7 +220,9 @@ export type Device = {
   strip?: { name: string; seen: string; away: boolean };
   identities?: Partial<Record<FeatureName, Identity>>; // what the user entered
   versions?: Partial<Record<Software, ScriptVersion>>;
+  login?: Login | null; // how the user logs in to it at home; undefined: an older gateway
 };
+export type Login = { address: string; user: string; port: number };
 /** When a Pi was not connected: `state` says why, `to` is null while it goes on, `times` how often it was lost in that time. */
 export type Interruption = {
   from: number; to: number | null; minutes: number; times: number; state: "internet" | "home" | "connection" | "off" | "stopped" | "silent";
@@ -243,6 +245,7 @@ export type DeviceList = {
   air_device_id: string; cosmos_endpoint?: string; error: string | null;
   list_error?: string | null; // why the list of devices itself cannot be kept
   devices: Device[];
+  ready?: { gateway: string; cosmos: boolean; sentinel_key: boolean; assistant_key: boolean }; // what a device needs on the gateway
 };
 /** The dashboard and the gateway are deployed separately: for some minutes one is newer than the other. */
 export const complete = (list: DeviceList): DeviceList =>

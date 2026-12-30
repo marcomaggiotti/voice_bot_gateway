@@ -135,24 +135,34 @@ class Devices:
 
     # ---- the user adds, changes and removes them
 
-    async def add(self, http: httpx.AsyncClient, settings, name: str, features: list[str], watch: bool) -> None:
+    async def add(self, http: httpx.AsyncClient, settings, name: str, features: list[str], watch: bool,
+                  login: dict | None = None) -> None:
         await self.registry.load(http, settings)
         if name in self.registry.devices:
             raise DeviceError(f"There is already a device called {name}.")
         if len(self.registry.devices) >= MAX_DEVICES:
             raise DeviceError(f"There can be {MAX_DEVICES} devices at most: remove one that is no longer used.")
+        self._only_one_at(name, login)
         at = self._now_chosen(name)
         await self._switch(http, settings, name, [], features, at)  # first: if it fails, the user can just try again
-        await self._edit(http, settings, lambda: self.registry.add(name, features, watch, at))
+        await self._edit(http, settings, lambda: self.registry.add(name, features, watch, at, login))
 
     async def change(self, http: httpx.AsyncClient, settings, name: str, features: list[str] | None,
-                     watch: bool | None) -> None:
+                     watch: bool | None, login: dict | None = None) -> None:
         await self.registry.load(http, settings)
         before, at = self.registry.devices[name]["features"], None
+        self._only_one_at(name, login)
         if features is not None and _of_sentinel(before) != _of_sentinel(features):
             at = self._now_chosen(name)
             await self._switch(http, settings, name, before, features, at)
-        await self._edit(http, settings, lambda: self.registry.change(name, features, watch, at))
+        await self._edit(http, settings, lambda: self.registry.change(name, features, watch, at, login))
+
+    def _only_one_at(self, name: str, login: dict | None) -> None:
+        def place(of: dict) -> tuple[str, int]:
+            return of["address"].lower(), of["port"]
+        for other, entry in self.registry.devices.items():
+            if login and other != name and entry.get("login") and place(entry["login"]) == place(login):
+                raise DeviceError(f"{other} already has the address {login['address']}. One Raspberry Pi is one device: add the options there.")
 
     async def identify(self, http: httpx.AsyncClient, settings, name: str, feature: str, identity: dict[str, str]) -> None:
         await self.registry.load(http, settings)
@@ -331,7 +341,7 @@ class Devices:
             "sensors": [f for f in in_order({*features, *_reported({"sentinel": sentinel})}) if f != "ledstrip"],
             "features": features, "chosen": bool(entry and entry["chosen"]), "watch": bool(entry and entry["watch"]),
             "off": [f for f in features if _is_off(f, assistant)],
-            "identities": (entry or {}).get("identities", {}),
+            "identities": (entry or {}).get("identities", {}), "login": (entry or {}).get("login"),
             "added": entry and entry["added"], "added_by": entry and entry["by"],
             "problems": problems(features, reports, now, self.uploads_now(name)) if online else [],
             "applied": sentinel.get("features"),  # None: a sentinel too old to switch its options

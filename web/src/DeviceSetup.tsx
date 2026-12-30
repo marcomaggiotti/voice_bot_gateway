@@ -74,7 +74,7 @@ function Loaded({ device: d, session, onAuthError, children }: Access & { device
   const [programs, setPrograms] = useState<Program[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const about = `${d.features.join()} ${needsProgram(d).join()}`;
+  const about = `${d.features.join()} ${needsProgram(d).join()} ${JSON.stringify(d.login)}`;
   useEffect(() => {
     let current = true;
     setError(null);

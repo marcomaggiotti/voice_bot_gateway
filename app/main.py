@@ -126,7 +126,7 @@ from fastapi import Path as PathParam
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
 from openai import AsyncOpenAI
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app import activity, cat, charts, media, speech
 from app.agents import Orchestrator
@@ -669,11 +669,29 @@ async def changes_for_device(request: Request, body: DeviceAsks, name: DeviceNam
 
 @app.get("/v1/admin/devices", dependencies=[Admin])
 async def list_devices(request: Request) -> dict:
-    state = request.app.state
-    return await state.devices.listing(state.http, state.settings)
+    state, s = request.app.state, request.app.state.settings
+    # What a device needs here to communicate. Of the keys only whether there is one.
+    ready = {"gateway": _own_address(request), "cosmos": registry.cosmos_ready(s), "sentinel_key": bool(s.sentinel_device_key),
+             "assistant_key": bool(s.gateway_api_key)}
+    return {**await state.devices.listing(state.http, s), "ready": ready}
 
 
 Option = Literal[tuple(registry.FEATURES)]
+
+
+class Login(BaseModel):
+    """How to log in to the device at home, for the commands that the dashboard shows. No password."""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    address: str = Field(max_length=253, description="its IP address or name in the home network")
+    user: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_.-]{0,31}$")
+    port: int = Field(default=22, ge=1, le=65535)
+
+    @field_validator("address")
+    @classmethod
+    def _an_address(cls, address: str) -> str:
+        if not device_setup.valid_address(address):
+            raise ValueError("not an IP address like 192.168.1.50, nor a name like attic.local")
+        return address
 
 
 class NewDevice(BaseModel):
@@ -681,24 +699,28 @@ class NewDevice(BaseModel):
     name: str = Field(max_length=64, pattern=r"^[A-Za-z0-9_-][A-Za-z0-9_.-]*$")
     features: list[Option] = Field(min_length=1, max_length=20)
     watch: bool = Field(default=True, description="say so when it goes silent or a part of it stops working")
+    login: Login | None = None
 
 
 class DeviceChange(BaseModel):
     model_config = ConfigDict(extra="forbid")
     features: list[Option] | None = Field(default=None, min_length=1, max_length=20)
     watch: bool | None = None
+    login: Login | None = None
 
 
 @app.post("/v1/admin/devices", dependencies=[Admin])
 async def add_device(request: Request, body: NewDevice) -> dict:
     """The device is expected from now on. Its options are what the dashboard and the watch check;
     a sentinel also switches its programs on and off by them."""
-    return await _change_devices(request, request.app.state.devices.add, body.name, body.features, body.watch)
+    return await _change_devices(request, request.app.state.devices.add, body.name, body.features, body.watch,
+                                 body.login and body.login.model_dump())
 
 
 @app.put("/v1/admin/devices/{name}", dependencies=[Admin])
 async def change_device(request: Request, body: DeviceChange, name: str = PathParam(max_length=100)) -> dict:
-    return await _change_devices(request, request.app.state.devices.change, name, body.features, body.watch)
+    return await _change_devices(request, request.app.state.devices.change, name, body.features, body.watch,
+                                 body.login and body.login.model_dump())
 
 
 class SensorIdentity(BaseModel):
