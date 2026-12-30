@@ -138,6 +138,7 @@ KINDS = {
              "items!": [{"title!": LONG, "tone": _one_of(*TONES), "badge": PART, "text": LONG, "notes": [PART, 12],
                          "time": _number, "image": _link, "href": _link, "card": INSIDE}, 500]},
     "facts": {"items!": [{"label!": SHORT, "value!": PART}, 60]},
+    "log": {"lines!": [LONG, 1000], "file!": SHORT},  # the oldest line first; its name when it is saved, without ".txt"
     "image": {"src!": _text(500), "alt!": LONG},  # src "" while there is none
     "gallery": {"items!": [{"image": _link, "href": _link, "title!": PART, "parts": [PART, 12]}, 200]},
 }
