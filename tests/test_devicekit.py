@@ -58,6 +58,12 @@ def test_a_flow_has_nodes_and_wires():
         card("flow", nodes=[{"id": "a", "title": "Pump"}], wires=[])
 
 
+def test_a_live_view_has_an_address():
+    assert card("live", "Camera", src="/live.jpg", alt="Garden")["src"] == "/live.jpg"
+    with pytest.raises(kit.Unfit, match="src must start with"):
+        card("live", src="javascript:x", alt="")
+
+
 def test_page_and_menu():
     made = page([card("card", "A"), None], every=5, controls=[{"param": "hours", "label": "Period", "value": 24, "options": [{"value": 24, "label": "24 h"}]}])
     assert [c["title"] for c in made["cards"]] == ["A"] and made["every"] == 5 and made["controls"][0]["param"] == "hours"
