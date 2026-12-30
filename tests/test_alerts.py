@@ -172,6 +172,25 @@ def test_between_two_moments(home):
         assert c.get(URL, params=wrong, headers=ADMIN).status_code == 422
 
 
+def test_at_a_time_of_the_day(home):
+    c, _ = home
+    from zoneinfo import ZoneInfo
+    from datetime import datetime
+    from app.tools.alerts import at_time
+    zone = ZoneInfo("Europe/Zurich")
+    rows = [{"ts": int(datetime(2026, 12, day, *at, 30, tzinfo=zone).timestamp()), "n": n} for n, (day, at) in enumerate([(27, (23, 10)), (28, (5, 59)), (28, (6, 0)), (28, (12, 0))])]
+    found = lambda *times: [r["n"] for r in at_time(rows, *times, zone)]  # noqa: E731
+    assert found("22:00", "06:00") == [0, 1, 2], "over midnight, on each day; the last minute counts"
+    assert found("06:00", "12:00") == [2, 3] and found("12:01", None) == [0] and found(None, "05:59") == [1] and found(None, None) == [0, 1, 2, 3]
+    assert [a["ts"] for a in at_time(rows, "11:00", "11:00", ZoneInfo("UTC"))] == [rows[3]["ts"]], "in the user's time zone"
+
+    minute = datetime.fromtimestamp(NOW - 7200, zone).strftime("%H:%M")
+    page = alerts(c, after=minute, before=minute, tz="Europe/Zurich")
+    assert "attic/pm-pm10-2" in [a["id"] for a in page["alerts"]] and page["counts"]["movement"] == 0 and page["total"] < 8
+    for wrong in ("24:00", "7:00", "x"):
+        assert c.get(URL, params={"after": wrong}, headers=ADMIN).status_code == 422
+
+
 REPORT = {"headline": "Fine dust is high in the attic", "level": "high", "summary": "An alarm goes on.", "advice": ["Open a window."],
           "findings": [{"title": "Air", "text": "Since 20 days.", "level": "high", "alerts": ["attic/pm-pm25-1", "made/up"]}]}
 

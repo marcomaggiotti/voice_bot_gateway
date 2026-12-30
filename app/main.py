@@ -1028,6 +1028,7 @@ def _shown_report(s: Settings, report: dict | None) -> dict | None:
 
 Days = Annotated[float, Field(gt=0, le=90)]
 MAX_ALERT_SPAN = 367 * 86400
+CLOCK = r"^([01]\d|2[0-3]):[0-5]\d$"
 
 
 @app.get("/v1/admin/alerts", dependencies=[Admin])
@@ -1036,6 +1037,8 @@ async def all_alerts(
     limit: int = Query(30, ge=1, le=200), offset: int = Query(0, ge=0, le=100_000), tz: str = Query("UTC", max_length=60),
     start: Annotated[int | None, Query(ge=0, description="unix time; with `end`, instead of `days`: those that began in between")] = None,
     end: Annotated[int | None, Query(ge=0)] = None,
+    after: Annotated[str | None, Query(pattern=CLOCK, description="time of the day in `tz`, such as 22:00")] = None,
+    before: Annotated[str | None, Query(pattern=CLOCK, description="earlier than `after`: over midnight")] = None,
 ) -> dict:
     state, s, zone = request.app.state, request.app.state.settings, _zone(tz)
     if (start is None) != (end is None) or (start is not None and not 0 < end - start <= MAX_ALERT_SPAN):
@@ -1046,9 +1049,10 @@ async def all_alerts(
                  else await state.alerts.between(state.http, s, lambda: _device_names(request.app), start, end))
     except httpx.HTTPError as exc:
         raise _cosmos_error(exc) from exc
-    rows = alerts.chosen(found, kind)
-    return {"days": days, "counts": {k: len(alerts.chosen(found, k)) for k in alerts.KINDS}, "total": len(rows), "offset": offset,
-            "active": len(alerts.chosen(found, active=True)), "alerts": await _with_sources(request, _with_photos(s, rows[offset:offset + limit])),
+    shown = alerts.at_time(found, after, before, zone)
+    rows = alerts.chosen(shown, kind)
+    return {"days": days, "counts": {k: len(alerts.chosen(shown, k)) for k in alerts.KINDS}, "total": len(rows), "offset": offset,
+            "active": len(alerts.chosen(shown, active=True)), "alerts": await _with_sources(request, _with_photos(s, rows[offset:offset + limit])),
             "report": _shown_report(s, state.alert_reports.report(days, zone, found)) if start is None else None, "agent": bool(s.openai_api_key)}
 
 
