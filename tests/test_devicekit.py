@@ -50,6 +50,14 @@ def test_a_log_has_lines_and_a_name():
         card("log", lines=[])
 
 
+def test_a_flow_has_nodes_and_wires():
+    nodes = [{"id": "a", "title": "Pump", "at": [0, 0], "tone": "good", "text": {"ago": 1766000100}}, {"id": "b", "title": "Soil", "at": (1, 0)}]
+    made = card("flow", "Water", nodes=nodes, wires=[{"from": "a", "to": "b", "active": True}], rows=["Watering"])
+    assert made["nodes"][1]["at"] == [1, 0] and made["wires"] == [{"from": "a", "to": "b", "active": True}] and made["rows"] == ["Watering"]
+    with pytest.raises(kit.Unfit, match=re.escape("nodes[0] needs 'at'")):
+        card("flow", nodes=[{"id": "a", "title": "Pump"}], wires=[])
+
+
 def test_page_and_menu():
     made = page([card("card", "A"), None], every=5, controls=[{"param": "hours", "label": "Period", "value": 24, "options": [{"value": 24, "label": "24 h"}]}])
     assert [c["title"] for c in made["cards"]] == ["A"] and made["every"] == 5 and made["controls"][0]["param"] == "hours"

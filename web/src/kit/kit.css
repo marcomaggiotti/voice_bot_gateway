@@ -194,6 +194,28 @@ a.k-tile:hover { border-color: var(--k-accent); }
 .k-typed { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .5rem; font-size: .9rem; }
 .k-number { width: 8rem; }
 @media (pointer: coarse) { .k-input { font-size: 16px; } } /* a smaller one makes a phone zoom in */
+.k-flow { overflow-x: auto; border: 1px solid var(--k-line); border-radius: 8px; background-color: var(--k-field);
+  background-image: radial-gradient(var(--k-line-strong) 1px, transparent 1px); background-size: 20px 20px; }
+.k-flow:focus-visible { outline: 2px solid var(--k-accent); outline-offset: 2px; }
+.k-flow > div { position: relative; margin: .75rem auto .25rem; }
+.k-flow > div > svg { position: absolute; inset: 0; }
+.k-flow g path { fill: none; stroke: var(--k-muted); stroke-width: 2; opacity: .55; }
+.k-flow .active path { stroke: var(--k-accent); opacity: 1; stroke-dasharray: 7 5; animation: k-flows 1s linear infinite; }
+@keyframes k-flows { to { stroke-dashoffset: -12; } }
+@media (prefers-reduced-motion: reduce) { .k-flow .active path { animation: none; } }
+.k-flow text { fill: var(--k-muted); font-size: 11px; paint-order: stroke; stroke: var(--k-field); stroke-width: 4px; }
+.k-flow ol { list-style: none; margin: 0; padding: 0; }
+.k-flow li { position: absolute; display: grid; gap: .3rem; }
+.k-flow-row { position: absolute; font-size: .75rem; font-weight: 600; color: var(--k-muted); background: var(--k-field); }
+.k-flow-node { display: flex; align-items: stretch; height: 40px; overflow: hidden; border: 1px solid var(--k-line-strong); border-radius: 6px; background: var(--k-card);
+  color: var(--k-text); font-size: .8rem; line-height: 1.2; text-decoration: none; }
+a.k-flow-node:hover { border-color: var(--k-accent); }
+.k-flow-node strong { flex: 1; min-width: 0; align-self: center; padding: 0 .5rem; font-weight: 600; }
+.k-flow-icon { flex: none; display: grid; place-items: center; width: 32px; border-right: 1px solid var(--k-line-strong); }
+.k-flow-icon.s1 { color: var(--k-s1); } .k-flow-icon.s2 { color: var(--k-s2); } .k-flow-icon.s3 { color: var(--k-s3); } .k-flow-icon.s4 { color: var(--k-s4); }
+.k-flow-status { display: flex; align-items: flex-start; gap: .35rem; font-size: .74rem; line-height: 1.3; color: var(--k-muted); overflow-wrap: anywhere; }
+.k-flow-status .k-dot { flex: none; margin-top: .28rem; }
+.k-flow-status > span:last-child { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; background: var(--k-field); }
 .k-log { display: grid; gap: .6rem; margin-top: .6rem; }
 .k-log .k-input { flex: 1 1 12rem; width: auto; min-width: 0; }
 .k-log-lines { height: min(60vh, 480px); overflow: auto; padding: .35rem 0; border: 1px solid var(--k-line); border-radius: 8px; background: var(--k-field);
