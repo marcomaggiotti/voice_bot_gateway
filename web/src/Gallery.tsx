@@ -9,6 +9,7 @@ import Description, { Descriptions, useDescriptions } from "./Description";
 import Icon from "./Icon";
 import { Choice, PERIODS, Period, periodText } from "./controls";
 import { usePoll } from "./hooks";
+import Pager from "./Pager";
 import type { PerPage } from "./pdf";
 import { Job, Saved, TAGS, alertOf, clipNote, details, download, inGallery, makePdf, pictureName, shortStamp, stamp, tagOf } from "./pictures";
 
@@ -174,7 +175,7 @@ export default function Gallery({ session, onAuthError, picture }: Access & { pi
                 onSelect={(on, range) => selection.toggle(p, on, range)} />
         ))}
       </ul>
-      {pages > 1 && <Pager page={page} pages={pages} onPage={setPage} />}
+      {pages > 1 && <Pager of="pictures" page={page} pages={pages} onPage={setPage} />}
       <SelectionBar session={session} onAuthError={onAuthError} pictures={selection.pictures} onClear={selection.clear} />
       {opened && shown && (
         <AlertDialog session={session} onAuthError={onAuthError} alert={alertOf(shown, session.device ?? "")} onNewer={newer} onOlder={older} onClose={close}
@@ -247,19 +248,6 @@ function Shot({ session, picture: p, descriptions, selected, onOpen, onPlay, onS
         {clipOf(p) && <button className="shot-clip" onClick={onPlay} aria-label={`Play the clip of ${stamp(p.ts)}`}><Icon name="play" />Clip</button>}
       </div>
     </li>
-  );
-}
-
-function Pager({ page, pages, onPage }: { page: number; pages: number; onPage: (page: number) => void }) {
-  const first = page === 0, last = page >= pages - 1;
-  return (
-    <nav className="row pager" aria-label="Pages of pictures">
-      <button className="ghost" disabled={first} onClick={() => onPage(0)}>First</button>
-      <button className="ghost" disabled={first} onClick={() => onPage(page - 1)}>Newer</button>
-      <span className="muted small" role="status">Page {page + 1} of {pages}</span>
-      <button className="ghost" disabled={last} onClick={() => onPage(page + 1)}>Older</button>
-      <button className="ghost" disabled={last} onClick={() => onPage(pages - 1)}>Last</button>
-    </nav>
   );
 }
 

@@ -8,6 +8,7 @@ import {
 import { Photo } from "./Gallery";
 import { ago, duration, usePoll } from "./hooks";
 import { useKept } from "./kept";
+import Pager from "./Pager";
 import { inGallery, shortStamp, stamp } from "./pictures";
 import { FeatureName, sendsAlerts } from "./sensors";
 
@@ -83,6 +84,7 @@ export default function Air({ session, onAuthError }: ViewProps) {
 
   return (
     <div className="stack">
+      <PiStatus data={pi.data} error={pi.error} />
       <Filters range={range} onRange={setRange} filter={filter} onFilter={setFilter} />
       {air.error && <p className="error">{air.error}</p>}
       <section className={air.stale ? "tiles refreshing" : "tiles"}>
@@ -143,8 +145,7 @@ export default function Air({ session, onAuthError }: ViewProps) {
       {d?.filter && <Matches data={d} rangeLabel={rangeLabel} />}
       <Alarms session={session} onAuthError={onAuthError} view={settings.data} error={settings.error}
               reload={settings.reload} />
-      <SensorProblems session={session} onAuthError={onAuthError} />
-      <PiStatus data={pi.data} error={pi.error} />
+      <SensorProblems key={session.device} session={session} onAuthError={onAuthError} />
     </div>
   );
 }
@@ -431,10 +432,15 @@ function PiStatus({ data, error }: { data: Sentinel | null; error: string | null
   );
 }
 
+const PROBLEMS_PER_PAGE = 6;
+
 /** When the sensor was unplugged, swapped, silent..., some with a photo of the moment. */
 function SensorProblems({ session, onAuthError }: Access) {
   const list = usePoll<{ alerts: SensorAlert[] }>(session, "/v1/admin/sentinel/sensor-alerts?days=30", 60000, onAuthError);
   const alerts = list.data?.alerts ?? [];
+  const [chosen, setPage] = useState(0);
+  const pages = Math.ceil(alerts.length / PROBLEMS_PER_PAGE);
+  const page = Math.max(0, Math.min(chosen, pages - 1)); // the list can get shorter
   const now = Date.now() / 1000;
   return (
     <section className="card">
@@ -442,7 +448,7 @@ function SensorProblems({ session, onAuthError }: Access) {
       {list.error && <p className="error">{list.error}</p>}
       {list.data && alerts.length === 0 && <p className="muted">None: not unplugged, swapped or silent.</p>}
       <ul className="alarm-list">
-        {alerts.map((a) => (
+        {alerts.slice(page * PROBLEMS_PER_PAGE, (page + 1) * PROBLEMS_PER_PAGE).map((a) => (
           <li key={a.id}>
             {a.image_url
               ? <a className="alarm-photo" href={inGallery(session.device, a.alert_id)}
@@ -460,6 +466,7 @@ function SensorProblems({ session, onAuthError }: Access) {
           </li>
         ))}
       </ul>
+      {pages > 1 && <Pager of="air sensor problems" page={page} pages={pages} onPage={setPage} />}
     </section>
   );
 }

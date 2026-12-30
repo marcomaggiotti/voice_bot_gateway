@@ -59,8 +59,8 @@ pages open with it too if that device has their sensor. **All cameras** shows th
 - **Air:** PM2.5 / PM10 from the Raspberry Pi's SDS011 (6 h to 30 days, or any range of up to
   31 days), the current values with their European AQI band, and a µg/m³ filter: the readings
   within a range (e.g. PM2.5 above 25), how many and for how long. Below: the PM2.5 / PM10 alarm
-  thresholds and the list of alarms, the problems of the sensor (unplugged, swapped, silent), the
-  Pi's status (each agent: air sensor, camera, network sentinel) and the data collection frequency. The
+  thresholds and the list of alarms, the problems of the sensor (unplugged, swapped, silent; 6 on a page). At
+  the top: the Pi's status (each agent: air sensor, camera, network sentinel) and the data collection frequency. The
   [air agent](#the-alerts-agent) answers questions about the readings on the Agents page and compares them with the weather outside.
 - **Agents:** the [agents of the home](#changing-and-adding-agents): change their roles, add your own and choose what each can read.
 - **Temperature:** a sentinel's temperature sensor over 24 h, 7 or 30 days, with the lowest, highest
