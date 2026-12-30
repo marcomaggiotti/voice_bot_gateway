@@ -37,6 +37,36 @@ export function Period({ hours, onChange }: { hours: number; onChange: (hours: n
   );
 }
 
+/** Midnight of a date field's day ("2026-12-19"), in this browser's time zone, as unix time. */
+export const midnight = (day: string, plusDays = 0) => {
+  const [y, m, d] = day.split("-").map(Number);
+  return new Date(y, m - 1, d + plusDays).getTime() / 1000;
+};
+export const dayOf = (ts: number) => {
+  const d = new Date(ts * 1000);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+export const today = () => dayOf(Date.now() / 1000);
+const dayName = (day: string) => new Date(midnight(day) * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+
+/** The days from `from` to `to`; an empty `to` is that one day, an empty `from` no dates. */
+export type Days = { from: string; to: string };
+export const NO_DATES: Days = { from: "", to: "" };
+export const spanOf = ({ from, to }: Days) => `start=${midnight(from)}&end=${midnight(to || from, 1)}`;
+export const duringText = ({ from, to }: Days) => !to || to === from ? `on ${dayName(from)}` : `from ${dayName(from)} to ${dayName(to)}`;
+/** `typing`: a year is half typed. */
+export const wrongDates = ({ from, to }: Days) => ({ typing: [from, to].some((d) => !!d && d < "2020"), wrong: !!from && !!to && to < from });
+
+export function Dates({ days: { from, to }, onChange }: { days: Days; onChange: (days: Days) => void }) {
+  return (
+    <>
+      <label>From <input type="date" value={from} max={today()} onChange={(e) => onChange({ from: e.target.value, to: e.target.value && to })} /></label>
+      <label>To <input type="date" value={to} min={from} max={today()} disabled={!from} onChange={(e) => onChange({ from, to: e.target.value })} /></label>
+      {from && <button type="button" className="ghost" onClick={() => onChange(NO_DATES)}>Clear dates</button>}
+    </>
+  );
+}
+
 export type Option<T> = { value: T; label: string };
 
 export function Choice<T extends string | number | boolean>({ options, value, disabled, onChange, children }: {

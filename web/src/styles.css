@@ -224,9 +224,9 @@ select {
 .live-actions { align-items: center; margin-top: .6rem; flex-wrap: wrap; }
 input[type="checkbox"] { flex: none; width: 1.15rem; height: 1.15rem; margin: 0; padding: 0; accent-color: var(--accent); cursor: pointer; }
 .gallery-search { display: grid; gap: .6rem; }
-.gallery-search .row { flex-wrap: wrap; align-items: center; gap: .5rem 1rem; }
-.gallery-search label { display: inline-flex; align-items: center; gap: .4rem; font-size: .9rem; }
-.gallery-search input { width: auto; }
+.gallery-search .row, .alert-dates { flex-wrap: wrap; align-items: center; gap: .5rem 1rem; }
+.gallery-search label, .alert-dates label { display: inline-flex; align-items: center; gap: .4rem; font-size: .9rem; }
+.gallery-search input, .alert-dates input { width: auto; }
 .alarm-list.no-photo li { display: block; }
 .pager-start { align-items: center; flex-wrap: wrap; }
 .pager { justify-content: center; align-items: center; flex-wrap: wrap; margin-top: 1rem; }
