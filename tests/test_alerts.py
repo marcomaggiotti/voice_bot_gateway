@@ -135,7 +135,7 @@ def test_the_type_in_the_name_of_an_alert(doc, code):
 def test_one_list_of_all_alerts(home):
     c, backend = home
     page = alerts(c)
-    assert page["counts"] == {"movement": 2, "air": 2, "sensor": 1, "device": 2, "network": 1}
+    assert page["counts"] == {"movement": 2, "combined": 0, "air": 2, "sensor": 1, "device": 2, "network": 1}
     assert page["total"] == 8 and page["active"] == 2 and page["report"] is None
     assert [a["ts"] for a in page["alerts"]] == sorted((a["ts"] for a in page["alerts"]), reverse=True)
     by_id = {a["id"]: a for a in page["alerts"]}

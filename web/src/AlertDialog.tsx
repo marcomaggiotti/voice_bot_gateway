@@ -7,7 +7,7 @@ import Icon from "./Icon";
 import { nameOf, shortStamp } from "./pictures";
 import Sparkline from "./Sparkline";
 
-export const PAGE_OF = { movement: "Camera", air: "Air", sensor: "Air", device: "Devices", network: "Network" } as const;
+export const PAGE_OF = { movement: "Camera", combined: "Camera", air: "Air", sensor: "Air", device: "Devices", network: "Network" } as const;
 
 export function lasted({ active, ts, end }: HomeAlert): string {
   const until = active ? Date.now() / 1000 : end;
@@ -166,7 +166,7 @@ function When({ alert: a, details: d }: { alert: HomeAlert; details: AlertDetail
       <Facts rows={[
         ["Time", new Date(a.ts * 1000).toLocaleString(undefined, { dateStyle: "full", timeStyle: "medium" })],
         [a.active ? "Going on for" : "Lasted", long && (a.end && !a.active ? `${long}, until ${shortStamp(a.end)}` : long)],
-        ["Device", <a href={href(a.kind === "movement" ? "Devices" : PAGE_OF[a.kind], a.device)}>{a.device}</a>],
+        ["Device", <a href={href(a.kind === "movement" || a.kind === "combined" ? "Devices" : PAGE_OF[a.kind], a.device)}>{a.device}</a>],
         ["What", a.detail],
         ["Highest at", d?.peak_ts ? shortStamp(d.peak_ts) : null],
         ["Clip", d?.clip_url && d.duration ? `${Math.round(d.duration)} s` : null],

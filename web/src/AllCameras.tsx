@@ -2,6 +2,7 @@
 import { useMemo, useState } from "react";
 import { Access, ViewProps, href } from "./App";
 import type { Device } from "./api";
+import Combinations from "./Combinations";
 import { presence } from "./DevicePicker";
 import { NEW_DEVICE, inUse, withSensor } from "./sensors";
 import { percent } from "./Movement";
@@ -36,7 +37,7 @@ export default function AllCameras({ session, onAuthError, devices }: ViewProps)
   if (!cameras.length) {
     return <p className={devices.error ? "error" : "muted"}>{devices.error ?? (devices.data ? "No camera has reported yet." : "Loading…")}</p>;
   }
-  return (
+  return (<>
     <section className="card">
       <h2>Live view <span className="muted small">only while this page is open</span></h2>
       <div className="wall-bar">
@@ -67,7 +68,8 @@ export default function AllCameras({ session, onAuthError, devices }: ViewProps)
         )}
       </ul>
     </section>
-  );
+    <Combinations session={session} onAuthError={onAuthError} cameras={cameras.map((c) => c.name)} />
+  </>);
 }
 
 function Tile({ session, onAuthError, camera, on, everyMs }: Access & { camera: Device; on: boolean; everyMs: number }) {

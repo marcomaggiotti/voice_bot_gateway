@@ -69,12 +69,15 @@ def telegram_ready(settings) -> bool:
     return bool(settings.telegram_bot_token and settings.telegram_chat_id)
 
 
-async def send_telegram(http: httpx.AsyncClient, settings, text: str) -> None:
+async def send_telegram(http: httpx.AsyncClient, settings, text: str, photo: bytes | None = None) -> None:
     """Errors never contain the token, which is part of the URL."""
     for chat in filter(None, (c.strip() for c in settings.telegram_chat_id.split(","))):
         try:
-            resp = await http.post(f"{TELEGRAM_API}/bot{settings.telegram_bot_token}/sendMessage",
-                                   json={"chat_id": chat, "text": text})
+            url = f"{TELEGRAM_API}/bot{settings.telegram_bot_token}/"
+            if photo:
+                resp = await http.post(url + "sendPhoto", data={"chat_id": chat, "caption": text[:1024]}, files={"photo": ("photo.jpg", photo, "image/jpeg")})
+            else:
+                resp = await http.post(url + "sendMessage", json={"chat_id": chat, "text": text})
             answer = resp.json()
         except httpx.HTTPError as exc:
             raise TelegramError(f"Telegram unreachable: {type(exc).__name__}") from None

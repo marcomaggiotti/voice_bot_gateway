@@ -12,7 +12,7 @@ import { useKept } from "./kept";
 import { inGallery, nameOf, shortStamp } from "./pictures";
 import { inUse, preferred, withSensor } from "./sensors";
 
-const KINDS: Record<AlertKind, string> = { movement: "Movement", air: "Air alarm", sensor: "Air sensor", device: "Devices", network: "Network" };
+const KINDS: Record<AlertKind, string> = { movement: "Movement", combined: "Combined tasks", air: "Air alarm", sensor: "Air sensor", device: "Devices", network: "Network" };
 const LEVELS: Record<AlertReport["level"], string> = { good: "All calm", medium: "Worth a look", high: "Needs attention", critical: "Urgent" };
 const PAGE = 30;
 const EVERY_MS = 5 * 60_000; // each look has the links of 30 pictures, and what the gateway sends is limited
