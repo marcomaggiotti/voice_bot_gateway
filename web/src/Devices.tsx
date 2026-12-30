@@ -8,6 +8,7 @@ import Connection from "./Connection";
 import { AddDevice, DeviceOptions } from "./DeviceForm";
 import { DeviceTabs, OwnAddresses, OwnPageView, useOwnPages } from "./DevicePages";
 import { Faq, NAMES, SetupCards, WhyNot, needsProgram } from "./DeviceSetup";
+import DeviceLogin from "./DeviceLogin";
 import { ago } from "./hooks";
 import Icon from "./Icon";
 import Outages from "./Outages";
@@ -99,6 +100,7 @@ function About({ device, reload, addresses, ...access }: Access & { device: Devi
       <Programs device={device} />
       {device.health && <PiHistory {...access} device={device} />}
       <PiFacts health={device.health} />
+      <DeviceLogin {...access} device={device} reload={reload} />
       <SetupCards {...access} device={device} />
       <DeviceOptions {...access} device={device} reload={reload} />
     </>

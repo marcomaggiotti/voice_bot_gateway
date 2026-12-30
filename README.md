@@ -231,7 +231,12 @@ without anybody at the page.
 
 ## Devices and their options
 
-**Add a device** on the Devices page asks for a name and what the new Raspberry Pi should have. **How to set
+**Add a device** on the Devices page asks for a name, how you reach the new Raspberry Pi at home (its IP address or name, the
+user name and the SSH port, never the password) and what it should have. It also shows whether the gateway has what this device needs
+to communicate: its address, the database and the keys. For a device that is on the list already, **Log in at home** on its page has the same fields.
+
+The address is only for the commands that you copy, such as `ssh pi@192.168.1.50`. The gateway is on the internet and cannot
+connect into your home network: every device calls the gateway, so the router needs no open port. **How to set
 up…** then opens every command that sets it up. As soon as the Pi reports, its pages fill. Later, the same steps are
 under **FAQ** at the end of the device's page, for example for a new SD card.
 
@@ -480,10 +485,10 @@ The `/v1/admin/*` endpoints used by the dashboard accept only `ADMIN_API_KEY`.
 | PUT | `/v1/admin/devices/<name>/sensors/<option>` | `{"id": "CAM-01", "brand": "...", "model": "..."}` | what you call a sensor of it; what is empty is what the sensor reports (admin key) |
 | POST | `/v1/admin/devices/<name>/check` | none | asks a sentinel to report now, which gives a newer `reported` in the list below; `asked` is false for a device that cannot be asked (admin key) |
 | GET | `/v1/admin/devices` | none | every device: whether it is online, its health and programs, `features` (its options) and `problems` (admin key) |
-| POST | `/v1/admin/devices` | `{"name": "attic_pi", "features": ["camera", "temperature"], "watch": true}` | adds a device. Like the next one, it returns the new list (admin key) |
+| POST | `/v1/admin/devices` | `{"name": "attic_pi", "features": ["camera", "temperature"], "watch": true, "login": {"address": "192.168.1.50", "user": "pi", "port": 22}}`; without `login` too | adds a device. Like the next one, it returns the new list (admin key) |
 | GET | `/v1/admin/devices/<name>/setup` | none | the steps that set up each of its programs (admin key) |
 | GET | `/setup/<name>/<options>` | none | the same steps as text, for the Pi's terminal, e.g. `/setup/attic_pi/camera,air` (no key) |
-| PUT, DELETE | `/v1/admin/devices/<name>` | PUT: `{"features": [...], "watch": false}`, one or both | changes or removes a device (admin key) |
+| PUT, DELETE | `/v1/admin/devices/<name>` | PUT: `{"features": [...], "watch": false, "login": {...}}`, one or more | changes or removes a device (admin key) |
 | GET | `/v1/admin/devices/<name>/view` | none | the pages that the device describes itself: `views`, one for each of its programs, with `ts`, `port` and `pages` (admin key) |
 | GET | `/v1/admin/devices/outages?days=90` | none | when a device was offline, or which `parts` of it did not work: start, end, cause (admin key) |
 | POST | `/v1/admin/devices/outages/test` | none | sends a Telegram test message (admin key) |

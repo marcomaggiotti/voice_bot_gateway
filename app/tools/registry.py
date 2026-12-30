@@ -8,6 +8,7 @@ One document holds the list, in a partition that no device can have (names never
   {"id": "device-registry", "type": "device_registry", "ttl": -1, "removed": {"old_pi": 1766000000},
    "devices": {"hall": {"added": 1766000000, "by": "user", "features": ["camera", "air"],
                         "chosen": true, "chosen_at": 1766000000.5, "watch": true, "strip": null,
+                        "login": {"address": "192.168.1.50", "user": "pi", "port": 22},
                         "identities": {"camera": {"id": "CAM-01", "brand": "...", "model": "..."}}}}}
   by        "user", or "device": the gateway heard from it first
   features  what it should have; once the user chose them (`chosen`), reports no longer add any
@@ -15,6 +16,8 @@ One document holds the list, in a partition that no device can have (names never
             choice counts (devices.py). Null when nobody chose, or that is not known
   watch     say so when the device or one of its features stops working (pi_watch.py)
   strip     the name its LED strip asks for the alarm lights with
+  login     how the user logs in to it at home. It is only for the commands on the dashboard: the gateway is not in that
+            network and never connects to a device, the device connects to the gateway
   identities  what the user says about its sensors; what is missing there, the sensor may report itself
 """
 
@@ -137,16 +140,19 @@ class Registry:
 
     # ---- what the user says
 
-    def add(self, name: str, features: list[str], watch: bool, at: float) -> None:
-        self._add(name, "user", in_order(features)).update(chosen=True, chosen_at=at, watch=watch)
+    def add(self, name: str, features: list[str], watch: bool, at: float, login: dict | None = None) -> None:
+        self._add(name, "user", in_order(features)).update(chosen=True, chosen_at=at, watch=watch, login=login)
 
-    def change(self, name: str, features: list[str] | None, watch: bool | None, at: float | None = None) -> None:
+    def change(self, name: str, features: list[str] | None, watch: bool | None, at: float | None = None,
+               login: dict | None = None) -> None:
         """`at`: when, if the options of its sentinel are other ones now."""
         entry = self.devices[name]
         if features is not None:
             entry.update(features=in_order(features), chosen=True, chosen_at=at or entry.get("chosen_at"))
         if watch is not None:
             entry["watch"] = watch
+        if login is not None:
+            entry["login"] = login
         self._changed = True
 
     def identify(self, name: str, feature: str, identity: dict[str, str]) -> None:

@@ -5,6 +5,7 @@ import { AuthError, Device, DeviceList, call } from "./api";
 import { sentence } from "./checks";
 import { Switch } from "./controls";
 import { Command, NAMES } from "./DeviceSetup";
+import { LoginFields, Ready, loginOf, noLogin } from "./DeviceLogin";
 import Icon from "./Icon";
 import { FEATURES, FEATURE_NAMES, FeatureName } from "./sensors";
 
@@ -64,6 +65,8 @@ export function AddDevice({ list, reload, ...access }: Access & Reload & { list:
   const [name, setName] = useState("");
   const [features, setFeatures] = useState<FeatureName[]>([]);
   const [watch, setWatch] = useState(true);
+  const [draft, setDraft] = useState(noLogin);
+  const login = loginOf(draft);
   const { busy, error, save } = useSave(access);
   const wanted = name.trim();
   const same = list?.devices.find((d) => !d.retired && d.name.toLowerCase() === wanted.toLowerCase());
@@ -72,7 +75,7 @@ export function AddDevice({ list, reload, ...access }: Access & Reload & { list:
   function add(e: FormEvent) {
     e.preventDefault();
     void save(async () => {
-      await call(access.session, PATH, { method: "POST", body: JSON.stringify({ name: wanted, features, watch }) });
+      await call(access.session, PATH, { method: "POST", body: JSON.stringify({ name: wanted, features, watch, login }) });
       await reload();
       location.hash = href("Devices", wanted);
     });
@@ -90,16 +93,18 @@ export function AddDevice({ list, reload, ...access }: Access & Reload & { list:
             : "A Raspberry Pi that already reports appears here by itself."}
         </span>
       </label>
+      <LoginFields draft={draft} onChange={setDraft} />
       <div className="setting">
         <span className="label">What should it have?</span>
         <FeatureTiles label="What should it have?" on={features} onToggle={(f) => setFeatures((on) => toggled(on, f))} />
       </div>
+      <Ready ready={list?.ready} features={features} />
       <Switch label="Tell me when it is offline or a part stops working" on={watch} onChange={setWatch} />
       {error && <p className="error" role="alert">{error}</p>}
       <div className="row pager-start">
-        <button type="submit" disabled={busy || !wanted || badName || !!same || !features.length}>{busy ? "Adding…" : "Add device"}</button>
+        <button type="submit" disabled={busy || !wanted || badName || !!same || !login || !features.length}>{busy ? "Adding…" : "Add device"}</button>
         <a href={href("Devices")}>Cancel</a>
-        <span className="muted small">You can then open the steps that set it up.</span>
+        <span className="muted small">Next: the steps that set it up, with these values filled in.</span>
       </div>
     </form>
   );
