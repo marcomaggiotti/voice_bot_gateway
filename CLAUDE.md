@@ -43,6 +43,8 @@ What the code does not say. Setup and endpoints are in README.md.
   them, and add a style in both places. In every style a place without a checked photo is empty and says so; there is never a second scale.
 - **The name of an alert is `29122026_1233_MOVE2`** (the user's format): local date, local time, and a code of five characters from `code_of` in
   `app/tools/alerts.py`. Names are in files that the user saved, so a code keeps its meaning. What kind of alert it is in words is a tag, never the title.
+- Which movements the user should check: `app/tools/checks.py`. The user's answer is a document of its own (`alert_check`), as the Pi writes the
+  document of the movement again.
 - **A stored photo opens in one place**, the gallery of its camera (the user's wish): link to it with `inGallery` of `web/src/pictures.ts`,
   never to the image itself or to a pop-up. `useKept` keeps what a page would lose on the way there and back.
 - **detect_image_engine_local** runs on the user's PC and stores `<alert id>.result.json` next to a photo in Azure. Its fields are

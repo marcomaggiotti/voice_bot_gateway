@@ -784,3 +784,11 @@ button.link { justify-self: start; margin: 0; padding: 0; background: transparen
 .area button[aria-pressed="true"] { background: var(--accent); }
 .add-task { justify-self: start; }
 .hours { display: flex; flex-wrap: wrap; gap: .8rem; }
+
+/* Who moved, and whether it has to be checked */
+.last-movement { display: grid; gap: .4rem; justify-items: start; margin-top: .4rem; min-width: 0; }
+.last-movement p { overflow-wrap: anywhere; }
+.last-movement a, .last-movement button { position: relative; z-index: 1; } /* above the link of the whole card */
+.check-line, .check-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .5rem; }
+.check-line button { padding: .25rem .65rem; font-size: .85rem; }
+.check-line .badge { white-space: normal; }

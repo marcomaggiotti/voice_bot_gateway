@@ -3,6 +3,7 @@ import { ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Access, href } from "./App";
 import { AlertDetails, Detection, HomeAlert, Part, PhotoResult, gatewayUrl } from "./api";
 import { duration, usePoll } from "./hooks";
+import CheckMovement from "./CheckMovement";
 import Icon from "./Icon";
 import { nameOf, shortStamp } from "./pictures";
 import Sparkline from "./Sparkline";
@@ -58,6 +59,7 @@ export default function AlertDialog({ session, onAuthError, alert, position, onN
         {alert.image_url && <PhotoOf key={alert.id} src={gatewayUrl(session, alert.image_url)} details={details} waiting={!details && !error} {...photo} />}
         <div className="alert-about" aria-busy={!details && !error}>
           <When alert={alert} details={details} />
+          {alert.kind === "movement" && <CheckMovement key={alert.id} session={session} onAuthError={onAuthError} device={alert.device} alertId={alert.alert_id} />}
           {error && !details && <p className="error" role="alert">{error}</p>}
           {!details && !error && <p className="muted small" role="status">Reading the photo's description, the air and the weather…</p>}
           {details && (
