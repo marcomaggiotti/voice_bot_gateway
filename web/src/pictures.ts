@@ -7,7 +7,7 @@ import { zip } from "./zip";
 
 // ------------------------------------------------------------------------- in words
 
-export const TAGS: Record<PictureTag, string> = { movement: "Movement", air: "Air alarm", sensor: "Air sensor" };
+export const TAGS: Record<PictureTag, string> = { movement: "Movement", combined: "Combined tasks", air: "Air alarm", sensor: "Air sensor" };
 const PM_NAMES: Record<string, string> = { pm25: "PM2.5", pm10: "PM10" };
 const SENSOR_PROBLEMS: Record<string, string> = { disconnected: "Air sensor unplugged", identity: "Air sensor swapped" };
 
@@ -16,7 +16,7 @@ export function tagOf(p: Picture): { text: string; level: "" | "high" | "critica
   if (p.tag === "air" && p.type === "pm_peak") return { text: `${p.label ?? PM_NAMES[p.metric] ?? p.metric} peak`, level: "" };
   if (p.tag === "air") return { text: `${p.label ?? PM_NAMES[p.metric] ?? p.metric} alarm`, level: "high" };
   if (p.tag === "sensor") return { text: SENSOR_PROBLEMS[p.problem] ?? "Air sensor problem", level: "critical" };
-  return { text: TAGS.movement, level: "" };
+  return { text: TAGS[p.tag], level: "" };
 }
 
 /** `parts` in one line, which can break between them but not between a number and its unit. */
@@ -24,17 +24,19 @@ const line = (...parts: (string | false | 0 | null | undefined)[]) => parts.filt
 
 export function details(p: Picture): string {
   if (p.tag === "movement") return line(what(p), p.duration && `${Math.round(p.duration)} s`);
+  if (p.tag === "combined") return what(p);
   return line(what(p), p.active || !p.end ? "ongoing" : duration((p.end - p.start) / 60));
 }
 function what(p: Picture): string {
   if (p.tag === "movement") return line(p.mode === "night" ? "night" : "day", p.score != null && `${p.score}% of the picture moved`);
+  if (p.tag === "combined") return `${p.label}: ${p.detail}`;
   if (p.tag === "sensor") return p.label;
   return line(`Peak ${p.peak.toFixed(1)} µg/m³, ${p.type === "pm_peak" ? "photo from" : "alarm at"} ${p.threshold}`);
 }
 
 /** The alert that a picture belongs to. */
 export function alertOf(p: Picture, device: string): HomeAlert {
-  const { text, level } = tagOf(p), span = p.tag === "movement" ? { ts: p.ts, end: null, active: false } : { ts: p.start, end: p.end, active: p.active };
+  const { text, level } = tagOf(p), span = p.tag === "movement" || p.tag === "combined" ? { ts: p.ts, end: null, active: false } : { ts: p.start, end: p.end, active: p.active };
   return { id: `${device}/${p.alert_id}`, alert_id: p.alert_id, device, kind: p.tag, level: level || "info", title: text, code: p.code, detail: what(p), ...span,
            thumb_url: p.thumb_url, image_url: p.image_url };
 }

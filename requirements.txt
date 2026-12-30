@@ -6,3 +6,5 @@ langchain-openai>=1.8,<2
 httpx>=0.27
 python-multipart>=0.0.9
 pydantic-settings>=2.4
+# the photo of an alert that several cameras gave together
+pillow>=11

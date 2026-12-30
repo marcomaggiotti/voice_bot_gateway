@@ -37,6 +37,8 @@ What the code does not say. Setup and endpoints are in README.md.
   them. A source only reads, and never gives out photos, signed links or the network monitor's data.
 - **A photo without a result is unknown, not "no cat"** (`app/cat.py`): only what the user processed on the PC says anything. Keep the two apart
   in every number.
+- Combined tasks of the cameras: `app/tools/combinations.py`. The Pi only answers its tasks; what they mean together is decided here. "Not known" is
+  never "no". The names in `See` are the same on the Pi and in `web/src/combinations.ts`, and stored: do not rename them.
 - **The charts of the Cat page are the user's** (`app/charts.py`, `web/src/charts/`). The names of styles and values are stored: do not rename
   them, and add a style in both places. In every style a place without a checked photo is empty and says so; there is never a second scale.
 - **The name of an alert is `29122026_1233_MOVE2`** (the user's format): local date, local time, and a code of five characters from `code_of` in

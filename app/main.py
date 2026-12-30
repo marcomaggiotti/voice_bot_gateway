@@ -61,6 +61,8 @@ about AIR_DEVICE_ID.
   GET  /v1/admin/sentinel/descriptions?ids=&ids=  what the detection program wrote about these photos
   POST /v1/admin/photos/summary  {"start", "end", "tz", "device"}: what all descriptions of a period say together (app/photo_summary.py)
   GET  /v1/admin/cat?start=&end=&tz=&device=  how often the cat was seen, by day and by hour, and its photos (app/cat.py)
+  GET/PUT /v1/admin/combinations tasks of the cameras and what they mean together (app/tools/combinations.py)
+  POST /v1/sentinel/seen         what a camera answers to its tasks (X-Device-Key)
   GET/PUT /v1/admin/charts/cat   the charts that the user put on the Cat page (app/charts.py)
   GET  /v1/admin/air/peaks?over= the peaks of the /v1/air chart, each with the photos of that time (app/tools/air_peaks.py)
   GET  /v1/admin/sentinel/alerts         movement alerts, with signed photo URLs: ?hours=, or
@@ -110,6 +112,7 @@ import time
 from collections import OrderedDict
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import quote
@@ -136,7 +139,7 @@ from app.memory import ConversationMemory
 from app.photo_summary import FILES_AT_ONCE, MOST as MOST_PHOTOS, PhotoSummary, described, taken
 from app.runtime import RuntimeSettings
 from app.tools import (
-    air, air_peaks, alarm_lights, alert_details, alerts, device_link, device_setup, devices, knowledge, live, microphones, music, outdoors, pi_health, pi_watch, registry, sentinel, temperature, transit,
+    air, air_peaks, alarm_lights, alert_details, alerts, combinations, device_link, device_setup, devices, knowledge, live, microphones, music, outdoors, pi_health, pi_watch, registry, sentinel, temperature, transit,
 )
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -182,8 +185,11 @@ async def lifespan(app: FastAPI):
     # Wake the knowledge base early in case it is a sleeping free instance.
     warm = asyncio.create_task(knowledge.warm(http, settings.qdrant_manager_url))
     watch = asyncio.create_task(pi_watch.HomeWatch(settings, http, lambda: home.look(http, settings)).run())
+    app.state.combinations = combinations.Watch(settings, lambda: app.state.http, partial(_combination_came_true, app.state))
+    combine = asyncio.create_task(app.state.combinations.run())
     yield
     watch.cancel()
+    combine.cancel()
     warm.cancel()
     await http.aclose()
     await openai.close()
@@ -1409,7 +1415,7 @@ async def sentinel_overview(request: Request, s: OfDevice) -> dict:
 # ------------------------------------------------- sentinel: alert photos, live view, settings
 
 # A movement alert, or a PM alarm (its photo is the moment it started).
-ALERT_ID = re.compile(r"^(motion-\d{8}-\d{6}(-\d+)?|pm-pm(25|10)-\d{1,12}|sensor-(disconnected|identity)-\d{1,12})$")
+ALERT_ID = re.compile(r"^(motion-\d{8}-\d{6}(-\d+)?|combined-\d{8}-\d{6}|pm-pm(25|10)-\d{1,12}|sensor-(disconnected|identity)-\d{1,12})$")
 LIVE_MAX_BYTES = 2 * 1024 * 1024
 
 
@@ -1443,7 +1449,10 @@ def _cosmos_error(exc: httpx.HTTPError, writing: bool = False) -> HTTPException:
 
 
 def media_store(request: Request):
-    state = request.app.state
+    return _media_of(request.app.state)
+
+
+def _media_of(state):
     if state.media is None:
         try:
             state.media = media.build(state.settings, state.http)
@@ -1538,6 +1547,98 @@ async def _movement_reported(request: Request, alert_id: str, seen_at: float, mo
             log.warning("lights settings not read, using the last ones: %s", type(exc).__name__)
     decision = state.alarm_lights.movement(alert_id, seen_at, mode, state.lights_settings)
     log.info("movement %s: alarm lights %s", alert_id, decision)
+
+
+# ---- tasks of the cameras, and combinations of them (app/tools/combinations.py)
+
+SEEN_MAX_BYTES = 2 * 1024 * 1024
+
+
+class Seen(BaseModel):
+    on: bool | None
+    seconds: float = Field(ge=0, allow_inf_nan=False)
+
+
+class SeenReport(BaseModel):
+    """What a camera answers to its tasks, for how long already, and the picture of the last change (JPEG, base64)."""
+    tasks: dict[Annotated[str, Field(max_length=80)], Seen] = Field(max_length=combinations.MOST_TASKS)
+    error: str | None = Field(default=None, max_length=500)
+    photo: Annotated[str, Field(max_length=SEEN_MAX_BYTES)] | None = None
+
+
+@app.post("/v1/sentinel/seen", dependencies=[Device])
+async def camera_saw(request: Request, s: OfDevice, body: SeenReport) -> dict:
+    try:
+        photo = base64.b64decode(body.photo, validate=True) if body.photo else None
+    except ValueError:
+        raise HTTPException(422, "the photo is not base64") from None
+    if photo and not photo.startswith(b"\xff\xd8\xff"):
+        raise HTTPException(415, "not a JPEG image")
+    watch: combinations.Watch = request.app.state.combinations
+    return {"photo": watch.heard(s.air_device_id, {key: (t.on, t.seconds) for key, t in body.tasks.items()}, body.error, photo)}
+
+
+async def _combination_came_true(state, item: combinations.Combination, alert_id: str, detail: str, photo: bytes | None) -> None:
+    """Each step without the others: a message goes out also when the photo cannot be stored."""
+    s: Settings = state.settings
+    device = item.conditions[0].device
+    if item.lights:
+        state.alarm_lights.trigger(state.lights_settings["lights_seconds"], alert_id, "combination")
+    stored = False
+    if photo:
+        try:
+            store = _media_of(state)
+            await store.put(media_key(device, alert_id, "thumb"), combinations.thumbnail(photo), "image/jpeg")
+            await store.put(media_key(device, alert_id, "full"), photo, "image/jpeg")
+            stored = True
+        except (HTTPException, media.MediaError) as exc:
+            log.warning("photo of %s not stored: %s", alert_id, getattr(exc, "detail", exc))
+    try:
+        await air.upsert_doc(state.http, s.for_device(device), {
+            "id": f"{device}-{alert_id}", "alert_id": alert_id, "type": "combination_alert", "ts": int(state.combinations.clock()), "label": item.name,
+            "detail": detail, "combination": item.id, "devices": list(dict.fromkeys(c.device for c in item.conditions)), "image": stored})
+    except httpx.HTTPError as exc:
+        log.warning("alert %s not stored: %s", alert_id, type(exc).__name__)
+    if item.telegram and pi_watch.telegram_ready(s):
+        try:
+            await pi_watch.send_telegram(state.http, s, f"{item.name}\n{detail}", photo)
+        except pi_watch.TelegramError as exc:
+            log.warning("alert %s not sent: %s", alert_id, exc)
+
+
+class CombinationList(BaseModel):
+    items: list[combinations.Combination] = Field(max_length=combinations.MOST)
+    version: int = Field(ge=0, description="of those that were changed")
+
+
+def _combinations_view(request: Request) -> dict:
+    return {**request.app.state.combinations.view(), "telegram": pi_watch.telegram_ready(request.app.state.settings)}
+
+
+@app.get("/v1/admin/combinations", dependencies=[Admin])
+async def list_combinations(request: Request) -> dict:
+    _cosmos_ready(request.app.state.settings)
+    try:
+        await request.app.state.combinations.load()
+    except httpx.HTTPError as exc:
+        raise _cosmos_error(exc) from exc
+    return _combinations_view(request)
+
+
+@app.put("/v1/admin/combinations", dependencies=[Admin])
+async def change_combinations(request: Request, body: CombinationList) -> dict:
+    _cosmos_ready(request.app.state.settings)
+    if len({item.id for item in body.items}) != len(body.items):
+        raise HTTPException(422, "two combinations have the same id")
+    try:
+        await request.app.state.combinations.store(body.items, body.version)
+    except combinations.Changed:
+        raise HTTPException(409, "The combinations were changed in another window. Reload the page, then try again.") from None
+    except combinations.TooMany as exc:
+        raise HTTPException(422, str(exc)) from None
+    except httpx.HTTPError as exc:
+        raise _cosmos_error(exc, writing=True) from exc
+    return _combinations_view(request)
 
 
 # ---- clips: they never pass through here (app/media.py), only links to them
@@ -1648,7 +1749,7 @@ async def sentinel_alerts(
             "alerts": rows}
 
 
-Tag = Literal["movement", "air", "sensor"]
+Tag = Literal["movement", "combined", "air", "sensor"]
 
 
 @app.get("/v1/admin/sentinel/pictures", dependencies=[Admin])

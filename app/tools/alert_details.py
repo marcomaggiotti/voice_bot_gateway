@@ -37,7 +37,7 @@ async def find(http: httpx.AsyncClient, settings, alert_id: str) -> dict | None:
     rows = await air.query(
         http, settings.cosmos_endpoint, settings.cosmos_key, settings.cosmos_database, settings.cosmos_container, settings.air_device_id,
         "SELECT * FROM c WHERE (c.alert_id = @id OR c.id = @id)"
-        " AND c.type IN ('motion_alert', 'pm_alarm', 'pm_peak', 'sensor_alert', 'pi_outage', 'net_event')",
+        " AND c.type IN ('motion_alert', 'combination_alert', 'pm_alarm', 'pm_peak', 'sensor_alert', 'pi_outage', 'net_event')",
         [{"name": "@id", "value": alert_id}])
     return rows[0] if rows else None
 

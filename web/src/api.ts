@@ -107,7 +107,11 @@ export type SensorAlert = {
   id: string; alert_id: string; ts: number; problem: string; label: string; detail?: string; start: number;
   end: number | null; active: boolean; image?: boolean; photo_mode?: string | null; thumb_url?: string; image_url?: string;
 };
-export type AlertKind = "movement" | "air" | "sensor" | "device" | "network";
+/** Tasks of the cameras that came true together; the photo shows their cameras side by side. */
+export type CombinedAlert = {
+  id: string; type: "combination_alert"; alert_id: string; ts: number; label: string; detail: string; devices: string[]; thumb_url?: string; image_url?: string;
+};
+export type AlertKind = "movement" | "combined" | "air" | "sensor" | "device" | "network";
 /** An alert of any kind, from any device: GET /v1/admin/alerts. */
 export type HomeAlert = {
   id: string; alert_id: string; device: string; kind: AlertKind; level: "info" | "medium" | "high" | "critical"; title: string; detail: string;
@@ -165,8 +169,8 @@ export type AgentMessage = { from: string; to: string; question: string; answer:
 export type AlertPage = {
   alerts: HomeAlert[]; total: number; active: number; counts: Record<AlertKind, number>; report: AlertReport | null; agent: boolean;
 };
-/** A picture that the camera took. Its tag says why: a movement, an air alarm that began, or trouble with the air sensor. */
-export type Picture = ((MotionAlert & { tag: "movement" }) | (PmAlarm & { tag: "air" }) | (SensorAlert & { tag: "sensor" })) & { code?: string };
+/** A picture that the camera took. Its tag says why: a movement, tasks of the cameras that came true together, an air alarm that began, or trouble with the air sensor. */
+export type Picture = ((MotionAlert & { tag: "movement" }) | (CombinedAlert & { tag: "combined" }) | (PmAlarm & { tag: "air" }) | (SensorAlert & { tag: "sensor" })) & { code?: string };
 export type PictureTag = Picture["tag"];
 export type PicturePage = { pictures: Picture[]; counts: Record<PictureTag, number> };
 export type Sensitivity = "low" | "medium" | "high";
