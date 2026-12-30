@@ -68,6 +68,8 @@ about AIR_DEVICE_ID.
   GET  /v1/admin/sentinel/alerts         movement alerts, with signed photo URLs: ?hours=, or
                                          ?start=&end= (unix time); pages with &limit=&offset=
   GET  /v1/admin/sentinel/alerts/{id}/image?variant=full|thumb   a photo (key or signed URL)
+  GET  /v1/admin/sentinel/checks         the last movement and which ones of the last day the user should check (app/tools/checks.py)
+  GET, PUT /v1/admin/sentinel/alerts/{id}/check   {"verdict": "intrusion" | "fine" | null}
   GET  /v1/admin/sentinel/alarms         PM2.5 / PM10 alarms, with the photo of each start
   GET  /v1/admin/sentinel/sensor-alerts  the air sensor unplugged, swapped, silent..., with photos
   GET/PUT /v1/admin/sentinel/settings    alert settings, PM alarm thresholds, camera mode,
@@ -139,7 +141,7 @@ from app.memory import ConversationMemory
 from app.photo_summary import FILES_AT_ONCE, MOST as MOST_PHOTOS, PhotoSummary, described, taken
 from app.runtime import RuntimeSettings
 from app.tools import (
-    air, air_peaks, alarm_lights, alert_details, alerts, combinations, device_link, device_setup, devices, knowledge, live, microphones, music, outdoors, pi_health, pi_watch, registry, sentinel, temperature, transit,
+    air, air_peaks, alarm_lights, alert_details, alerts, checks, combinations, device_link, device_setup, devices, knowledge, live, microphones, music, outdoors, pi_health, pi_watch, registry, sentinel, temperature, transit,
 )
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -176,6 +178,7 @@ async def lifespan(app: FastAPI):
     home = app.state.devices = devices.Devices(lambda: lights.strips)
     app.state.device_link = device_link.DeviceLink()
     app.state.alerts = alerts.Alerts()
+    app.state.photo_results = checks.Results()
     _make_home_agents(app)
     app.state.lights_settings = dict(alarm_lights.DEFAULTS)  # the last ones read
     app.state.orchestrator = Orchestrator(
@@ -1747,6 +1750,68 @@ async def sentinel_alerts(
     _link_photos(s, rows)
     return {"device_id": s.air_device_id, "storage": s.media_storage, "total": total, "offset": offset, "limit": limit,
             "alerts": rows}
+
+
+async def _checked(request: Request, s: Settings, movement: dict, verdict: str | None) -> dict:
+    """The PC's result is read only where it can change something."""
+    async def read() -> dict | None:
+        try:
+            return (await alert_details.part(_described(request, s, movement["alert_id"])))["data"]
+        except HTTPException:  # no media storage
+            return None
+    known = verdict or not ALERT_ID.match(movement["alert_id"])
+    result = None if known else await request.app.state.photo_results.get(s.air_device_id, movement["alert_id"], read)
+    return checks.check(movement, result, verdict)
+
+
+@app.get("/v1/admin/sentinel/checks", dependencies=[Admin])
+async def movements_to_check(request: Request, s: OfDevice) -> dict:
+    _cosmos_ready(s)
+    try:
+        movements, said = await checks.recent(request.app.state.http, s, time.time())
+    except httpx.HTTPError as exc:
+        raise _cosmos_error(exc) from exc
+    turn = asyncio.Semaphore(DESCRIPTIONS_AT_ONCE)
+
+    async def one(m: dict) -> dict:
+        async with turn:
+            return await _checked(request, s, m, said.get(m["alert_id"]))
+    found = await asyncio.gather(*map(one, movements))
+    last = {**found[0], "score": movements[0].get("score"), "mode": movements[0].get("mode")} if found else None
+    return {"device_id": s.air_device_id, "last": last, "open": [c["alert_id"] for c in found if c["needed"]]}
+
+
+class CheckAnswer(BaseModel):
+    verdict: checks.Verdict | None = Field(description="null: not checked after all")
+
+
+async def _movement(request: Request, s: Settings, alert_id: str) -> dict:
+    if not (ALERT_ID.match(alert_id) and alert_id.startswith("motion-")):
+        raise HTTPException(422, "only a movement can be checked")
+    _cosmos_ready(s)
+    doc = await alert_details.find(request.app.state.http, s, alert_id)
+    if doc is None:
+        raise HTTPException(404, "no such movement")
+    return doc
+
+
+@app.get("/v1/admin/sentinel/alerts/{alert_id}/check", dependencies=[Admin])
+async def check_of_a_movement(request: Request, s: OfDevice, alert_id: str) -> dict:
+    try:
+        doc = await _movement(request, s, alert_id)
+        return await _checked(request, s, doc, await checks.verdict(request.app.state.http, s, alert_id))
+    except httpx.HTTPError as exc:
+        raise _cosmos_error(exc) from exc
+
+
+@app.put("/v1/admin/sentinel/alerts/{alert_id}/check", dependencies=[Admin])
+async def check_a_movement(request: Request, s: OfDevice, alert_id: str, body: CheckAnswer) -> dict:
+    try:
+        doc = await _movement(request, s, alert_id)
+        await checks.store(request.app.state.http, s, doc, body.verdict, time.time())
+        return await _checked(request, s, doc, body.verdict)
+    except httpx.HTTPError as exc:
+        raise _cosmos_error(exc, writing=True) from exc
 
 
 Tag = Literal["movement", "combined", "air", "sensor"]

@@ -90,7 +90,7 @@ export type Sentinel = {
 
 // ---- sentinel alerts: movement, PM alarms, settings sent to the Pi, live view ----
 export type MotionAlert = {
-  id: string; alert_id: string; ts: number; time: string; local_time?: string; score?: number;
+  id: string; alert_id: string; ts: number; code?: string; time: string; local_time?: string; score?: number;
   mode?: "day" | "night"; duration?: number | null; recording?: boolean; clip?: boolean;
   thumb_url?: string; image_url?: string;
   clip_uploaded?: boolean; clip_deleted?: boolean;
@@ -107,6 +107,11 @@ export type SensorAlert = {
   id: string; alert_id: string; ts: number; problem: string; label: string; detail?: string; start: number;
   end: number | null; active: boolean; image?: boolean; photo_mode?: string | null; thumb_url?: string; image_url?: string;
 };
+/** Who or what moved, and whether the user should look at it (app/tools/checks.py). `verdict`: what the user said. */
+export type MovementCheck = {
+  alert_id: string; ts: number; who: "person" | "pet" | "nothing" | "unknown"; names: string[]; verdict: "intrusion" | "fine" | null; needed: boolean;
+};
+export type Checks = { last: (MovementCheck & { score?: number | null; mode?: "day" | "night" | null }) | null; open: string[] };
 /** Tasks of the cameras that came true together; the photo shows their cameras side by side. */
 export type CombinedAlert = {
   id: string; type: "combination_alert"; alert_id: string; ts: number; label: string; detail: string; devices: string[]; thumb_url?: string; image_url?: string;

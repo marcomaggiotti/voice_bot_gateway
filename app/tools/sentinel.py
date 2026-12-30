@@ -106,8 +106,9 @@ async def motion_alerts(http: httpx.AsyncClient, settings, since: int, until: in
                         offset: int = 0) -> tuple[list[dict], int]:
     """One page of the movements in [since, until), newest first, and how many there are in all."""
     movements, period = PICTURES["movement"], (since, until)
-    return await asyncio.gather(_page(http, settings, movements, *period, limit, offset),
-                                _count(http, settings, movements, *period))
+    rows, total = await asyncio.gather(_page(http, settings, movements, *period, limit, offset),
+                                       _count(http, settings, movements, *period))
+    return [{**row, "code": code_of(row)} for row in rows], total
 
 
 async def pictures(http: httpx.AsyncClient, settings, since: int, until: int, tag: str | None, limit: int,

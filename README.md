@@ -35,6 +35,10 @@ pages open with it too if that device has their sensor. **All cameras** shows th
   everything that was checked, also what is fine, not set up or could not be checked, and the main options.
   It includes whether air readings still arrive, which an air agent that hangs cannot report itself. Knowledge has no card: asking for it
   would wake qdrant-manager on every visit.
+  The Camera card shows the last movement, who or what was recognised, and whether you should check it: a person, a movement nobody
+  could look at, or one at night in which nothing was recognised. *All fine* or *Intrusion* stores your answer (it only marks the
+  movement: no message, no lights). The same buttons are beside the opened photo. What was recognised comes from the detection program on the
+  PC if it processed the photo, and otherwise from the Pi (a sentinel of 31 December 2026 or later).
 - **Devices:** the Raspberry Pis at home and the options of each. Choose one to see its status: last
   report, temperature, power, disk, memory, Wi-Fi, address, readings waiting to upload, each program,
   and what does not work, with the command that shows why. A Pi that reports is listed by itself,
@@ -500,6 +504,8 @@ The `/v1/admin/*` endpoints used by the dashboard accept only `ADMIN_API_KEY`.
 | GET | `/v1/admin/sentinel/descriptions?ids=<alert id>&ids=…` | none | what the detection program wrote about up to 60 photos: `{"text", "error"}`, or null for one without a description (admin key) |
 | GET | `/v1/admin/sentinel/pictures?hours=168` | none | all pictures of the camera, newest first, each with its `tag`: `movement`, `air` or `sensor` (`&tag=` for one of them), and the `counts` of each. A movement whose clip is in the media storage has a signed `clip_url` and `clip_download_url`. The rest as the next one (admin key) |
 | GET | `/v1/admin/sentinel/alerts?hours=168` | none | movement alerts, newest first, with signed `thumb_url` / `image_url`, and their `total`. `start`/`end` (unix time) instead of `hours`; `limit` and `offset` for pages (admin key) |
+| GET | `/v1/admin/sentinel/checks` | none | the last movement, who moved, and the movements of the last 24 hours to check (admin key) |
+| GET, PUT | `/v1/admin/sentinel/alerts/<id>/check` | `{"verdict": "intrusion"}`, `"fine"` or `null` | what you say about a movement (admin key) |
 | GET | `/v1/admin/sentinel/alarms?days=30` | none | PM2.5 / PM10 alarms: start, end, peak (admin key) |
 | GET | `/v1/admin/sentinel/sensor-alerts?days=30` | none | the air sensor unplugged, swapped, silent...: start, end, photo (admin key) |
 | GET, PUT | `/v1/admin/sentinel/settings` | `{"armed": false, "pm25_alarm": 25, ...}` | the Pi's settings and changes it has not applied yet (admin key) |

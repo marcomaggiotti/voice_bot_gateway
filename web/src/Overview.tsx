@@ -1,10 +1,11 @@
 import { ReactNode, useMemo, useState } from "react";
 import { Tab, ViewProps, href } from "./App";
 import {
-  Air, AlarmLights, Device, DeviceList, MicData, MotionAlert, NowPlaying, OutageList, Overview as Assistant, PmAlarm, RequestLog, SensorAlert,
+  Air, AlarmLights, Checks, Device, DeviceList, MicData, MotionAlert, NowPlaying, OutageList, Overview as Assistant, PmAlarm, RequestLog, SensorAlert,
   Sentinel, SentinelSettings, Session, TemperatureData, TransitBoard, gatewayUrl,
 } from "./api";
 import { level } from "./Air";
+import { CheckLine } from "./CheckMovement";
 import Icon, { IconName } from "./Icon";
 import { describe, micPath, micState } from "./Microphones";
 import { SevBadge } from "./Network";
@@ -13,7 +14,7 @@ import Sparkline from "./Sparkline";
 import { duration, usePoll, when } from "./hooks";
 import { FEATURES, NEW_DEVICE, Sensor, partName, partsText, preferred, withSensor } from "./sensors";
 import { Check, Issue, Option, inShort, issuesOf, optionsOf, runChecks, stateOf } from "./checks";
-import { inGallery } from "./pictures";
+import { inGallery, nameOf } from "./pictures";
 import { latestUpdates } from "./updates";
 
 const MINUTE = 60_000;
@@ -45,6 +46,7 @@ export default function Overview(props: ViewProps) {
   const settings = pollOf<SentinelSettings>(camera, "/v1/admin/sentinel/settings", 30_000);
   const motions = pollOf<{ alerts: MotionAlert[]; total: number }>(camera, "/v1/admin/sentinel/alerts?hours=168&limit=50");
   const motionsToday = pollOf<{ total: number }>(camera, `/v1/admin/sentinel/alerts?start=${dayStart()}&end=${FOREVER}&limit=1`);
+  const checked = pollOf<Checks>(camera, "/v1/admin/sentinel/checks");
   const outages = poll<OutageList>("/v1/admin/devices/outages?days=90");
   const air = pollOf<Air>(airSensor, "/v1/air?hours=24");
   const alarms = pollOf<{ alarms: PmAlarm[] }>(airSensor, "/v1/admin/sentinel/alarms?days=30");
@@ -92,7 +94,8 @@ export default function Overview(props: ViewProps) {
       )}
       <div className="overview">
         <div className="features">
-          <CameraCard from={camera} settings={settings} motions={motions} today={motionsToday.data?.total ?? null} />
+          <CameraCard from={camera} settings={settings} motions={motions} today={motionsToday.data?.total ?? null}
+                      checks={checked} onAuthError={onAuthError} />
           <AirCard from={airSensor} air={air} alarms={alarmList} />
           {thermometer.device && <TemperatureCard from={thermometer} warmth={warmth} />}
           <DevicesCard devices={devices} outages={outages.data} />
@@ -230,10 +233,11 @@ const Badge = ({ cls, children }: { cls: string; children: ReactNode }) => <span
 const Figure = ({ value, unit }: { value: ReactNode; unit?: string }) =>
   <div className="figure">{value}{unit && <span className="unit"> {unit}</span>}</div>;
 
-function CameraCard({ from, settings, motions, today }: {
+function CameraCard({ from, settings, motions, today, checks, onAuthError }: {
+  checks: Poll<Checks> & { reload: () => unknown }; onAuthError: () => void;
   from: Source; settings: Poll<SentinelSettings>; motions: Poll<{ alerts: MotionAlert[]; total: number }>; today: number | null;
 }) {
-  const last = motions.data?.alerts[0];
+  const last = motions.data?.alerts[0], check = checks.data?.last;
   const armed = settings.data?.settings.armed;
   const offline = settings.data != null && settings.data.status_ts != null && !settings.data.online;
   return (
@@ -252,6 +256,18 @@ function CameraCard({ from, settings, motions, today }: {
           </a>
         )}
       </div>
+      {last && (
+        <div className="last-movement">
+          <p className="small">
+            <a href={inGallery(from.device?.name, last.alert_id)}>{nameOf({ ts: last.ts, code: last.code, title: "Last movement" })}</a>
+            {last.score != null && ` · ${last.score}% moved`}{last.mode && ` · ${last.mode}`}
+          </p>
+          {check && check.alert_id === last.alert_id
+            ? <CheckLine session={from.session} onAuthError={onAuthError} check={check} onChanged={checks.reload}
+                         others={checks.data!.open.filter((id) => id !== last.alert_id)} device={from.device?.name} />
+            : <p className="muted small">{checks.error ? `Not known who moved: ${checks.error}` : "Looking at who moved…"}</p>}
+        </div>
+      )}
     </Feature>
   );
 }
