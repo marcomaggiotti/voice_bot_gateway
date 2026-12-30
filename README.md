@@ -113,6 +113,13 @@ pages open with it too if that device has their sensor. **All cameras** shows th
     and the date, tag and values of each. The browser makes these files, of up to 1000 pictures.
   - **All cameras:** the live views together in a grid, of all cameras or of those you choose there. A click on one opens
     it. The grid has two columns or more, also with a single camera; a free place in it adds the next one.
+  - **Combined tasks**, under all cameras: give each camera something to look out for (a person, a cat, a bag, whether it is dark,
+    movement, a covered view...), and choose what it means together: all at the same time, one of them, or one after the other. Each
+    task can ask for a number, a part of the picture, a duration, or that something is *not* there. Twelve ideas are there to start from,
+    such as *A cat at night* or *Light left on*. When it comes true, there is an alert (`..._COMB0`) with the cameras side by side in one
+    photo, and if you want a Telegram message and the alarm lights. The cameras recognise things themselves, on their Pi: only one small
+    picture for each change of an answer is sent, and kept in memory until an alert needs it. Needs a sentinel of 30 December 2026 or
+    later. While a combination is on, its cameras report every minute, so a free Render instance does not sleep.
 - **Network:** the Pi's network sentinel. Devices on the network, their open ports and risk, the
   findings for each (risky services, known advisories such as the 2026 Tapo camera flaws), and the
   last 7 days of events: new devices, ports that opened, devices scanning the network, ARP spoofing.
@@ -500,6 +507,8 @@ The `/v1/admin/*` endpoints used by the dashboard accept only `ADMIN_API_KEY`.
 | GET | `/v1/admin/sentinel/live/frame?after=<seq>` | none | the latest frame, or 204 if none newer (admin key) |
 | PUT | `/v1/sentinel/alerts/{id}/image?variant=full\|thumb` | JPEG | the Pi's alert photo (`X-Device-Key`). With the headers `X-Event-Time` and `X-Camera-Mode`, a movement's photo may start the alarm lights |
 | POST, DELETE | `/v1/sentinel/alerts/{id}/clip` | none | POST: the links with which the Pi uploads a movement's clip to the media storage, `{"uploads": [{"url", "headers"}]}`, valid for 30 minutes; 501 if the storage takes none. DELETE: removes it from there (`X-Device-Key`) |
+| GET, PUT | `/v1/admin/combinations` | `{"items": [...], "version": 3}` | the combined tasks of the cameras, and whether they are true now (admin key) |
+| POST | `/v1/sentinel/seen` | `{"tasks": {"cat:1:": {"on": true, "seconds": 3}}, "error": null, "photo": null}` | what a camera answers to its tasks (`X-Device-Key`) |
 | PUT | `/v1/sentinel/live` | JPEG | the Pi's live frame (`X-Device-Key`) |
 | POST | `/v1/admin/lights` | `{"seconds": 10}`, or `{"alarm": false}` | tests or stops the alarm lights (admin key) |
 | GET | `/v1/lights?after=<seq>&wait=25&strip=drago` | none | the alarm lights: `seq`, `alarm` (`colors`, `flash`, `seconds_left`, `alert_id`, `source`) or `null`, the `last` alarm and the `strips` that checked in. With `after` and `wait` it answers as soon as `seq` changes, or after `wait` seconds (at most 30) |

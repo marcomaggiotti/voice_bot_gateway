@@ -391,7 +391,7 @@ def test_all_pictures_are_one_gallery_with_tags(sentinel_app):
     def gallery(query=""):
         r = client.get(f"/v1/admin/sentinel/pictures?hours=1{query}", headers=ADMIN)
         assert r.status_code == 200, r.text
-        assert r.json()["counts"] == {"movement": 2, "air": 1, "sensor": 1}, "whatever is shown"
+        assert r.json()["counts"] == {"movement": 2, "combined": 0, "air": 1, "sensor": 1}, "whatever is shown"
         return r.json()["pictures"]
 
     everything = gallery()

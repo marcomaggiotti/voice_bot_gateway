@@ -1,4 +1,4 @@
-"""All alerts of the home in one list: movements, air alarms, trouble with an air sensor, devices that were
+"""All alerts of the home in one list: movements, combined tasks of the cameras, air alarms, trouble with an air sensor, devices that were
 offline or partly not working, and what the network monitor found.
 
 Each has the same fields, whatever document in Cosmos DB it comes from:
@@ -24,14 +24,14 @@ import httpx
 
 from app.tools.air import query
 
-KINDS = ("movement", "air", "sensor", "device", "network")
+KINDS = ("movement", "combined", "air", "sensor", "device", "network")
 LEVELS = ("info", "medium", "high", "critical")
 PER_DEVICE = 3000
 CACHE_SECONDS = 30
 MAX_CACHED = 6
 FIELDS = ("c.id, c.alert_id, c.type, c.ts, c.start, c[\"end\"], c.active, c.score, c.mode, c.label, c.metric, c.threshold, c.peak,"
-          " c.image, c.problem, c.parts, c.cause, c.home, c.severity, c.kind, c.message")
-WANTED = ("(c.type = 'motion_alert' OR c.type = 'pm_alarm' OR c.type = 'pm_peak' OR c.type = 'sensor_alert' OR c.type = 'pi_outage'"
+          " c.image, c.detail, c.problem, c.parts, c.cause, c.home, c.severity, c.kind, c.message")
+WANTED = ("(c.type = 'motion_alert' OR c.type = 'combination_alert' OR c.type = 'pm_alarm' OR c.type = 'pm_peak' OR c.type = 'sensor_alert' OR c.type = 'pi_outage'"
           " OR (c.type = 'net_event' AND c.severity IN ('medium', 'high', 'critical')))")
 SQL = (f"SELECT {FIELDS} FROM c WHERE {WANTED} AND (c.ts >= @since OR c.active = true)"
        " ORDER BY c.ts DESC OFFSET @offset LIMIT @limit")
@@ -57,6 +57,8 @@ def code_of(doc: dict) -> str:
     match doc["type"]:
         case "motion_alert":
             return f"MOVE{_movement_type(doc.get('score'), doc.get('mode'))}"
+        case "combination_alert":
+            return "COMB0"
         case "pm_alarm" | "pm_peak":
             return DUST.get(doc.get("metric"), "PM000")
         case "sensor_alert":
@@ -76,6 +78,10 @@ def _movement_type(score: float | None, mode: str | None) -> int:
 
 def _movement(d: dict) -> tuple:
     return "movement", "info", "Movement", _joined(d.get("score") is not None and f"{d['score']:g}% of the picture moved", d.get("mode"))
+
+
+def _combined(d: dict) -> tuple:
+    return "combined", "medium", "Combined tasks", f"{d.get('label') or 'Combination'}: {d.get('detail') or ''}"
 
 
 def _air(d: dict) -> tuple:
@@ -102,7 +108,7 @@ def _network(d: dict) -> tuple:
     return "network", level, str(d.get("kind") or "network").replace("_", " ").capitalize(), str(d.get("message") or "")
 
 
-_DESCRIBE = {"motion_alert": _movement, "pm_alarm": _air, "pm_peak": _air, "sensor_alert": _sensor, "pi_outage": _device, "net_event": _network}
+_DESCRIBE = {"motion_alert": _movement, "combination_alert": _combined, "pm_alarm": _air, "pm_peak": _air, "sensor_alert": _sensor, "pi_outage": _device, "net_event": _network}
 
 
 def _joined(*parts) -> str:

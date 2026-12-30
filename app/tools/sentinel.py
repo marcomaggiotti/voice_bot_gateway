@@ -42,6 +42,7 @@ LIGHTS_FIELDS = (*alarm_lights.DEFAULTS, "lights_minutes")  # minutes: in old co
 # Which documents have a picture, by its tag. That of a movement may still be on its way.
 PICTURES = {
     "movement": "c.type = 'motion_alert'",
+    "combined": "c.type = 'combination_alert' AND c.image = true",
     "air": "c.type = 'pm_alarm' AND c.image = true OR c.type = 'pm_peak' AND c.image = true",
     "sensor": "c.type = 'sensor_alert' AND c.image = true",
 }
@@ -117,7 +118,7 @@ async def pictures(http: httpx.AsyncClient, settings, since: int, until: int, ta
     rows, *counts = await asyncio.gather(
         _page(http, settings, which, since, until, limit, offset),
         *(_count(http, settings, p, since, until) for p in PICTURES.values()))
-    tags = {"motion_alert": "movement", "pm_alarm": "air", "pm_peak": "air", "sensor_alert": "sensor"}
+    tags = {"motion_alert": "movement", "combination_alert": "combined", "pm_alarm": "air", "pm_peak": "air", "sensor_alert": "sensor"}
     return [{**row, "tag": tags[row["type"]], "code": code_of(row)} for row in rows], dict(zip(PICTURES, counts))
 
 

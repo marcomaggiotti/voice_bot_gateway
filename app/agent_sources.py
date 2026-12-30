@@ -75,7 +75,7 @@ def _alerts(run: Run) -> list:
         return chosen(await run.home.alerts(min(max(days, 0.05), MAX_ALERT_DAYS)), None if kind == "any" else kind, device or None, active)
 
     async def find_alerts(days: float = 7, kind: Kind = "any", device: str = "", only_active: bool = False) -> dict:
-        """Alerts of the last days, newest first. Kinds: movement (camera), air (fine dust above the limit), sensor (air sensor
+        """Alerts of the last days, newest first. Kinds: movement (camera), combined (tasks of the cameras that came true together), air (fine dust above the limit), sensor (air sensor
         unplugged, swapped or silent), device (offline, or a part of it not working), network. An empty device means all."""
         found = await selected(days, kind, device, only_active)
         rows = [{"id": a["id"], "device": a["device"], "kind": a["kind"], "level": a["level"], "title": a["title"],
