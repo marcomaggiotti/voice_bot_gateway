@@ -43,6 +43,13 @@ def test_a_setting_may_have_no_value():
     assert field == {"name": "limit", "label": "Limit", "type": "number", "value": None, "empty": "off"}
 
 
+def test_a_log_has_lines_and_a_name():
+    made = card("log", "Log", lines=["one", ""], file="air")
+    assert made == {"kind": "log", "title": "Log", "lines": ["one", ""], "file": "air"}
+    with pytest.raises(kit.Unfit, match="needs 'file'"):
+        card("log", lines=[])
+
+
 def test_page_and_menu():
     made = page([card("card", "A"), None], every=5, controls=[{"param": "hours", "label": "Period", "value": 24, "options": [{"value": 24, "label": "24 h"}]}])
     assert [c["title"] for c in made["cards"]] == ["A"] and made["every"] == 5 and made["controls"][0]["param"] == "hours"

@@ -2,6 +2,7 @@
 // thresholds come from the device.
 import { ReactNode, useState } from "react";
 import LineChart, { Line } from "./LineChart";
+import Log from "./Log";
 import { Picture, Show, safe, wordsOf } from "./Part";
 import { Setting } from "./controls";
 import { moment } from "./format";
@@ -134,6 +135,7 @@ function Content({ card, live, find }: { card: Card; live?: Live; find: Find }):
     case "facts": return (
       <dl className="k-facts">{card.items.map((f) => <div key={f.label}><dt>{f.label}</dt><dd><Show part={f.value} /></dd></div>)}</dl>
     );
+    case "log": return card.lines.length ? <Log lines={card.lines} file={card.file} /> : <Empty card={card} />;
     case "image": return card.src ? <Picture src={card.src} alt={card.alt} className="k-image" /> : <Empty card={card} />;
     case "gallery": return card.items.length ? <ul className="k-gallery">{card.items.map((s, i) => <Photo key={s.image ?? i} shot={s} />)}</ul> : <Empty card={card} />;
     default: return <p className="k-muted">This part is newer than the dashboard: open the device’s own page.</p>;
