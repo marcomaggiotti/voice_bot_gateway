@@ -70,7 +70,8 @@ about AIR_DEVICE_ID.
   GET  /v1/admin/sentinel/alerts/{id}/image?variant=full|thumb   a photo (key or signed URL)
   GET  /v1/admin/sentinel/checks         the last movement and which ones of the last day the user should check (app/tools/checks.py)
   GET, PUT /v1/admin/sentinel/alerts/{id}/check   {"verdict": "intrusion" | "fine" | null}
-  GET  /v1/admin/sentinel/alarms         PM2.5 / PM10 alarms, with the photo of each start
+  GET  /v1/admin/sentinel/alarms         PM2.5 / PM10 alarms, with the photo of each start;
+                                         &peaks=true: also the photographed peaks below the alarm
   GET  /v1/admin/sentinel/sensor-alerts  the air sensor unplugged, swapped, silent..., with photos
   GET/PUT /v1/admin/sentinel/settings    alert settings, PM alarm thresholds, camera mode,
                                          collection frequency (sent to the Pi via Cosmos DB)
@@ -1942,15 +1943,15 @@ async def sentinel_alert_image(
 
 @app.get("/v1/admin/sentinel/alarms", dependencies=[Admin])
 async def sentinel_alarms(
-    request: Request, s: OfDevice, days: float = Query(30, gt=0, le=365), limit: int = Query(200, ge=1, le=500)
+    request: Request, s: OfDevice, days: float = Query(30, gt=0, le=365), limit: int = Query(200, ge=1, le=500), peaks: bool = False,
 ) -> dict:
     _cosmos_ready(s)
     try:
-        rows = await sentinel.pm_alarms(request.app.state.http, s, int(time.time() - days * 86400), limit)
+        rows = await sentinel.pm_alarms(request.app.state.http, s, int(time.time() - days * 86400), limit, peaks)
     except httpx.HTTPError as exc:
         raise _cosmos_error(exc) from exc
     _link_photos(s, rows)
-    return {"device_id": s.air_device_id, "days": days, "alarms": rows}
+    return {"device_id": s.air_device_id, "days": days, "alarms": [{**r, "code": alerts.code_of(r)} for r in rows]}
 
 
 @app.get("/v1/admin/sentinel/sensor-alerts", dependencies=[Admin])

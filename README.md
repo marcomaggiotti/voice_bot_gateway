@@ -59,7 +59,7 @@ pages open with it too if that device has their sensor. **All cameras** shows th
 - **Air:** PM2.5 / PM10 from the Raspberry Pi's SDS011 (6 h to 30 days, or any range of up to
   31 days), the current values with their European AQI band, and a µg/m³ filter: the readings
   within a range (e.g. PM2.5 above 25), how many and for how long. Below: the PM2.5 / PM10 alarm
-  thresholds and the list of alarms, the problems of the sensor (unplugged, swapped, silent; 6 on a page). At
+  thresholds and the list of alarms and photographed peaks (10 on a page, with the names that they have on the Alerts page), the problems of the sensor (unplugged, swapped, silent; 6 on a page). At
   the top: the Pi's status (each agent: air sensor, camera, network sentinel) and the data collection frequency. The
   [air agent](#the-alerts-agent) answers questions about the readings on the Agents page and compares them with the weather outside.
 - **Agents:** the [agents of the home](#changing-and-adding-agents): change their roles, add your own and choose what each can read.
@@ -514,7 +514,7 @@ The `/v1/admin/*` endpoints used by the dashboard accept only `ADMIN_API_KEY`.
 | GET | `/v1/admin/sentinel/alerts?hours=168` | none | movement alerts, newest first, with signed `thumb_url` / `image_url`, and their `total`. `start`/`end` (unix time) instead of `hours`; `limit` and `offset` for pages (admin key) |
 | GET | `/v1/admin/sentinel/checks` | none | the last movement, who moved, and the movements of the last 24 hours to check (admin key) |
 | GET, PUT | `/v1/admin/sentinel/alerts/<id>/check` | `{"verdict": "intrusion"}`, `"fine"` or `null` | what you say about a movement (admin key) |
-| GET | `/v1/admin/sentinel/alarms?days=30` | none | PM2.5 / PM10 alarms: start, end, peak (admin key) |
+| GET | `/v1/admin/sentinel/alarms?days=30` | none | PM2.5 / PM10 alarms: start, end, peak; `&peaks=true`: also the photographed peaks below the alarm (admin key) |
 | GET | `/v1/admin/sentinel/sensor-alerts?days=30` | none | the air sensor unplugged, swapped, silent...: start, end, photo (admin key) |
 | GET, PUT | `/v1/admin/sentinel/settings` | `{"armed": false, "pm25_alarm": 25, ...}` | the Pi's settings and changes it has not applied yet (admin key) |
 | POST | `/v1/admin/sentinel/live` | `{"seconds": 90}` (0 stops) | asks the Pi for the live view (admin key) |

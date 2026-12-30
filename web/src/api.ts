@@ -105,7 +105,7 @@ export type MotionAlert = {
   clip_url?: string | null; clip_download_url?: string | null; // straight to the media storage, for an hour or two
 };
 export type PmAlarm = {
-  id: string; type?: "pm_alarm" | "pm_peak"; alert_id: string; ts: number; metric: Metric; label?: string; threshold: number; start: number;
+  id: string; type?: "pm_alarm" | "pm_peak"; code?: string; alert_id: string; ts: number; metric: Metric; label?: string; threshold: number; start: number;
   end: number | null; active: boolean; peak: number; peak_ts?: number; value: number; readings: number;
   image?: boolean; photo_time?: string | null; photo_mode?: string | null; thumb_url?: string; image_url?: string;
 };
