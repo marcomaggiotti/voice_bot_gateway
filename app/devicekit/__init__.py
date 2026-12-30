@@ -143,6 +143,9 @@ KINDS = {
                          "text": PART, "href": _link}, 40],
              "wires!": [{"from!": SHORT, "to!": SHORT, "text": SHORT, "active": _flag}, 80], "rows": [SHORT, 10]},
     "log": {"lines!": [LONG, 1000], "file!": SHORT},  # the oldest line first; its name when it is saved, without ".txt"
+    # `src` answers a GET with a picture that is newer than ?after=<unix time>, or with 204, and its asking keeps the camera at it.
+    # Headers: X-Frame-Time (unix time), X-Frame-Note (a sentence about it). `late`: said when none arrives
+    "live": {"src!": _link, "alt!": LONG, "late": LONG},
     "image": {"src!": _text(500), "alt!": LONG},  # src "" while there is none
     "gallery": {"items!": [{"image": _link, "href": _link, "title!": PART, "parts": [PART, 12]}, 200]},
 }

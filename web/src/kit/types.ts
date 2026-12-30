@@ -49,6 +49,8 @@ export type Card = Common & (
   | { kind: "facts"; items: { label: string; value: Part }[] }
   | { kind: "flow"; nodes: Node[]; wires: Wire[]; rows?: string[] } // `rows`: a title above each row
   | { kind: "log"; lines: string[]; file: string } // the oldest line first; `file`: its name when it is saved, without .txt
+  // `src` answers with a picture newer than ?after=<unix time>, or 204. Its headers: X-Frame-Time, X-Frame-Note. `late`: why none may arrive
+  | { kind: "live"; src: string; alt: string; late?: string }
   | { kind: "image"; src: string; alt: string }
   | { kind: "gallery"; items: Shot[] }
 );
