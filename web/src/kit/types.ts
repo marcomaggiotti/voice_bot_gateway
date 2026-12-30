@@ -42,6 +42,7 @@ export type Card = Common & (
   | { kind: "table"; columns: { title: string; number?: boolean }[]; rows: Part[][] }
   | { kind: "rows"; items: Row[]; first?: number } // so many are in sight, the others behind "Show 12 more"
   | { kind: "facts"; items: { label: string; value: Part }[] }
+  | { kind: "log"; lines: string[]; file: string } // the oldest line first; `file`: its name when it is saved, without .txt
   | { kind: "image"; src: string; alt: string }
   | { kind: "gallery"; items: Shot[] }
 );
