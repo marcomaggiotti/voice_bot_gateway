@@ -1027,23 +1027,29 @@ def _shown_report(s: Settings, report: dict | None) -> dict | None:
 
 
 Days = Annotated[float, Field(gt=0, le=90)]
+MAX_ALERT_SPAN = 367 * 86400
 
 
 @app.get("/v1/admin/alerts", dependencies=[Admin])
 async def all_alerts(
     request: Request, days: Annotated[float, Query(gt=0, le=90)] = 7, kind: Literal[alerts.KINDS] | None = None,
     limit: int = Query(30, ge=1, le=200), offset: int = Query(0, ge=0, le=100_000), tz: str = Query("UTC", max_length=60),
+    start: Annotated[int | None, Query(ge=0, description="unix time; with `end`, instead of `days`: those that began in between")] = None,
+    end: Annotated[int | None, Query(ge=0)] = None,
 ) -> dict:
     state, s, zone = request.app.state, request.app.state.settings, _zone(tz)
+    if (start is None) != (end is None) or (start is not None and not 0 < end - start <= MAX_ALERT_SPAN):
+        raise HTTPException(422, "start and end belong together: end after start, at most a year")
     _cosmos_ready(s)
     try:
-        found = await _all_alerts(request.app, days)
+        found = (await _all_alerts(request.app, days) if start is None
+                 else await state.alerts.between(state.http, s, lambda: _device_names(request.app), start, end))
     except httpx.HTTPError as exc:
         raise _cosmos_error(exc) from exc
     rows = alerts.chosen(found, kind)
     return {"days": days, "counts": {k: len(alerts.chosen(found, k)) for k in alerts.KINDS}, "total": len(rows), "offset": offset,
             "active": len(alerts.chosen(found, active=True)), "alerts": await _with_sources(request, _with_photos(s, rows[offset:offset + limit])),
-            "report": _shown_report(s, state.alert_reports.report(days, zone, found)), "agent": bool(s.openai_api_key)}
+            "report": _shown_report(s, state.alert_reports.report(days, zone, found)) if start is None else None, "agent": bool(s.openai_api_key)}
 
 
 @app.get("/v1/admin/alerts/details", dependencies=[Admin])

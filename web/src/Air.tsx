@@ -5,6 +5,7 @@ import {
   Air as AirData, AirPeak, AirPoint, AuthError, Metric, PiAgent, PiHealth, PmAlarm, Sentinel, SentinelSettings, SensorAlert, Session,
   gatewayUrl, noReport, saveSentinelSettings,
 } from "./api";
+import { NO_DATES } from "./controls";
 import { Photo } from "./Gallery";
 import { ago, duration, usePoll } from "./hooks";
 import { keep, useKept } from "./kept";
@@ -345,7 +346,7 @@ function Alarms({ session, onAuthError, view, error, reload }: {
         </div>
       )}
       {pages > 1 && <Pager of="PM alarms and peaks" page={page} pages={pages} onPage={setPage} />}
-      <p className="small"><a href={href("Alerts")} onClick={() => { keep("alerts hours", 720); keep("alerts kind", "air"); }}>Show them on the Alerts page</a></p>
+      <p className="small"><a href={href("Alerts")} onClick={() => { keep("alerts hours", 720); keep("alerts dates", NO_DATES); keep("alerts kind", "air"); }}>Show them on the Alerts page</a></p>
     </section>
   );
 }

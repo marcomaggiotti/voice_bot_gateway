@@ -7,7 +7,7 @@ import AlertDialog, { Clip } from "./AlertDialog";
 import { AuthError, Picture, PicturePage, PictureTag, Session, call, gatewayUrl } from "./api";
 import Description, { Descriptions, useDescriptions } from "./Description";
 import Icon from "./Icon";
-import { Choice, PERIODS, Period, periodText } from "./controls";
+import { Choice, Dates, PERIODS, Period, dayOf, duringText, periodText, spanOf, today, wrongDates } from "./controls";
 import { usePoll } from "./hooks";
 import Pager from "./Pager";
 import type { PerPage } from "./pdf";
@@ -20,23 +20,12 @@ const MOST = 1000; // in one file, so that it is ready within minutes
 /** With `from`, a date, the days from there to `to` count; without it, the last `hours`. An empty `to` is that one day. */
 type Search = { tag: PictureTag | null; hours: number; from: string; to: string };
 
-/** Midnight of a date field's day ("2026-12-19"), in this browser's time zone, as unix time. */
-const midnight = (day: string, plusDays = 0) => {
-  const [y, m, d] = day.split("-").map(Number);
-  return new Date(y, m - 1, d + plusDays).getTime() / 1000;
-};
-const dayOf = (ts: number) => {
-  const d = new Date(ts * 1000);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-};
-const today = () => dayOf(Date.now() / 1000);
-const dayName = (day: string) => new Date(midnight(day) * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 const count = (n: number) => `${n.toLocaleString()} ${n === 1 ? "picture" : "pictures"}`;
 /** Where the clip of a movement is, if it can be played here. */
 const clipOf = (p: Picture): Clip | null => p.tag === "movement" && p.clip_url ? { url: p.clip_url, download: p.clip_download_url ?? p.clip_url } : null;
 
 const queryOf = ({ tag, hours, from, to }: Search) =>
-  `${from ? `start=${midnight(from)}&end=${midnight(to || from, 1)}` : `hours=${hours}`}${tag ? `&tag=${tag}` : ""}`;
+  `${from ? spanOf({ from, to }) : `hours=${hours}`}${tag ? `&tag=${tag}` : ""}`;
 /** All pictures from then until now. */
 const since = (ts: number): Search => {
   const period = PERIODS.find((p) => p.hours >= 168 && ts > Date.now() / 1000 - p.hours * 3600);
@@ -48,9 +37,7 @@ export default function Gallery({ session, onAuthError, picture }: Access & { pi
   const [search, setSearch] = useState<Search>({ tag: null, hours: 168, from: "", to: "" });
   const [page, setPage] = useState(0);
   const { tag, hours, from, to } = search;
-  const last = to || from;
-  const typing = [from, to].some((d) => d && d < "2020"); // the year is half typed
-  const badDates = typing || (!!from && last < from);
+  const { typing, wrong } = wrongDates(search), badDates = typing || wrong;
   const [sought, setSought] = useState(picture); // its page is being looked for
   const query = `/v1/admin/sentinel/pictures?${queryOf(search)}`;
   const { data, error, stale } = usePoll<PicturePage>(session, badDates || sought ? null : `${query}&limit=${PAGE_SIZE}&offset=${page * PAGE_SIZE}`, 30_000, onAuthError);
@@ -135,7 +122,7 @@ export default function Gallery({ session, onAuthError, picture }: Access & { pi
     }
   }
 
-  const during = !from ? `in the last ${periodText(hours)}` : last === from ? `on ${dayName(from)}` : `from ${dayName(from)} to ${dayName(last)}`;
+  const during = from ? duringText(search) : `in the last ${periodText(hours)}`;
   const kinds = [{ value: "", label: `All${all == null ? "" : ` ${all}`}` },
     ...(Object.keys(TAGS) as PictureTag[]).map((t) => ({ value: t as string, label: `${TAGS[t]}${counts ? ` ${counts[t]}` : ""}` }))];
   return (
@@ -154,12 +141,10 @@ export default function Gallery({ session, onAuthError, picture }: Access & { pi
         </div>
         <div className="row">
           <Period hours={from ? 0 : hours} onChange={(h) => choose({ hours: h, from: "", to: "" })} />
-          <label>From <input type="date" value={from} max={today()} onChange={(e) => choose({ from: e.target.value, to: e.target.value && to })} /></label>
-          <label>To <input type="date" value={to} min={from} max={today()} disabled={!from} onChange={(e) => choose({ to: e.target.value })} /></label>
-          {from && <button className="ghost" onClick={() => choose({ from: "", to: "" })}>Clear dates</button>}
+          <Dates days={{ from, to }} onChange={choose} />
         </div>
       </div>
-      {badDates && !typing && <p className="error">"To" is before "From".</p>}
+      {wrong && !typing && <p className="error">"To" is before "From".</p>}
       {sought && !opened && <p className="muted" role="status">Looking for the picture…</p>}
       {missing && <p className="error" role="alert">{missing}</p>}
       {(error || gathering.error) && <p className="error">{error ?? gathering.error}</p>}

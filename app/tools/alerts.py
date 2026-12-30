@@ -33,8 +33,9 @@ FIELDS = ("c.id, c.alert_id, c.type, c.ts, c.start, c[\"end\"], c.active, c.scor
           " c.image, c.detail, c.problem, c.parts, c.cause, c.home, c.severity, c.kind, c.message, c.ip, c.mac, c.network_id")
 WANTED = ("(c.type = 'motion_alert' OR c.type = 'combination_alert' OR c.type = 'pm_alarm' OR c.type = 'pm_peak' OR c.type = 'sensor_alert' OR c.type = 'pi_outage'"
           " OR (c.type = 'net_event' AND c.severity IN ('medium', 'high', 'critical')))")
-SQL = (f"SELECT {FIELDS} FROM c WHERE {WANTED} AND (c.ts >= @since OR c.active = true)"
-       " ORDER BY c.ts DESC OFFSET @offset LIMIT @limit")
+PAGE = " ORDER BY c.ts DESC OFFSET @offset LIMIT @limit"
+SQL = f"SELECT {FIELDS} FROM c WHERE {WANTED} AND (c.ts >= @since OR c.active = true){PAGE}"
+SQL_BETWEEN = f"SELECT {FIELDS} FROM c WHERE {WANTED} AND c.ts >= @since AND c.ts < @until{PAGE}"
 CAUSES = {"restarted": "the Pi had restarted", "connection": "only its connection was gone"}
 
 
@@ -121,13 +122,20 @@ class Alerts:
 
     def __init__(self, clock: Callable[[], float] = time.time):
         self.clock = clock
-        self._cache: dict[float, tuple[float, list[dict]]] = {}
+        self._cache: dict[tuple, tuple[float, list[dict]]] = {}
 
     async def since(self, http: httpx.AsyncClient, settings, devices: Callable[[], Awaitable[list[str]]], days: float) -> list[dict]:
         """Those that began in the last `days`, and older ones that still go on; newest first."""
-        now, key = self.clock(), days
+        return await self._read(("last", days), http, settings, devices, int(self.clock() - days * 86400))
+
+    async def between(self, http: httpx.AsyncClient, settings, devices: Callable[[], Awaitable[list[str]]], start: int, end: int) -> list[dict]:
+        """Those that began from `start` until before `end`; newest first."""
+        return await self._read((start, end), http, settings, devices, start, end)
+
+    async def _read(self, key: tuple, http: httpx.AsyncClient, settings, devices, since: int, until: int | None = None) -> list[dict]:
+        now = self.clock()
         if key not in self._cache or now - self._cache[key][0] >= CACHE_SECONDS:
-            found = await asyncio.gather(*(_of_device(http, settings, name, int(now - days * 86400)) for name in await devices()))
+            found = await asyncio.gather(*(_of_device(http, settings, name, since, until) for name in await devices()))
             self._cache.pop(key, None)
             self._cache[key] = now, sorted((a for rows in found for a in rows), key=lambda a: a["ts"], reverse=True)
             while len(self._cache) > MAX_CACHED:
@@ -135,9 +143,9 @@ class Alerts:
         return self._cache[key][1]
 
 
-async def _of_device(http: httpx.AsyncClient, settings, device: str, since: int) -> list[dict]:
-    rows = await query(http, settings.cosmos_endpoint, settings.cosmos_key, settings.cosmos_database, settings.cosmos_container, device, SQL,
-                       [{"name": "@since", "value": since}, {"name": "@offset", "value": 0}, {"name": "@limit", "value": PER_DEVICE}])
+async def _of_device(http: httpx.AsyncClient, settings, device: str, since: int, until: int | None) -> list[dict]:
+    rows = await query(http, settings.cosmos_endpoint, settings.cosmos_key, settings.cosmos_database, settings.cosmos_container, device, SQL if until is None else SQL_BETWEEN,
+                       [{"name": "@since", "value": since}, *([] if until is None else [{"name": "@until", "value": until}]), {"name": "@offset", "value": 0}, {"name": "@limit", "value": PER_DEVICE}])
     return [alert_of(r, device) for r in rows]
 
 

@@ -63,7 +63,7 @@ class Home:
             rows = [{"ts": t, "pm25": 80, "pm10": None if t // 300 % 3 else 90} for t in range(given["@since"], given["@until"], 300)]
         else:
             rows = [{**d, "_ts": NOW} for d in rows if d["type"] == "pi_status"]
-        return httpx.Response(200, json={"Documents": [d for d in rows if d["ts"] >= given.get("@since", 0) or d.get("active")]})
+        return httpx.Response(200, json={"Documents": [d for d in rows if (d["ts"] >= given.get("@since", 0) and d["ts"] < given["@until"] if "@until" in given else d["ts"] >= given.get("@since", 0) or d.get("active"))]})
 
 
 class OpenAI:
@@ -159,6 +159,17 @@ def test_one_list_of_all_alerts(home):
     assert c.get(URL, params={"kind": "x"}, headers=ADMIN).status_code == 422
     backend.up = False
     assert c.get(URL, params={"days": 30}, headers=ADMIN).status_code == 502
+
+
+def test_between_two_moments(home):
+    c, _ = home
+    page = alerts(c, start=NOW - 7200, end=NOW - 600)
+    assert [a["id"] for a in page["alerts"]] == ["attic/pm-pm10-2"], "the first moment counts, the last does not, nor an old alarm that goes on"
+    assert page["total"] == 1 and page["counts"]["air"] == 1 and page["report"] is None
+    assert alerts(c, start=NOW - 41 * 86400, end=NOW - 39 * 86400)["total"] == 1, "longer ago than the periods"
+    assert alerts(c)["total"] == 8
+    for wrong in ({"start": 5}, {"end": 5}, {"start": 9, "end": 9}, {"start": 0, "end": NOW}):
+        assert c.get(URL, params=wrong, headers=ADMIN).status_code == 422
 
 
 REPORT = {"headline": "Fine dust is high in the attic", "level": "high", "summary": "An alarm goes on.", "advice": ["Open a window."],

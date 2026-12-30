@@ -5,7 +5,7 @@ import AlertDialog, { AlertBadge, KindTag, PAGE_OF, lasted } from "./AlertDialog
 import AgentChat, { TalkOf, zone } from "./AgentChat";
 import { AlarmLightsCard, MovementAlerts, useLights, usePiSettings } from "./CameraControls";
 import { AlertKind, AlertPage, AlertReport, AuthError, Device, HomeAlert, SentinelSettings, Session, call, gatewayUrl } from "./api";
-import { PERIODS, Period } from "./controls";
+import { Dates, Days, NO_DATES, PERIODS, Period, duringText, spanOf, wrongDates } from "./controls";
 import { Photo } from "./Gallery";
 import { SourceLine } from "./NetSource";
 import { ago, usePoll } from "./hooks";
@@ -22,10 +22,12 @@ const EXAMPLES = ["What caused the last air alarm, and did the weather play a pa
 export default function Alerts(props: ViewProps) {
   const { session, onAuthError } = props;
   const [hours, setHours] = useKept("alerts hours", PERIODS[0].hours);
+  const [dates, setDates] = useKept<Days>("alerts dates", NO_DATES); // instead of the period
+  const { typing, wrong } = wrongDates(dates), byDate = !!dates.from;
   const [kind, setKind] = useKept<AlertKind | null>("alerts kind", null);
   const [limit, setLimit] = useKept("alerts limit", PAGE);
-  const query = new URLSearchParams({ days: String(hours / 24), limit: String(limit), tz: zone, ...(kind ? { kind } : {}) });
-  const list = usePoll<AlertPage>(session, `/v1/admin/alerts?${query}`, EVERY_MS, onAuthError);
+  const query = new URLSearchParams({ ...(byDate ? {} : { days: String(hours / 24) }), limit: String(limit), tz: zone, ...(kind ? { kind } : {}) });
+  const list = usePoll<AlertPage>(session, typing || wrong ? null : `/v1/admin/alerts?${query}${byDate ? `&${spanOf(dates)}` : ""}`, EVERY_MS, onAuthError);
   const { data } = list;
   const [open, setOpen] = useState<HomeAlert | null>(null);
   // Those with a photo open in the gallery; the arrows go through the others.
@@ -34,18 +36,22 @@ export default function Alerts(props: ViewProps) {
   const access = { session, onAuthError };
   return (
     <div className="stack">
-      <div className="row pager-start">
-        <Period hours={hours} onChange={(h) => { setHours(h); setLimit(PAGE); }} />
+      <div className="row pager-start alert-dates">
+        <Period hours={byDate ? 0 : hours} onChange={(h) => { setHours(h); setDates(NO_DATES); setLimit(PAGE); }} />
+        <Dates days={dates} onChange={(d) => { setDates(d); setLimit(PAGE); }} />
         <button className="ghost" onClick={list.reload} disabled={list.loading}>{list.loading ? "…" : "Refresh"}</button>
-        {data && <span className="muted small">{data.active ? `${data.active} going on now` : "None going on now"}</span>}
+        {data && !byDate && <span className="muted small">{data.active ? `${data.active} going on now` : "None going on now"}</span>}
       </div>
+      {wrong && !typing && <p className="error">"To" is before "From".</p>}
       {list.error && <p className="error">{list.error}</p>}
       <div className="alerts-top">
-        <Agent key={hours} {...access} days={hours / 24} page={list.stale ? null : data} />
+        {byDate
+          ? <section className="card panel"><h2>Report of the alerts agent</h2><p className="muted">It reports on the last 24 hours, 7 or 30 days, not on chosen dates.</p></section>
+          : <Agent key={hours} {...access} days={hours / 24} page={list.stale ? null : data} />}
         <AgentChat {...access} title="Ask the alerts agent" agent="alerts" path="/v1/admin/alerts/ask" examples={EXAMPLES} ready={data?.agent !== false} />
       </div>
       <section className="card" aria-busy={list.stale}>
-        <h2>Alerts <span className="muted small">{data ? `${data.total} in the last ${hours === 24 ? "24 hours" : `${hours / 24} days`}` : list.error ? "" : "loading…"}</span></h2>
+        <h2>Alerts <span className="muted small">{typing || wrong ? "" : data && !list.stale ? `${data.total} ${byDate ? duringText(dates) : `in the last ${hours === 24 ? "24 hours" : `${hours / 24} days`}`}` : list.error ? "" : "loading…"}</span></h2>
         {data && (
           <div className="options" role="group" aria-label="Which alerts">
             {([null, ...Object.keys(KINDS)] as (AlertKind | null)[]).map((k) => (
@@ -61,6 +67,7 @@ export default function Alerts(props: ViewProps) {
         {data && data.total > data.alerts.length && limit < 200 && (
           <button className="ghost" onClick={() => setLimit((n) => Math.min(n + PAGE * 2, 200))} disabled={list.loading}>Show more</button>
         )}
+        {data && data.total > 200 && limit >= 200 && <p className="muted small">These are the newest 200. For older ones, choose dates above.</p>}
       </section>
       <WhatRaisesOne {...props} />
       {open && <AlertDialog {...access} alert={others[at] ?? open} onNewer={next(others[at - 1])} onOlder={at < 0 ? undefined : next(others[at + 1])} onClose={() => setOpen(null)} />}
