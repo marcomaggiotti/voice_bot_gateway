@@ -1,5 +1,5 @@
 // All alerts of the home: what the agent makes of them, the list, and what raises an alert.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Access, ViewProps, href } from "./App";
 import AlertDialog, { AlertBadge, KindTag, PAGE_OF, lasted } from "./AlertDialog";
 import AgentChat, { TalkOf, zone } from "./AgentChat";
@@ -16,6 +16,8 @@ import { inUse, preferred, withSensor } from "./sensors";
 const KINDS: Record<AlertKind, string> = { movement: "Movement", combined: "Combined tasks", air: "Air alarms and peaks", sensor: "Air sensor", device: "Devices", network: "Network" };
 const LEVELS: Record<AlertReport["level"], string> = { good: "All calm", medium: "Worth a look", high: "Needs attention", critical: "Urgent" };
 const PAGE = 30;
+const ANY_TIME = { after: "", before: "" };
+const lastDays = (days: number) => days === 1 ? "24 hours" : `${days} days`;
 const EVERY_MS = 5 * 60_000; // each look has the links of 30 pictures, and what the gateway sends is limited
 const EXAMPLES = ["What caused the last air alarm, and did the weather play a part?", "When are there the most movements?", "Was a device offline this week?"];
 
@@ -24,9 +26,13 @@ export default function Alerts(props: ViewProps) {
   const [hours, setHours] = useKept("alerts hours", PERIODS[0].hours);
   const [dates, setDates] = useKept<Days>("alerts dates", NO_DATES); // instead of the period
   const { typing, wrong } = wrongDates(dates), byDate = !!dates.from;
+  const [times, setTimes] = useKept("alerts times", ANY_TIME), byTime = !!(times.after || times.before);
+  const chooseTimes = (t: typeof ANY_TIME) => { setTimes(t); setLimit(PAGE); };
+  const during = `${byDate ? duringText(dates) : `in the last ${lastDays(hours / 24)}`}${byTime ? `, ${times.after || "00:00"} to ${times.before || "23:59"}` : ""}`;
   const [kind, setKind] = useKept<AlertKind | null>("alerts kind", null);
   const [limit, setLimit] = useKept("alerts limit", PAGE);
-  const query = new URLSearchParams({ ...(byDate ? {} : { days: String(hours / 24) }), limit: String(limit), tz: zone, ...(kind ? { kind } : {}) });
+  const query = new URLSearchParams({ ...(byDate ? {} : { days: String(hours / 24) }), limit: String(limit), tz: zone, ...(kind ? { kind } : {}),
+    ...(times.after ? { after: times.after } : {}), ...(times.before ? { before: times.before } : {}) });
   const list = usePoll<AlertPage>(session, typing || wrong ? null : `/v1/admin/alerts?${query}${byDate ? `&${spanOf(dates)}` : ""}`, EVERY_MS, onAuthError);
   const { data } = list;
   const [open, setOpen] = useState<HomeAlert | null>(null);
@@ -36,22 +42,26 @@ export default function Alerts(props: ViewProps) {
   const access = { session, onAuthError };
   return (
     <div className="stack">
-      <div className="row pager-start alert-dates">
-        <Period hours={byDate ? 0 : hours} onChange={(h) => { setHours(h); setDates(NO_DATES); setLimit(PAGE); }} />
-        <Dates days={dates} onChange={(d) => { setDates(d); setLimit(PAGE); }} />
-        <button className="ghost" onClick={list.reload} disabled={list.loading}>{list.loading ? "…" : "Refresh"}</button>
-        {data && !byDate && <span className="muted small">{data.active ? `${data.active} going on now` : "None going on now"}</span>}
-      </div>
-      {wrong && !typing && <p className="error">"To" is before "From".</p>}
-      {list.error && <p className="error">{list.error}</p>}
       <div className="alerts-top">
-        {byDate
-          ? <section className="card panel"><h2>Report of the alerts agent</h2><p className="muted">It reports on the last 24 hours, 7 or 30 days, not on chosen dates.</p></section>
-          : <Agent key={hours} {...access} days={hours / 24} page={list.stale ? null : data} />}
+        <Agent {...access} />
         <AgentChat {...access} title="Ask the alerts agent" agent="alerts" path="/v1/admin/alerts/ask" examples={EXAMPLES} ready={data?.agent !== false} />
       </div>
       <section className="card" aria-busy={list.stale}>
-        <h2>Alerts <span className="muted small">{typing || wrong ? "" : data && !list.stale ? `${data.total} ${byDate ? duringText(dates) : `in the last ${hours === 24 ? "24 hours" : `${hours / 24} days`}`}` : list.error ? "" : "loading…"}</span></h2>
+        <h2>Alerts list <span className="muted small">{typing || wrong ? "" : data && !list.stale ? `${data.total} ${during}${data.active ? `, ${data.active} going on now` : ""}` : list.error ? "" : "loading…"}</span></h2>
+        <div className="row pager-start alert-dates" role="group" aria-label="When">
+          <Period hours={byDate ? 0 : hours} onChange={(h) => { setHours(h); setDates(NO_DATES); setLimit(PAGE); }} />
+          <Dates days={dates} onChange={(d) => { setDates(d); setLimit(PAGE); }} />
+          <span className="times">
+            Time of day
+            <input type="time" aria-label="Time of day, from" value={times.after} onChange={(e) => chooseTimes({ ...times, after: e.target.value })} /> to
+            <input type="time" aria-label="Time of day, to" value={times.before} onChange={(e) => chooseTimes({ ...times, before: e.target.value })} />
+            {byTime && <button type="button" className="ghost" onClick={() => chooseTimes(ANY_TIME)}>Clear time</button>}
+          </span>
+          <button className="ghost" onClick={list.reload} disabled={list.loading}>{list.loading ? "…" : "Refresh"}</button>
+        </div>
+        {times.after && times.before && times.after > times.before && <p className="muted small">Over midnight: from {times.after} on, and until {times.before}, on each day.</p>}
+        {wrong && !typing && <p className="error">"To" is before "From".</p>}
+        {list.error && <p className="error">{list.error}</p>}
         {data && (
           <div className="options" role="group" aria-label="Which alerts">
             {([null, ...Object.keys(KINDS)] as (AlertKind | null)[]).map((k) => (
@@ -67,7 +77,7 @@ export default function Alerts(props: ViewProps) {
         {data && data.total > data.alerts.length && limit < 200 && (
           <button className="ghost" onClick={() => setLimit((n) => Math.min(n + PAGE * 2, 200))} disabled={list.loading}>Show more</button>
         )}
-        {data && data.total > 200 && limit >= 200 && <p className="muted small">These are the newest 200. For older ones, choose dates above.</p>}
+        {data && data.total > 200 && limit >= 200 && <p className="muted small">These are the newest 200. For older ones, choose dates or a time of the day above.</p>}
       </section>
       <WhatRaisesOne {...props} />
       {open && <AlertDialog {...access} alert={others[at] ?? open} onNewer={next(others[at - 1])} onOlder={at < 0 ? undefined : next(others[at + 1])} onClose={() => setOpen(null)} />}
@@ -99,14 +109,20 @@ function Item({ alert: a, session, onOpen }: { alert: HomeAlert; session: Sessio
 
 /** Its report, only when the user asks for it: each look costs a little at OpenAI. If nothing happened since the last one,
  *  the gateway returns that one at once. */
-function Agent({ session, onAuthError, days, page }: Access & { days: number; page: AlertPage | null }) {
+function Agent(access: Access) {
+  const [hours, setHours] = useKept("alerts report hours", PERIODS[0].hours);
+  return <Report key={hours} {...access} days={hours / 24} period={<Period hours={hours} onChange={setHours} />} />;
+}
+
+function Report({ session, onAuthError, days, period: choice }: Access & { days: number; period: ReactNode }) {
+  const { data: page } = usePoll<AlertPage>(session, `/v1/admin/alerts?days=${days}&limit=1&tz=${encodeURIComponent(zone)}`, EVERY_MS, onAuthError);
   const [report, setReport] = useKept<AlertReport | null>(`alerts report ${days}`, null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const here = useRef(true);
   useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
   const question = days === 1 ? "What happened today at home?" : `What happened at home in the last ${days} days?`;
-  const period = days === 1 ? "24 hours" : `${days} days`;
+  const period = lastDays(days);
   const nothing = page != null && !Object.values(page.counts).some((n) => n);
   const stale = report && (page?.report?.at === report.at ? page.report.stale : report.stale);
 
@@ -127,6 +143,7 @@ function Agent({ session, onAuthError, days, page }: Access & { days: number; pa
   return (
     <section className="card panel" aria-busy={busy}>
       <h2>{report ? <>{question} <span className={`badge sev ${report.level}`}>{LEVELS[report.level]}</span></> : "Report of the alerts agent"}</h2>
+      {choice}
       {report && <Findings report={report} session={session} />}
       {page?.agent === false ? <p className="notice">The agent needs OPENAI_API_KEY on the gateway.</p>
         : nothing && !report ? <p className="muted">Nothing happened: no alerts in the last {period}.</p>

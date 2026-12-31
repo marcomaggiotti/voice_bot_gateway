@@ -346,7 +346,7 @@ function Alarms({ session, onAuthError, view, error, reload }: {
         </div>
       )}
       {pages > 1 && <Pager of="PM alarms and peaks" page={page} pages={pages} onPage={setPage} />}
-      <p className="small"><a href={href("Alerts")} onClick={() => { keep("alerts hours", 720); keep("alerts dates", NO_DATES); keep("alerts kind", "air"); }}>Show them on the Alerts page</a></p>
+      <p className="small"><a href={href("Alerts")} onClick={() => { keep("alerts hours", 720); keep("alerts dates", NO_DATES); keep("alerts times", { after: "", before: "" }); keep("alerts kind", "air"); }}>Show them on the Alerts page</a></p>
     </section>
   );
 }

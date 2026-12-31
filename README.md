@@ -83,7 +83,7 @@ pages open with it too if that device has their sensor. **All cameras** shows th
     around one time of the day. **Print or save as PDF** makes a report of it, and **Data (CSV)** has every movement, for a spreadsheet.
 - **Alerts:** everything that raised an alert at home, from all devices in one list: movements with their
   photo, air alarms, trouble with an air sensor, devices that were offline or partly not working, and
-  what the network monitor found (medium and above), of the last 24 hours, 7 or 30 days, or from one date to another. A click on one opens its photo with
+  what the network monitor found (medium and above), of the last 24 hours, 7 or 30 days, or from one date to another, and at a time of the day, such as 22:00 to 06:00 on each night. A click on one opens its photo with
   [everything known about that moment](#one-alert-in-detail). An [agent](#the-alerts-agent) reports on the period
   and answers questions; for an air alarm it asks the air agent, and that the weather agent. Below, for each camera: movement alerts on or off, how much of the picture must
   move (with how many of the last pictures reach that), the pause between alerts and the sensitivity;
@@ -497,7 +497,7 @@ The `/v1/admin/*` endpoints used by the dashboard accept only `ADMIN_API_KEY`.
 | POST | `/v1/admin/devices/outages/test` | none | sends a Telegram test message (admin key) |
 | GET | `/v1/admin/temperature?hours=24` | none | temperature, humidity and air pressure: `latest`, `summary`, `points` (admin key) |
 | GET | `/v1/admin/sentinel` | none | the Pi's status, network summaries and events (admin key). This and the ones below about a sentinel, the temperature and `/v1/air` are about `AIR_DEVICE_ID` unless `?device=<name>` names another Pi |
-| GET | `/v1/admin/alerts?days=7` | none | all alerts of all devices, newest first (`&start=&end=` in unix time instead of `days`: those that began in between, at most a year; `&kind=movement`, `air`, `sensor`, `device` or `network`; pages with `&limit=&offset=`), the `counts` of each kind, and the agent's last `report` with `stale` (admin key) |
+| GET | `/v1/admin/alerts?days=7` | none | all alerts of all devices, newest first (`&start=&end=` in unix time instead of `days`: those that began in between, at most a year; `&after=22:00&before=06:00&tz=Europe/Zurich`: only at this time of the day; `&kind=movement`, `air`, `sensor`, `device` or `network`; pages with `&limit=&offset=`), the `counts` of each kind, and the agent's last `report` with `stale` (admin key) |
 | GET | `/v1/admin/alerts/details?device=&alert_id=` | none | one alert, with its photo's description, the fine dust around it, the temperature in the room and the weather outside. Each part is `{"data", "error"}`, so one can be missing without the others (admin key) |
 | POST | `/v1/admin/alerts/report` | `{"days": 7, "tz": "Europe/Zurich"}` | the agent reports, if something happened since the last report or with `"again": true` (admin key) |
 | POST | `/v1/admin/alerts/ask` | `{"text": "..."}` | a question to the alerts agent (admin key) |

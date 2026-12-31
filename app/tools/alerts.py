@@ -153,6 +153,16 @@ def chosen(alerts: list[dict], kind: str | None = None, device: str | None = Non
     return [a for a in alerts if (not kind or a["kind"] == kind) and (not device or a["device"] == device) and (a["active"] or not active)]
 
 
+def at_time(alerts: list[dict], after: str | None, before: str | None, zone: ZoneInfo) -> list[dict]:
+    """Those that began between two times of the day, on any day: "08:00" to "09:30", with both minutes. "22:00" to "06:00" is
+    a night. Without one of them, from or until midnight."""
+    if not (after or before):
+        return alerts
+    first, last = after or "00:00", before or "23:59"
+    began = [(a, datetime.fromtimestamp(a["ts"], zone).strftime("%H:%M")) for a in alerts]
+    return [a for a, at in began if (first <= at <= last if first <= last else at >= first or at <= last)]
+
+
 GROUPS: dict[str, Callable[[dict, ZoneInfo], str]] = {
     "kind": lambda a, zone: a["kind"], "device": lambda a, zone: a["device"], "level": lambda a, zone: a["level"],
     "day": lambda a, zone: datetime.fromtimestamp(a["ts"], zone).strftime("%Y-%m-%d"),
