@@ -19,6 +19,7 @@ What the code does not say. Setup and endpoints are in README.md.
   on a Pi) must match those installers. That address needs no key: it must never look anything up or name a stored value.
 - **A network alert about the user's own device stays an alert** (the user's wish): `app/tools/net_source.py` only says whose it is, never lowers
   the level or leaves it out. Names, addresses and the like do not go to the AI agents.
+- **Work of an agent goes on when the user leaves the page:** `useWork` in `web/src/kept.ts` keeps the question, that it runs, and the answer.
 - **The gateway never connects to a device:** it is not in the home network. `login` of a device (address, user, port; no password) is only for the
   commands that the user copies.
 - **An option that the user removed is gone**, also when the device still reports it: no problem, no program, no

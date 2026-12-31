@@ -1,19 +1,20 @@
-import { FormEvent, useState } from "react";
+import type { FormEvent } from "react";
 import type { ViewProps } from "./App";
 import { AuthError, call } from "./api";
+import { useWork } from "./kept";
 
 type Reply = { agent: string; answer: string; request_id: number };
 
 export default function Ask({ session, onAuthError }: ViewProps) {
-  const [text, setText] = useState("");
-  const [history, setHistory] = useState<{ q: string; r?: Reply; error?: string }[]>([]);
-  const [busy, setBusy] = useState(false);
+  const [text, setText] = useWork("ask text", "");
+  const [history, setHistory] = useWork<{ q: string; r?: Reply; error?: string }[]>("ask history", []);
+  const [asked, setAsked] = useWork<string | null>("ask now", null), busy = asked !== null;
 
   async function send(e: FormEvent) {
     e.preventDefault();
     const q = text.trim();
     if (!q) return;
-    setBusy(true);
+    setAsked(q);
     setText("");
     try {
       const r = await call<Reply>(session, "/v1/ask", { method: "POST", body: JSON.stringify({ text: q, session_id: "dashboard" }) });
@@ -22,7 +23,7 @@ export default function Ask({ session, onAuthError }: ViewProps) {
       if (err instanceof AuthError) return onAuthError();
       setHistory((h) => [...h, { q, error: (err as Error).message }]);
     } finally {
-      setBusy(false);
+      setAsked(null);
     }
   }
 
@@ -38,6 +39,7 @@ export default function Ask({ session, onAuthError }: ViewProps) {
             {h.error && <p className="error">{h.error}</p>}
           </li>
         ))}
+        {asked && <li><p className="q">{asked}</p><p className="muted small">Thinking…</p></li>}
       </ol>
       <form className="row" onSubmit={send}>
         <input value={text} onChange={(e) => setText(e.target.value)} placeholder="When is the next tram?" disabled={busy} />
