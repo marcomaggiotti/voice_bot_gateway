@@ -58,8 +58,8 @@ pages open with it too if that device has their sensor. **All cameras** shows th
 - **Transit:** live departures from the home stop, and current disruptions and accidents.
 - **Air:** PM2.5 / PM10 from the Raspberry Pi's SDS011 (6 h to 30 days, or any range of up to
   31 days), the current values with their European AQI band, and a µg/m³ filter: the readings
-  within a range (e.g. PM2.5 above 25), how many and for how long. Below: the PM2.5 / PM10 alarm
-  thresholds and the list of alarms and photographed peaks (10 on a page, with the names that they have on the Alerts page), the problems of the sensor (unplugged, swapped, silent; 6 on a page). At
+  within a range (e.g. PM2.5 above 25), how many and for how long. A red point marks where a line goes far above the
+  rest of the period. Below: the problems of the sensor (unplugged, swapped, silent; 6 on a page). At
   the top: the Pi's status (each agent: air sensor, camera, network sentinel) and the data collection frequency. The
   [air agent](#the-alerts-agent) answers questions about the readings on the Agents page and compares them with the weather outside.
 - **Agents:** the [agents of the home](#changing-and-adding-agents): change their roles, add your own and choose what each can read.
@@ -83,7 +83,8 @@ pages open with it too if that device has their sensor. **All cameras** shows th
     around one time of the day. **Print or save as PDF** makes a report of it, and **Data (CSV)** has every movement, for a spreadsheet.
 - **Alerts:** everything that raised an alert at home, from all devices in one list: movements with their
   photo, air alarms, trouble with an air sensor, devices that were offline or partly not working, and
-  what the network monitor found (medium and above), of the last 24 hours, 7 or 30 days, or from one date to another, and at a time of the day, such as 22:00 to 06:00 on each night; 8 on a page. A click on one opens its photo with
+  what the network monitor found (medium and above), of the last 24 hours, 7 or 30 days, or from one date to another, and at a time of the day, such as 22:00 to 06:00 on each night; 8 on a page. Below it: the PM2.5 / PM10 alarm limits and the list of alarms and
+  photographed peaks of the last 30 days (10 on a page). A click on one opens its photo with
   [everything known about that moment](#one-alert-in-detail). An [agent](#the-alerts-agent) reports on the period
   and answers questions; for an air alarm it asks the air agent, and that the weather agent. Below, for each camera: movement alerts on or off, how much of the picture must
   move (with how many of the last pictures reach that), the pause between alerts and the sensitivity;
@@ -93,7 +94,7 @@ pages open with it too if that device has their sensor. **All cameras** shows th
   (a frame a second while the page is open).
   - **Peaks in the Air chart:** each peak of PM2.5 or PM10 from 25 µg/m³ on shows a small photo of that time, or a circle if there
     is none or no room for it. A click on it, or near it, shows the photos of that time, and a click on a photo opens it in the gallery. The
-    Pi takes a photo at each peak without sending a message; *Photo of a peak from* on the Air page changes the limit or
+    Pi takes a photo at each peak without sending a message; *Photo of a peak from* on the Alerts page changes the limit or
     turns it off. For peaks from before the Pi had this there is only a photo if something moved at that time.
   - **Descriptions:** under each picture stands `description: available` or `description: none`. A click opens the text in place.
   - **Names:** each alert is named by its local date, time and type, such as `29122026_1233_MOVE2`, also in the files that you download.

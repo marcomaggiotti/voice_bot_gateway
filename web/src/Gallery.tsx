@@ -151,7 +151,7 @@ export default function Gallery({ session, onAuthError, picture }: Access & { pi
       {data && !list.length && (
         <p className="muted">
           No pictures{tag ? ` with the tag ${TAGS[tag]}` : ""} in this period.
-          {tag === "air" && <> The limits of the alarms are on the <a href={href("Air", session.device)}>Air page</a>.</>}
+          {tag === "air" && <> The limits of the alarms are on the <a href={href("Alerts")}>Alerts page</a>.</>}
         </p>
       )}
       <ul className={stale ? "gallery refreshing" : "gallery"}>

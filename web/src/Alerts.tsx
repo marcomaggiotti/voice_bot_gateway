@@ -2,6 +2,7 @@
 import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Access, ViewProps, href } from "./App";
 import AlertDialog, { AlertBadge, KindTag, PAGE_OF, lasted } from "./AlertDialog";
+import AirAlarms from "./AirAlarms";
 import AgentChat, { TalkOf, zone } from "./AgentChat";
 import { AlarmLightsCard, MovementAlerts, useLights, usePiSettings } from "./CameraControls";
 import { AlertKind, AlertPage, AlertReport, AuthError, Device, HomeAlert, SentinelSettings, Session, call, gatewayUrl } from "./api";
@@ -79,6 +80,7 @@ export default function Alerts(props: ViewProps) {
         {data && data.alerts.length > 0 && <ul className="home-alerts">{data.alerts.map((a) => <Item key={a.id} alert={a} session={session} onOpen={() => setOpen(a)} />)}</ul>}
         {pages > 1 && <Pager of="alerts" page={page} pages={pages} onPage={setPage} />}
       </section>
+      <AirAlarms {...access} sensors={inUse(withSensor(props.devices.data, "air") ?? [])} />
       <WhatRaisesOne {...props} />
       {open && <AlertDialog {...access} alert={others[at] ?? open} onNewer={next(others[at - 1])} onOlder={at < 0 ? undefined : next(others[at + 1])} onClose={() => setOpen(null)} />}
     </div>
@@ -196,7 +198,6 @@ function WhatRaisesOne({ devices, device, ...access }: ViewProps) {
   const cameras = inUse(withSensor(devices.data, "camera") ?? []);
   const [picked, setPicked] = useState<string | null>(device);
   const camera = cameras.find((d) => d.name === picked) ?? preferred(cameras);
-  const air = inUse(withSensor(devices.data, "air") ?? []);
   return (
     <>
       <div className="row pager-start settings-head">
@@ -206,7 +207,6 @@ function WhatRaisesOne({ devices, device, ...access }: ViewProps) {
             {cameras.map((d) => <option key={d.name}>{d.name}</option>)}
           </select>
         )}
-        {air.length > 0 && <span className="small">Fine dust: <a href={href("Air")}>limits on the Air page</a></span>}
       </div>
       {camera && <CameraAlerts key={camera.name} {...access} camera={camera} />}
     </>

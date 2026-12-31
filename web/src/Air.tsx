@@ -2,15 +2,14 @@ import { useCallback, useState } from "react";
 import { Access, ViewProps, href } from "./App";
 import { PeakCard, peakText, usePhotosAhead } from "./AirPeaks";
 import {
-  Air as AirData, AirPeak, AirPoint, AuthError, Metric, PiAgent, PiHealth, PmAlarm, Sentinel, SentinelSettings, SensorAlert, Session,
-  gatewayUrl, noReport, saveSentinelSettings,
+  Air as AirData, AirPeak, AirPoint, Metric, PiAgent, PiHealth, Sentinel, SentinelSettings, SensorAlert,
+  gatewayUrl, noReport,
 } from "./api";
-import { NO_DATES } from "./controls";
 import { Photo } from "./Gallery";
 import { ago, duration, usePoll } from "./hooks";
-import { keep, useKept } from "./kept";
+import { useKept } from "./kept";
 import Pager from "./Pager";
-import { inGallery, nameOf, shortStamp, stamp } from "./pictures";
+import { inGallery, shortStamp, stamp } from "./pictures";
 import { FeatureName, sendsAlerts } from "./sensors";
 
 const RANGES = [
@@ -18,7 +17,7 @@ const RANGES = [
 ];
 const MAX_RANGE_DAYS = 31;
 const PEAK_FROM = 25; // µg/m³, as on a Pi where nobody chose another limit
-const NAMES: Record<Metric, string> = { pm25: "PM2.5", pm10: "PM10" };
+export const NAMES: Record<Metric, string> = { pm25: "PM2.5", pm10: "PM10" };
 
 type Range = { kind: "preset"; hours: number } | { kind: "custom"; start: number; end: number };
 type ValueFilter = { metric: Metric; min: number | null; max: number | null };
@@ -38,14 +37,14 @@ function filterText(f: ValueFilter): string {
   if (f.min != null) return `${name} ≥ ${fmt(f.min)} µg/m³`;
   return `${name} ≤ ${fmt(f.max)} µg/m³`;
 }
-const parseNumber = (text: string): number | null => (text.trim() === "" ? null : Number(text));
+export const parseNumber = (text: string): number | null => (text.trim() === "" ? null : Number(text));
 const WHO = { pm25: 15, pm10: 45 }; // WHO 24-hour guidelines, µg/m³
 const SERIES = [
   { key: "pm25", name: "PM2.5", color: "var(--series-1)" },
   { key: "pm10", name: "PM10", color: "var(--series-2)" },
 ] as const;
 
-const fmt = (v: number | null | undefined) => (v == null ? "—" : v.toFixed(1));
+export const fmt = (v: number | null | undefined) => (v == null ? "—" : v.toFixed(1));
 
 /** European Air Quality Index bands, simplified to four states. */
 export function level(key: "pm25" | "pm10", v: number | null | undefined) {
@@ -120,6 +119,7 @@ export default function Air({ session, onAuthError }: ViewProps) {
           {SERIES.map((s) => <span key={s.key}><span className="key" style={{ background: s.color }} />{s.name}</span>)}
           <span><span className="key dashed" />WHO 24-hour guideline (PM2.5 15 · PM10 45)</span>
           {(alarms.pm25 != null || alarms.pm10 != null) && <span><span className="key dashed" />Your alarms (labelled)</span>}
+          <span><span className="key high" />Peak: far above the rest of this period</span>
           {marked.length > 0 && <span><span className="key peak" />Peak from {marksFrom} on, with its photo if there is one: click it for more</span>}
           {filter && <span><span className="key band" />Filter: {filterText(filter)}</span>}
         </div>
@@ -144,8 +144,7 @@ export default function Air({ session, onAuthError }: ViewProps) {
         )}
       </section>
       {d?.filter && <Matches data={d} rangeLabel={rangeLabel} />}
-      <Alarms key={`alarms ${session.device}`} session={session} onAuthError={onAuthError} view={settings.data} error={settings.error}
-              reload={settings.reload} />
+      <p className="small">The alarms, the peaks and their limits are on the <a href={href("Alerts")}>Alerts page</a>.</p>
       <SensorProblems key={session.device} session={session} onAuthError={onAuthError} />
     </div>
   );
@@ -245,112 +244,6 @@ function Matches({ data, rangeLabel }: { data: AirData; rangeLabel: string }) {
   );
 }
 
-const LIMITS = ["pm25_alarm", "pm10_alarm", "pm_photo"] as const;
-type Limit = (typeof LIMITS)[number];
-const LIMIT_NAMES: Record<Limit, string> = { pm25_alarm: "PM2.5 alarm at", pm10_alarm: "PM10 alarm at", pm_photo: "Photo of a peak from" };
-
-/** Alarm thresholds (sent to the Pi, which raises the alarms) and the list of alarms. */
-function Alarms({ session, onAuthError, view, error, reload }: {
-  session: Session; onAuthError: () => void; view: SentinelSettings | null; error: string | null; reload: () => void;
-}) {
-  const list = usePoll<{ alarms: PmAlarm[] }>(session, "/v1/admin/sentinel/alarms?days=30&peaks=true", 60000, onAuthError);
-  const [draft, setDraft] = useState<Partial<Record<Limit, string>>>({});
-  const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-  const effective = { ...(view?.settings ?? {}), ...(view?.pending ?? {}) };
-  const limits = LIMITS.filter((m) => m !== "pm_photo" || effective.pm_photo !== undefined); // an older Pi has no such limit
-  const current = Object.fromEntries(LIMITS.map((m) => [m, effective[m] ?? null])) as Record<Limit, number | null>;
-  const shown = (m: Limit) => draft[m] ?? (current[m] == null ? "" : String(current[m]));
-  const pending = Object.keys(view?.pending ?? {}).filter((k) => (LIMITS as readonly string[]).includes(k));
-
-  async function save(e: React.FormEvent) {
-    e.preventDefault();
-    const changes: Record<string, number | null> = {};
-    for (const m of LIMITS) {
-      if (draft[m] === undefined) continue;
-      const v = parseNumber(draft[m]!);
-      if (v != null && !(v >= 1 && v <= 2000)) return setMessage(`${LIMIT_NAMES[m]}: choose 1 to 2000 µg/m³, or leave it empty for none.`);
-      changes[m] = v == null ? null : Math.round(v * 10) / 10;
-    }
-    if (!Object.keys(changes).length) return;
-    setSaving(true);
-    setMessage(null);
-    try {
-      await saveSentinelSettings(session, changes);
-      setDraft({});
-      reload();
-    } catch (err) {
-      if (err instanceof AuthError) onAuthError();
-      else setMessage((err as Error).message);
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  const alarms = list.data?.alarms ?? [], peaks = alarms.filter((a) => a.type === "pm_peak").length;
-  const [chosen, setPage] = useState(0);
-  const pages = Math.ceil(alarms.length / ALARMS_PER_PAGE);
-  const page = Math.max(0, Math.min(chosen, pages - 1)); // the list can get shorter
-  const now = Date.now() / 1000;
-  return (
-    <section className="card">
-      <h2>PM alarms and peaks <span className="muted small">{list.data ? `${count(alarms.length - peaks, "alarm")} and ${count(peaks, "peak")} in the last 30 days` : list.error ? "" : "loading…"}</span></h2>
-      <form className="filters" onSubmit={save}>
-        {limits.map((m) => (
-          <label key={m}>
-            {LIMIT_NAMES[m]} (µg/m³)
-            <input type="number" min={1} max={2000} step="any" placeholder="off" value={shown(m)} disabled={!view}
-                   onChange={(e) => setDraft((d) => ({ ...d, [m]: e.target.value }))} />
-          </label>
-        ))}
-        <button type="submit" disabled={saving || !Object.keys(draft).length}>{saving ? "Sending…" : "Save"}</button>
-        {Object.keys(draft).length > 0 && <button type="button" className="ghost" onClick={() => setDraft({})}>Undo</button>}
-      </form>
-      <p className="muted small">
-        An alarm starts when a reading reaches the value and ends when it falls below 90% of it. Empty means no alarm.
-        {effective.pm_photo !== undefined && " From the photo limit on, the camera takes a photo at each peak of PM2.5 or PM10, at most every 10 minutes. A peak below the alarm value is no alarm: no message is sent."}
-        {" "}For reference, the WHO 24-hour guidelines are PM2.5 15 and PM10 45 µg/m³.
-      </p>
-      {(error || message || list.error) && <p className="error small">{message ?? error ?? list.error}</p>}
-      {pending.length > 0 && (
-        <p className="muted small" role="status">
-          {view?.online ? "Waiting for the Pi to apply the new alarm values." : "The Pi is offline. It applies the new alarm values when it is back."}
-        </p>
-      )}
-      {list.data && alarms.length === 0 && <p className="muted">No alarms or peaks in the last 30 days.</p>}
-      {alarms.length > 0 && (
-        <div className="table-scroll whole">
-          <table>
-            <thead>
-              <tr><th>Name</th><th>What</th><th>Started</th><th>Ended</th><th className="num">Limit</th><th className="num">Peak</th><th className="num">Lasted</th><th>Photo</th></tr>
-            </thead>
-            <tbody>
-              {alarms.slice(page * ALARMS_PER_PAGE, (page + 1) * ALARMS_PER_PAGE).map((a) => (
-                <tr key={a.id}>
-                  <td>{nameOf({ ts: a.start, code: a.code, title: "—" })}</td>
-                  <td><span className={a.type === "pm_peak" ? "badge sev" : "badge sev high"}>{a.label ?? NAMES[a.metric] ?? a.metric} {a.type === "pm_peak" ? "peak" : "alarm"}</span></td>
-                  <td>{new Date(a.start * 1000).toLocaleString()}</td>
-                  <td>{a.active ? <span className={a.type === "pm_peak" ? "badge sev" : "badge sev high"}>ongoing, now {fmt(a.value)}</span> : a.end ? new Date(a.end * 1000).toLocaleString() : "—"}</td>
-                  <td className="num">{fmt(a.threshold)}</td>
-                  <td className="num">{fmt(a.peak)}</td>
-                  <td className="num">{duration(((a.active ? now : a.end ?? now) - a.start) / 60)}</td>
-                  <td>{a.image_url && a.thumb_url
-                    ? <a href={inGallery(session.device, a.alert_id)}>
-                        <img className="alarm-thumb" src={gatewayUrl(session, a.thumb_url)} alt={`Photo at the start of the ${NAMES[a.metric] ?? a.metric} ${a.type === "pm_peak" ? "peak" : "alarm"}`} loading="lazy" />
-                      </a>
-                    : "—"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-      {pages > 1 && <Pager of="PM alarms and peaks" page={page} pages={pages} onPage={setPage} />}
-      <p className="small"><a href={href("Alerts")} onClick={() => { keep("alerts hours", 720); keep("alerts dates", NO_DATES); keep("alerts times", { after: "", before: "" }); keep("alerts kind", "air"); keep("alerts page", 0); }}>Show them on the Alerts page</a></p>
-    </section>
-  );
-}
-
 function every(seconds: number) {
   if (seconds < 60) return `${seconds} seconds`;
   if (seconds < 3600) return seconds === 60 ? "minute" : `${seconds / 60} minutes`;
@@ -439,8 +332,7 @@ function PiStatus({ data, error }: { data: Sentinel | null; error: string | null
   );
 }
 
-const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
-const PROBLEMS_PER_PAGE = 6, ALARMS_PER_PAGE = 10;
+const PROBLEMS_PER_PAGE = 6;
 
 /** When the sensor was unplugged, swapped, silent..., some with a photo of the moment. */
 function SensorProblems({ session, onAuthError }: Access) {
@@ -504,6 +396,20 @@ function apart(peaks: AirPeak[], X: (ts: number) => number): AirPeak[] {
   return kept.sort((a, b) => a.ts - b.ts);
 }
 
+/** Where a line goes far above the rest of the period: the highest point of each such place. */
+function standOut(pts: AirPoint[], key: Metric): AirPoint[] {
+  const mean = pts.reduce((sum, p) => sum + p[key], 0) / pts.length;
+  const spread = Math.sqrt(pts.reduce((sum, p) => sum + (p[key] - mean) ** 2, 0) / pts.length);
+  const from = mean + Math.max(2 * spread, 5); // µg/m³: in clean air, a small change is no peak
+  const found: AirPoint[] = [];
+  pts.forEach((p, i) => {
+    if (p[key] < from) return;
+    if (i && pts[i - 1][key] >= from) { if (p[key] > found[found.length - 1][key]) found[found.length - 1] = p; }
+    else found.push(p);
+  });
+  return found;
+}
+
 function niceMax(v: number) {
   const raw = v / 4, mag = Math.pow(10, Math.floor(Math.log10(raw)));
   for (const m of [1, 2, 2.5, 5, 10]) if (m * mag >= raw) return Math.max(4, m * mag * 4);
@@ -563,6 +469,14 @@ function Chart({ data, band, alarms, peaks: all, photosFrom, ...access }: Access
   // On a phone the whole chart is drawn smaller, so the photos are larger in it.
   const thumbs = placePhotos(peaks.filter((p) => !broken.includes(p.ts)), X, Y, window.matchMedia("(max-width: 640px)").matches ? 88 : 48);
   const boxes = [...thumbs.values()], labelLeft = !boxes.some((b) => b.x < M.left + 110);
+  // Those that have no mark of their own yet, the highest first; the value only where there is room for it.
+  const high: { x: number; y: number; v: number; text: boolean }[] = [];
+  for (const { p, key } of SERIES.flatMap((s) => standOut(pts, s.key).map((p) => ({ p, key: s.key }))).sort((a, b) => b.p[b.key] - a.p[a.key])) {
+    const x = X(p.ts), y = Y(p[key]);
+    if (peaks.some((o) => Math.abs(X(o.ts) - x) < 14) || high.some((o) => Math.hypot(o.x - x, o.y - y) < 12)) continue;
+    const free = !boxes.some((b) => x + 16 > b.x && x - 16 < b.x + b.w && y - 24 < b.y + b.h && y > b.y);
+    high.push({ x, y, v: p[key], text: free && !high.some((o) => o.text && Math.abs(o.x - x) < 32 && Math.abs(o.y - y) < 16) });
+  }
   const h: AirPoint | null = hover == null ? null : pts[hover];
 
   function move(e: React.PointerEvent<SVGRectElement>) {
@@ -621,6 +535,12 @@ function Chart({ data, band, alarms, peaks: all, photosFrom, ...access }: Access
           );
         })}
         {SERIES.map((s) => <path key={s.key} d={path(s.key)} fill="none" stroke={s.color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />)}
+        {high.map((o) => (
+          <g key={`${o.x} ${o.y}`} className="high">
+            <circle cx={o.x} cy={o.y} r={5} />
+            {o.text && <text x={o.x} y={o.y - 10} textAnchor="middle">{fmt(o.v)}</text>}
+          </g>
+        ))}
         {SERIES.map((s, i) => (
           <g key={s.key}>
             <circle cx={X(last.ts)} cy={Y(last[s.key])} r={4} fill={s.color} className="ring" />

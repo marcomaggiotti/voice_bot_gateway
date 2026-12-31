@@ -8,9 +8,6 @@ const running = new Map<string, { value: unknown; at: number }>(), listeners = n
 let unlocked = 0; // counts the times that the dashboard was locked
 export const forgetAll = () => { kept.clear(); running.clear(); unlocked += 1; listeners.forEach((l) => l()); };
 
-/** Before going to a page, how it shall open. */
-export const keep = (name: string, value: unknown) => { kept.set(name, { value, at: Date.now() }); };
-
 /** Like useState, under a name that is used only once in the dashboard. For an hour: links to photos do not work much longer. */
 export function useKept<T>(name: string, initial: T): [T, Dispatch<SetStateAction<T>>] {
   const [value, setValue] = useState<T>(() => {
