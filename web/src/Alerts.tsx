@@ -10,12 +10,13 @@ import { Photo } from "./Gallery";
 import { SourceLine } from "./NetSource";
 import { ago, usePoll } from "./hooks";
 import { useKept } from "./kept";
+import Pager from "./Pager";
 import { inGallery, nameOf, shortStamp } from "./pictures";
 import { inUse, preferred, withSensor } from "./sensors";
 
 const KINDS: Record<AlertKind, string> = { movement: "Movement", combined: "Combined tasks", air: "Air alarms and peaks", sensor: "Air sensor", device: "Devices", network: "Network" };
 const LEVELS: Record<AlertReport["level"], string> = { good: "All calm", medium: "Worth a look", high: "Needs attention", critical: "Urgent" };
-const PAGE = 30;
+const PAGE = 8;
 const ANY_TIME = { after: "", before: "" };
 const lastDays = (days: number) => days === 1 ? "24 hours" : `${days} days`;
 const EVERY_MS = 5 * 60_000; // each look has the links of 30 pictures, and what the gateway sends is limited
@@ -27,14 +28,16 @@ export default function Alerts(props: ViewProps) {
   const [dates, setDates] = useKept<Days>("alerts dates", NO_DATES); // instead of the period
   const { typing, wrong } = wrongDates(dates), byDate = !!dates.from;
   const [times, setTimes] = useKept("alerts times", ANY_TIME), byTime = !!(times.after || times.before);
-  const chooseTimes = (t: typeof ANY_TIME) => { setTimes(t); setLimit(PAGE); };
+  const chooseTimes = (t: typeof ANY_TIME) => { setTimes(t); setPage(0); };
   const during = `${byDate ? duringText(dates) : `in the last ${lastDays(hours / 24)}`}${byTime ? `, ${times.after || "00:00"} to ${times.before || "23:59"}` : ""}`;
   const [kind, setKind] = useKept<AlertKind | null>("alerts kind", null);
-  const [limit, setLimit] = useKept("alerts limit", PAGE);
-  const query = new URLSearchParams({ ...(byDate ? {} : { days: String(hours / 24) }), limit: String(limit), tz: zone, ...(kind ? { kind } : {}),
+  const [page, setPage] = useKept("alerts page", 0);
+  const query = new URLSearchParams({ ...(byDate ? {} : { days: String(hours / 24) }), limit: String(PAGE), offset: String(page * PAGE), tz: zone, ...(kind ? { kind } : {}),
     ...(times.after ? { after: times.after } : {}), ...(times.before ? { before: times.before } : {}) });
   const list = usePoll<AlertPage>(session, typing || wrong ? null : `/v1/admin/alerts?${query}${byDate ? `&${spanOf(dates)}` : ""}`, EVERY_MS, onAuthError);
   const { data } = list;
+  const pages = Math.ceil((data?.total ?? 0) / PAGE);
+  useEffect(() => { if (data && !list.stale && page > 0 && page >= pages) setPage(Math.max(0, pages - 1)); }, [data, list.stale, page, pages, setPage]); // there are fewer by now
   const [open, setOpen] = useState<HomeAlert | null>(null);
   // Those with a photo open in the gallery; the arrows go through the others.
   const others = data?.alerts.filter((a) => !a.image_url) ?? [], at = others.findIndex((a) => a.id === open?.id);
@@ -49,8 +52,8 @@ export default function Alerts(props: ViewProps) {
       <section className="card" aria-busy={list.stale}>
         <h2>Alerts list <span className="muted small">{typing || wrong ? "" : data && !list.stale ? `${data.total} ${during}${data.active ? `, ${data.active} going on now` : ""}` : list.error ? "" : "loading…"}</span></h2>
         <div className="row pager-start alert-dates" role="group" aria-label="When">
-          <Period hours={byDate ? 0 : hours} onChange={(h) => { setHours(h); setDates(NO_DATES); setLimit(PAGE); }} />
-          <Dates days={dates} onChange={(d) => { setDates(d); setLimit(PAGE); }} />
+          <Period hours={byDate ? 0 : hours} onChange={(h) => { setHours(h); setDates(NO_DATES); setPage(0); }} />
+          <Dates days={dates} onChange={(d) => { setDates(d); setPage(0); }} />
           <span className="times">
             Time of day
             <input type="time" aria-label="Time of day, from" value={times.after} onChange={(e) => chooseTimes({ ...times, after: e.target.value })} /> to
@@ -66,18 +69,15 @@ export default function Alerts(props: ViewProps) {
           <div className="options" role="group" aria-label="Which alerts">
             {([null, ...Object.keys(KINDS)] as (AlertKind | null)[]).map((k) => (
               <button key={k ?? "all"} type="button" className={k === kind ? "option active" : "option"} aria-pressed={k === kind}
-                      onClick={() => { setKind(k); setLimit(PAGE); }}>
+                      onClick={() => { setKind(k); setPage(0); }}>
                 {k ? KINDS[k] : "All"} <span className="muted">{k ? data.counts[k] : Object.values(data.counts).reduce((a, b) => a + b, 0)}</span>
               </button>
             ))}
           </div>
         )}
-        {data && !data.alerts.length && <p className="muted">None in this period.</p>}
+        {data && !data.total && <p className="muted">None in this period.</p>}
         {data && data.alerts.length > 0 && <ul className="home-alerts">{data.alerts.map((a) => <Item key={a.id} alert={a} session={session} onOpen={() => setOpen(a)} />)}</ul>}
-        {data && data.total > data.alerts.length && limit < 200 && (
-          <button className="ghost" onClick={() => setLimit((n) => Math.min(n + PAGE * 2, 200))} disabled={list.loading}>Show more</button>
-        )}
-        {data && data.total > 200 && limit >= 200 && <p className="muted small">These are the newest 200. For older ones, choose dates or a time of the day above.</p>}
+        {pages > 1 && <Pager of="alerts" page={page} pages={pages} onPage={setPage} />}
       </section>
       <WhatRaisesOne {...props} />
       {open && <AlertDialog {...access} alert={others[at] ?? open} onNewer={next(others[at - 1])} onOlder={at < 0 ? undefined : next(others[at + 1])} onClose={() => setOpen(null)} />}
@@ -98,7 +98,7 @@ function Item({ alert: a, session, onOpen }: { alert: HomeAlert; session: Sessio
           : <button className="open-alert" aria-haspopup="dialog" aria-label={`Open: ${label}`} onClick={onOpen}>{name}</button>}{" "}
         <KindTag alert={a} /> <AlertBadge alert={a} />
         <div className="small">{shortStamp(a.ts)}{lasted(a) && ` · ${lasted(a)}`} · <a href={href(PAGE_OF[a.kind], a.device)}>{a.device}</a></div>
-        {a.detail && <div className="muted small">{a.detail}</div>}
+        {a.detail && <div className="muted small one-line" title={a.detail}>{a.detail}</div>}
         {a.source && <SourceLine source={a.source} />}
       </div>
     </li>

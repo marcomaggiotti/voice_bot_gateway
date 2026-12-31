@@ -83,7 +83,7 @@ pages open with it too if that device has their sensor. **All cameras** shows th
     around one time of the day. **Print or save as PDF** makes a report of it, and **Data (CSV)** has every movement, for a spreadsheet.
 - **Alerts:** everything that raised an alert at home, from all devices in one list: movements with their
   photo, air alarms, trouble with an air sensor, devices that were offline or partly not working, and
-  what the network monitor found (medium and above), of the last 24 hours, 7 or 30 days, or from one date to another, and at a time of the day, such as 22:00 to 06:00 on each night. A click on one opens its photo with
+  what the network monitor found (medium and above), of the last 24 hours, 7 or 30 days, or from one date to another, and at a time of the day, such as 22:00 to 06:00 on each night; 8 on a page. A click on one opens its photo with
   [everything known about that moment](#one-alert-in-detail). An [agent](#the-alerts-agent) reports on the period
   and answers questions; for an air alarm it asks the air agent, and that the weather agent. Below, for each camera: movement alerts on or off, how much of the picture must
   move (with how many of the last pictures reach that), the pause between alerts and the sensitivity;
