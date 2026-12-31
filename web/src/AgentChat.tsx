@@ -1,8 +1,9 @@
 // Questions to one of the home's agents, and what the agents asked each other to answer them.
-import { FormEvent, useState } from "react";
+import type { FormEvent } from "react";
 import { Access, href } from "./App";
 import { AgentMessage, AuthError, Settings, call } from "./api";
 import { usePoll } from "./hooks";
+import { useWork } from "./kept";
 
 export const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 type Turn = { q: string; a?: string; error?: string; talk?: AgentMessage[] };
@@ -19,9 +20,10 @@ export default function AgentChat({ session, onAuthError, title, path, examples,
   agent?: string; // with a link to its page
   note?: React.ReactNode;
 }) {
-  const [text, setText] = useState("");
-  const [turns, setTurns] = useState<Turn[]>([]);
-  const [busy, setBusy] = useState(false);
+  const name = `chat ${path} ${session.device ?? ""}`; // the air agent answers about the chosen device
+  const [text, setText] = useWork(`${name} text`, "");
+  const [turns, setTurns] = useWork<Turn[]>(`${name} turns`, []);
+  const [busy, setBusy] = useWork(`${name} busy`, false);
   const { data: settings } = usePoll<Settings>(session, "/v1/admin/settings", 0, onAuthError);
 
   async function ask(q: string) {

@@ -1,11 +1,10 @@
 // What the descriptions of the photos of a period say together. An AI writes it when the user asks for it.
-import { useEffect, useRef, useState } from "react";
 import { ViewProps, href } from "./App";
 import { zone } from "./AgentChat";
 import { AuthError, PhotoSummary, call, gatewayUrl } from "./api";
 import { Period } from "./controls";
 import { Photo } from "./Gallery";
-import { useKept } from "./kept";
+import { useKept, useWork } from "./kept";
 import { inGallery, nameOf, shortStamp } from "./pictures";
 import { withSensor } from "./sensors";
 
@@ -23,11 +22,9 @@ export default function Summary({ session, onAuthError, devices }: ViewProps) {
   const [camera, setCamera] = useKept("summary camera", "");
   const [hours, setHours] = useKept("summary hours", 24); // 0: from and to count
   const [from, setFrom] = useKept("summary from", ""), [to, setTo] = useKept("summary to", "");
-  const [result, setResult] = useKept<PhotoSummary | null>("summary", null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const here = useRef(true);
-  useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
+  const [result, setResult] = useWork<PhotoSummary | null>("summary", null);
+  const [busy, setBusy] = useWork("summary busy", false);
+  const [error, setError] = useWork<string | null>("summary error", null);
 
   function choose(which: "from" | "to", value: string) {
     if (hours) { // the other end is the one that was chosen until now
@@ -47,12 +44,12 @@ export default function Summary({ session, onAuthError, devices }: ViewProps) {
     setError(null);
     try {
       const r = await call<PhotoSummary>(session, "/v1/admin/photos/summary", { method: "POST", body: JSON.stringify({ start, end, tz: zone, device: camera || null }) });
-      if (here.current) setResult(r);
+      setResult(r);
     } catch (e) {
       if (e instanceof AuthError) onAuthError();
-      else if (here.current) setError((e as Error).message);
+      else setError((e as Error).message);
     } finally {
-      if (here.current) setBusy(false);
+      setBusy(false);
     }
   }
 
@@ -76,7 +73,7 @@ export default function Summary({ session, onAuthError, devices }: ViewProps) {
         {wrong && <p className="error small">{wrong}</p>}
         <div className="row pager-start">
           <button onClick={ask} disabled={busy || !!wrong}>{busy ? "Summarising…" : "Summarise the descriptions"}</button>
-          {busy && <span className="muted small" role="status">It reads the description of each photo. With many photos this can take a minute.</span>}
+          {busy && <span className="muted small" role="status">It reads the description of each photo. With many photos this can take a minute. You can go to another page meanwhile.</span>}
         </div>
         {error && <p className="error" role="alert">{error}</p>}
         <p className="muted small">

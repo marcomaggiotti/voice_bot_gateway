@@ -9,7 +9,7 @@ import { Dates, Days, NO_DATES, PERIODS, Period, duringText, spanOf, wrongDates 
 import { Photo } from "./Gallery";
 import { SourceLine } from "./NetSource";
 import { ago, usePoll } from "./hooks";
-import { useKept } from "./kept";
+import { useKept, useWork } from "./kept";
 import Pager from "./Pager";
 import { inGallery, nameOf, shortStamp } from "./pictures";
 import { inUse, preferred, withSensor } from "./sensors";
@@ -116,11 +116,9 @@ function Agent(access: Access) {
 
 function Report({ session, onAuthError, days, period: choice }: Access & { days: number; period: ReactNode }) {
   const { data: page } = usePoll<AlertPage>(session, `/v1/admin/alerts?days=${days}&limit=1&tz=${encodeURIComponent(zone)}`, EVERY_MS, onAuthError);
-  const [report, setReport] = useKept<AlertReport | null>(`alerts report ${days}`, null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const here = useRef(true);
-  useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
+  const [report, setReport] = useWork<AlertReport | null>(`alerts report ${days}`, null);
+  const [busy, setBusy] = useWork(`alerts report ${days} busy`, false);
+  const [error, setError] = useWork<string | null>(`alerts report ${days} error`, null);
   const question = days === 1 ? "What happened today at home?" : `What happened at home in the last ${days} days?`;
   const period = lastDays(days);
   const nothing = page != null && !Object.values(page.counts).some((n) => n);
@@ -131,12 +129,12 @@ function Report({ session, onAuthError, days, period: choice }: Access & { days:
     setError(null);
     try {
       const r = await call<{ report: AlertReport }>(session, "/v1/admin/alerts/report", { method: "POST", body: JSON.stringify({ days, tz: zone, again }) });
-      if (here.current) setReport(r.report);
+      setReport(r.report);
     } catch (e) {
       if (e instanceof AuthError) onAuthError();
-      else if (here.current) setError((e as Error).message);
+      else setError((e as Error).message);
     } finally {
-      if (here.current) setBusy(false);
+      setBusy(false);
     }
   }
 
@@ -155,7 +153,7 @@ function Report({ session, onAuthError, days, period: choice }: Access & { days:
           </div>
         )}
       {error ? <p className="error" role="alert">{error}</p>
-        : busy ? <p className="muted small" role="status">The agent looks at the alerts… With an air alarm it also asks the air agent, which can take half a minute.</p>
+        : busy ? <p className="muted small" role="status">The agent looks at the alerts… With an air alarm it also asks the air agent, which can take half a minute. You can go to another page meanwhile.</p>
         : !report && page?.agent && !nothing && <p className="muted small">The agent reads the alerts of the last {period} and says what matters.</p>}
     </section>
   );
