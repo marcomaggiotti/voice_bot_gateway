@@ -810,3 +810,9 @@ button.link { justify-self: start; margin: 0; padding: 0; background: transparen
 .ready li { display: flex; align-items: baseline; gap: .6rem; }
 .ready li > span:last-child { min-width: 0; overflow-wrap: anywhere; }
 .ready .badge { flex: none; }
+
+/* ---- the readings as a table ---- */
+.air-table { display: grid; gap: .8rem; margin-top: .8rem; }
+.air-table h3, .air-table .alert-dates { margin: 0; }
+.air-table input[type="checkbox"], .air-table select { width: auto; }
+.air-table .time { white-space: nowrap; }

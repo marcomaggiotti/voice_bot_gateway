@@ -58,7 +58,9 @@ pages open with it too if that device has their sensor. **All cameras** shows th
 - **Transit:** live departures from the home stop, and current disruptions and accidents.
 - **Air:** PM2.5 / PM10 from the Raspberry Pi's SDS011 (6 h to 30 days, or any range of up to
   31 days), the current values with their European AQI band, and a µg/m³ filter: the readings
-  within a range (e.g. PM2.5 above 25), how many and for how long. A red point marks where a line goes far above the
+  within a range (e.g. PM2.5 above 25), how many and for how long. **Table, statistics and export** under the chart: rows for each reading, 5 or 15
+  minutes, an hour or a day, from one date and time to another; more columns (median, percentile, moving average, change); statistics of the
+  rows that you select, or of all (such as trend, percentiles, share above the WHO value, daily rhythm); and both as CSV files. A red point marks where a line goes far above the
   rest of the period. Below: the problems of the sensor (unplugged, swapped, silent; 6 on a page). At
   the top: the Pi's status (each agent: air sensor, camera, network sentinel) and the data collection frequency. The
   [air agent](#the-alerts-agent) answers questions about the readings on the Agents page and compares them with the weather outside.
@@ -484,6 +486,7 @@ The `/v1/admin/*` endpoints used by the dashboard accept only `ADMIN_API_KEY`.
 | GET | `/v1/music/styles` | none | every style, its colours and the words it is recognised by |
 | GET | `/v1/air?hours=24` | none | PM2.5 / PM10 from Cosmos DB: `latest`, `summary`, `points`. `start`/`end` (unix time) instead of `hours`; `metric=pm25\|pm10&min=&max=` adds `filter`: the readings in that µg/m³ range, their count and duration |
 | GET | `/v1/admin/air/peaks?over=25&hours=24` | none | the peaks in the chart of `/v1/air` for the same period: `ts`, `value`, `metric`, and up to 4 `photos` of that time. First those that the Pi took because of the dust, then those of movements (admin key) |
+| GET | `/v1/admin/air/table?step=15&hours=24` | none | the readings as rows of `step` minutes (0 each reading, 5, 15, 60, 1440 a day in `&tz=`), each with `n` and mean, min, max, median, p95 and sd; also `&start=&end=`; at most 3000 rows (admin key) |
 | GET | `/air` | none | the air quality chart page |
 | PUT | `/v1/devices/<name>/status` | `{"health": {...}, "agents": [{"agent": "microphones", "state": "running"}], "strip": "drago"}` | a device's own report, every minute, and every five with a `view`: a copy of its [own pages](#one-template-for-all-devices). Sentinels write both to Cosmos DB instead |
 | PUT | `/v1/admin/devices/<name>/sensors/<option>` | `{"id": "CAM-01", "brand": "...", "model": "..."}` | what you call a sensor of it; what is empty is what the sensor reports (admin key) |

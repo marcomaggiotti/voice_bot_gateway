@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import { Access, ViewProps, href } from "./App";
 import { PeakCard, peakText, usePhotosAhead } from "./AirPeaks";
+import AirTable from "./AirTable";
 import {
   Air as AirData, AirPeak, AirPoint, Metric, PiAgent, PiHealth, Sentinel, SentinelSettings, SensorAlert,
   gatewayUrl, noReport,
@@ -58,6 +59,7 @@ export function level(key: "pm25" | "pm10", v: number | null | undefined) {
 
 export default function Air({ session, onAuthError }: ViewProps) {
   const [range, setRange] = useKept<Range>(`air range ${session.device}`, { kind: "preset", hours: 24 });
+  const [table, setTable] = useKept("air table open", false);
   const [filter, setFilter] = useState<ValueFilter | null>(null);
   const params = new URLSearchParams();
   if (range.kind === "preset") params.set("hours", String(range.hours));
@@ -126,22 +128,10 @@ export default function Air({ session, onAuthError }: ViewProps) {
         {d && d.points.length > 0 ? <Chart session={session} onAuthError={onAuthError} data={d} band={filter} alarms={alarms} peaks={marked} photosFrom={photosFrom} />
           : <p className="muted">{d ? "No readings in this period." : "Loading…"}</p>}
         {peaks.error && <p className="error small">The peaks and their photos: {peaks.error}</p>}
-        {d && d.points.length > 0 && (
-          <details>
-            <summary className="small">Show as table</summary>
-            <div className="table-scroll">
-              <table>
-                <thead><tr><th>Time</th><th className="num">PM2.5</th><th className="num">PM10</th><th className="num">PM2.5 peak</th><th className="num">PM10 peak</th></tr></thead>
-                <tbody>
-                  {[...d.points].reverse().map((p) => (
-                    <tr key={p.ts}><td>{new Date(p.ts * 1000).toLocaleString()}</td><td className="num">{fmt(p.pm25)}</td>
-                      <td className="num">{fmt(p.pm10)}</td><td className="num">{fmt(p.pm25_max)}</td><td className="num">{fmt(p.pm10_max)}</td></tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </details>
-        )}
+        <details open={table} onToggle={(e) => setTable(e.currentTarget.open)}>
+          <summary className="small">Table, statistics and export</summary>
+          {table && <AirTable session={session} onAuthError={onAuthError} during={during} hours={range.kind === "preset" ? range.hours : (range.end - range.start) / 3600} />}
+        </details>
       </section>
       {d?.filter && <Matches data={d} rangeLabel={rangeLabel} />}
       <p className="small">The alarms, the peaks and their limits are on the <a href={href("Alerts")}>Alerts page</a>.</p>

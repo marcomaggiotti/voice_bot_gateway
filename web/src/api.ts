@@ -34,6 +34,8 @@ export type Knowledge = {
 // ---- Raspberry Pi sentinel (air quality, agents, network) ----
 export type Severity = "info" | "low" | "medium" | "high" | "critical";
 export type AirPoint = { ts: number; pm25: number; pm10: number; pm25_max: number; pm10_max: number };
+/** GET /v1/admin/air/table: one row of the readings, `n` of them (app/tools/air_table.py). */
+export type AirRow = { ts: number; n: number } & Record<"pm25" | "pm10", { mean: number; min: number; max: number; median: number; p95: number; sd: number | null }>;
 export type AirStat = { avg: number; max: number } | null;
 export type Metric = "pm25" | "pm10";
 export type AirReading = { ts: number; pm25: number; pm10: number; pm25_max?: number; pm10_max?: number };
