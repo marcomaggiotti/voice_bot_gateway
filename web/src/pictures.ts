@@ -56,7 +56,7 @@ export function clipNote(p: Picture): string {
   if (p.tag !== "movement" || p.clip_url) return "";
   if (p.recording) return "Its clip is being recorded";
   if (p.clip_deleted) return "Its clip was deleted: clips are kept as long as on the Pi";
-  return p.clip ? "Its clip was recorded on the Pi and is not uploaded" : "";
+  return p.clip ? "Its clip was recorded on the Pi and is not uploaded" : p.clip === false ? "No clip was recorded" : "";
 }
 
 const text = (ts: number, options: Intl.DateTimeFormatOptions) => new Date(ts * 1000).toLocaleString(undefined, options);
