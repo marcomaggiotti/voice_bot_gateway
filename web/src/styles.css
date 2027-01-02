@@ -166,16 +166,20 @@ pre { background: var(--surface-0); padding: .5rem; border-radius: 6px; overflow
 .chart rect:focus { outline: none; }
 .chart-tip { position: absolute; top: 8px; pointer-events: none; background: var(--surface-1); border: 1px solid var(--border);
   border-radius: 8px; padding: .45rem .6rem; font-size: .8rem; box-shadow: 0 4px 14px rgba(0,0,0,.12); white-space: nowrap; }
-.legend .key.peak { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--text-primary); background: var(--surface-1); }
+.legend .key.peak { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--critical); background: var(--surface-1); }
+.legend .key.high { width: 10px; height: 10px; border-radius: 50%; background: var(--critical); }
+.chart .high { pointer-events: none; }
+.chart .high circle { fill: var(--critical); stroke: var(--surface-1); stroke-width: 2; }
+.chart .high text { fill: var(--text-primary); font-weight: 600; }
 .chart .peak { cursor: pointer; }
 .chart .peak:focus { outline: none; }
-.chart .peak .dot { fill: var(--surface-1); stroke: var(--text-primary); stroke-width: 2; }
-.chart .peak .dot.none { stroke-width: 1.5; stroke: var(--text-secondary); }
-.chart .peak:hover .dot, .chart .peak.open .dot { fill: var(--text-primary); }
+.chart .peak .dot { fill: var(--surface-1); stroke: var(--critical); stroke-width: 2; }
+.chart .peak .dot.none { stroke-width: 1.5; stroke: var(--critical); }
+.chart .peak:hover .dot, .chart .peak.open .dot { fill: var(--critical); }
 .chart .peak:focus-visible .dot { stroke: var(--accent); stroke-width: 3; }
-.chart .peak .stem { stroke: var(--text-primary); stroke-width: 1; }
+.chart .peak .stem { stroke: var(--critical); stroke-width: 1; }
 .chart .peak .thumb-back { fill: var(--surface-1); }
-.chart .peak .thumb { fill: transparent; stroke: var(--text-primary); stroke-width: 1.5; }
+.chart .peak .thumb { fill: transparent; stroke: var(--critical); stroke-width: 1.5; }
 .chart .peak:hover .thumb, .chart .peak.open .thumb, .chart .peak:focus-visible .thumb { stroke: var(--accent); stroke-width: 3; }
 .peak-card { position: absolute; top: 8px; z-index: 2; width: min(300px, 60%); max-height: 420px; overflow: auto; background: var(--surface-1); border: 1px solid var(--border);
   border-radius: 10px; padding: .55rem .7rem .7rem; box-shadow: 0 6px 22px rgba(0,0,0,.2); }
@@ -806,3 +810,9 @@ button.link { justify-self: start; margin: 0; padding: 0; background: transparen
 .ready li { display: flex; align-items: baseline; gap: .6rem; }
 .ready li > span:last-child { min-width: 0; overflow-wrap: anywhere; }
 .ready .badge { flex: none; }
+
+/* ---- the readings as a table ---- */
+.air-table { display: grid; gap: .8rem; margin-top: .8rem; }
+.air-table h3, .air-table .alert-dates { margin: 0; }
+.air-table input[type="checkbox"], .air-table select { width: auto; }
+.air-table .time { white-space: nowrap; }

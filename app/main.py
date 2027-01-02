@@ -24,6 +24,7 @@ Dashboard endpoints (X-API-Key: ADMIN_API_KEY)
   GET  /v1/admin/alerts/details  one alert with its photo's description, the air and the weather (app/tools/alert_details.py)
   POST /v1/admin/alerts/report   {"days": 7} the agent looks again and reports (app/alert_agent.py)
   POST /v1/admin/alerts/ask      {"text"} a question about the alerts; `talk`: what the agents asked each other
+  GET  /v1/admin/air/table       the readings as rows with statistics, for the table and its export
   POST /v1/admin/air/ask         {"text"} a question to the air agent, which asks the weather agent (app/air_agents.py)
   GET/POST /v1/admin/agents      the agents of the home, and what they can read; add one (app/home_agents.py)
   PUT/DELETE /v1/admin/agents/{key}      change it; remove it, or have the original again; POST .../ask asks it
@@ -142,7 +143,7 @@ from app.memory import ConversationMemory
 from app.photo_summary import FILES_AT_ONCE, MOST as MOST_PHOTOS, PhotoSummary, described, taken
 from app.runtime import RuntimeSettings
 from app.tools import (
-    air, air_peaks, alarm_lights, alert_details, alerts, checks, combinations, device_link, device_setup, devices, knowledge, live, microphones, music, net_source, outdoors, pi_health, pi_watch, registry, sentinel, temperature, transit,
+    air, air_peaks, air_table, alarm_lights, alert_details, alerts, checks, combinations, device_link, device_setup, devices, knowledge, live, microphones, music, net_source, outdoors, pi_health, pi_watch, registry, sentinel, temperature, transit,
 )
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -1412,6 +1413,21 @@ async def air_readings(
             raise HTTPException(400, "max must not be below min")
         result["filter"] = air.value_filter(rows, metric, min_value, max_value)
     return result
+
+
+@app.get("/v1/admin/air/table", dependencies=[Admin])
+async def air_as_table(
+    request: Request, s: OfDevice, step: int = Query(15, description="minutes of one row: 0 (each reading), 5, 15, 60 or 1440 (a day)"),
+    hours: float = Query(24, gt=0, le=24 * 31), start: int | None = Query(None, ge=0), end: int | None = Query(None, ge=0), tz: str = Query("UTC", max_length=60),
+) -> dict:
+    if step not in air_table.STEPS:
+        raise HTTPException(422, f"step must be one of {', '.join(map(str, air_table.STEPS))}")
+    zone = _zone(tz)
+    since, until, rows = await _air_during(request, s, hours, start, end)
+    try:
+        return {"since": since, "until": until, "step": step, "rows": air_table.table(rows, step, zone)}
+    except air_table.TooMany as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @app.get("/v1/admin/air/peaks", dependencies=[Admin])
