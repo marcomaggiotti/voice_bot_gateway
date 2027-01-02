@@ -109,7 +109,7 @@ pages open with it too if that device has their sensor. **All cameras** shows th
     A sudden change of the light has no number.
   - **Pictures:** all in one gallery, whatever they were taken for. A tag says why: a movement, an
     air alarm (PM2.5 / PM10) or a problem of the air sensor. The last 6 show at once, the others on the
-    next pages, 6 on each. Filter them by tag and by date. A click opens the large view, with all that is
+    next pages; *Pictures per page* makes it 12, 24 or 48, which this browser remembers. Filter them by tag and by date. A click opens the large view, with all that is
     known (see [One alert in detail](#one-alert-in-detail)); its arrows go through all pictures of the search. The
     clip of a movement plays there and can be downloaded.
   - **Every photo leads to the gallery:** a click on one on the Overview, Alerts, Summary or Air page opens it there, on its page

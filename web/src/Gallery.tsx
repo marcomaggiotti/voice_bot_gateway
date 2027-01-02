@@ -13,7 +13,8 @@ import Pager from "./Pager";
 import type { PerPage } from "./pdf";
 import { Job, Saved, TAGS, alertOf, clipNote, details, download, inGallery, makePdf, pictureName, shortStamp, stamp, tagOf } from "./pictures";
 
-const PAGE_SIZE = 6;
+const SIZES = [6, 12, 24, 48]; // pictures on a page
+const STORE = "voicebot.gallery-size"; // in this browser
 const LIST_SIZE = 500; // the most that the gateway lists at once
 const MOST = 1000; // in one file, so that it is ready within minutes
 
@@ -32,19 +33,23 @@ const since = (ts: number): Search => {
   return { tag: null, hours: period?.hours ?? 168, from: period ? "" : dayOf(ts), to: period ? "" : today() };
 };
 
+function savedSize(): number {
+  try { const size = Number(localStorage.getItem(STORE)); return SIZES.includes(size) ? size : SIZES[0]; } catch { return SIZES[0]; }
+}
+
 /** `picture`: the one that the address names. */
 export default function Gallery({ session, onAuthError, picture }: Access & { picture: string | null }) {
   const [search, setSearch] = useState<Search>({ tag: null, hours: 168, from: "", to: "" });
-  const [page, setPage] = useState(0);
+  const [page, setPage] = useState(0), [size, setSize] = useState(savedSize);
   const { tag, hours, from, to } = search;
   const { typing, wrong } = wrongDates(search), badDates = typing || wrong;
   const [sought, setSought] = useState(picture); // its page is being looked for
   const query = `/v1/admin/sentinel/pictures?${queryOf(search)}`;
-  const { data, error, stale } = usePoll<PicturePage>(session, badDates || sought ? null : `${query}&limit=${PAGE_SIZE}&offset=${page * PAGE_SIZE}`, 30_000, onAuthError);
+  const { data, error, stale } = usePoll<PicturePage>(session, badDates || sought ? null : `${query}&limit=${size}&offset=${page * size}`, 30_000, onAuthError);
   const list = data?.pictures ?? [], counts = data?.counts;
   const all = counts && Object.values(counts).reduce((a, b) => a + b, 0);
   const total = (tag ? counts?.[tag] : all) ?? 0;
-  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const pages = Math.max(1, Math.ceil(total / size));
   useEffect(() => { if (data && !stale && page >= pages) setPage(pages - 1); }, [data, stale, page, pages]);
 
   // The open one is tracked by its id, so a new picture arriving does not swap it for another.
@@ -62,7 +67,7 @@ export default function Gallery({ session, onAuthError, picture }: Access & { pi
       if (left) return;
       if (found) {
         setSearch(found.search);
-        setPage(Math.floor(found.newer / PAGE_SIZE));
+        setPage(Math.floor(found.newer / size));
         setOpened((o) => (o?.id === sought ? o : { id: sought, playing: false }));
       } else setMissing("This picture is not in the gallery: it may have been deleted.");
     }).catch((e) => {
@@ -100,6 +105,12 @@ export default function Gallery({ session, onAuthError, picture }: Access & { pi
     setTurning(null);
     setOpened(null);
     setMissing(null);
+  }
+  /** The first picture on the page stays on it. */
+  function resize(next: number) {
+    setSize(next);
+    setPage(Math.floor(page * size / next));
+    try { localStorage.setItem(STORE, String(next)); } catch { /* then only until the page is closed */ }
   }
   function close() {
     setTurning(null);
@@ -142,6 +153,9 @@ export default function Gallery({ session, onAuthError, picture }: Access & { pi
         <div className="row">
           <Period hours={from ? 0 : hours} onChange={(h) => choose({ hours: h, from: "", to: "" })} />
           <Dates days={{ from, to }} onChange={choose} />
+          <label>Pictures per page <select value={size} disabled={!!sought} onChange={(e) => resize(Number(e.target.value))}>
+            {SIZES.map((n) => <option key={n}>{n}</option>)}
+          </select></label>
         </div>
       </div>
       {wrong && !typing && <p className="error">"To" is before "From".</p>}
@@ -164,7 +178,7 @@ export default function Gallery({ session, onAuthError, picture }: Access & { pi
       <SelectionBar session={session} onAuthError={onAuthError} pictures={selection.pictures} onClear={selection.clear} />
       {opened && shown && (
         <AlertDialog session={session} onAuthError={onAuthError} alert={alertOf(shown, session.device ?? "")} onNewer={newer} onOlder={older} onClose={close}
-                     position={open >= 0 && !stale ? `${page * PAGE_SIZE + open + 1} of ${total}` : undefined}
+                     position={open >= 0 && !stale ? `${page * size + open + 1} of ${total}` : undefined}
                      photo={{ clip: clipOf(shown), note: clipNote(shown), playing: opened.playing, actions: (
                        <Actions session={session} onAuthError={onAuthError} picture={shown} selected={selection.has(shown)} onSelect={(on) => selection.toggle(shown, on)} />
                      ) }} />
