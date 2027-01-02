@@ -8,13 +8,15 @@ const running = new Map<string, { value: unknown; at: number }>(), listeners = n
 let unlocked = 0; // counts the times that the dashboard was locked
 export const forgetAll = () => { kept.clear(); running.clear(); unlocked += 1; listeners.forEach((l) => l()); };
 
-/** Like useState, under a name that is used only once in the dashboard. For an hour: links to photos do not work much longer. */
-export function useKept<T>(name: string, initial: T): [T, Dispatch<SetStateAction<T>>] {
+/** Like useState, under a name that is used only once in the dashboard. For an hour: links to photos do not work much longer.
+ *  Without a name it is not kept. */
+export function useKept<T>(name: string | null, initial: T): [T, Dispatch<SetStateAction<T>>] {
   const [value, setValue] = useState<T>(() => {
-    const old = kept.get(name);
+    const old = name === null ? undefined : kept.get(name);
     return old && Date.now() - old.at < HOUR ? old.value as T : initial;
   });
   useEffect(() => {
+    if (name === null) return;
     const old = kept.get(name);
     if (!old || old.value !== value) kept.set(name, { value, at: Date.now() });
   }, [name, value]);

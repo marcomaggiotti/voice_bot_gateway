@@ -18,7 +18,7 @@ export default function DevicePicker({ tab, devices, current, all }: { tab: Tab;
   return (
     <div className="device-picker">
       {!together && <span className={`dot ${chosen ? presence(chosen).dot : ""}`} />}
-      <select aria-label={tab === "Camera" ? "Camera" : "Device"} value={current ?? ""} onChange={(e) => { location.hash = href(tab, e.target.value); }}>
+      <select aria-label={tab === "Camera" || tab === "Tagging" ? "Camera" : "Device"} value={current ?? ""} onChange={(e) => { location.hash = href(tab, e.target.value); }}>
         {all && <option value={ALL_DEVICES}>{all}</option>}
         {devices.map((d) => <option key={d.name} value={d.name}>{d.name} · {presence(d).text.toLowerCase()}</option>)}
         {!chosen && !together && <option value={current ?? ""}>{current ?? "Choose"}</option>}{/* not loaded yet, or an old bookmark */}

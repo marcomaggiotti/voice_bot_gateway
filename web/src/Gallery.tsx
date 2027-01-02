@@ -1,14 +1,17 @@
 // The camera's pictures in one gallery, whatever they were taken for: a tag says why. They can be filtered,
 // and selected to download them or to put them in a PDF. Each has an address (#camera/<device>/<alert id>): every
 // photo elsewhere in the dashboard leads to it, and the arrows of the large view go on from there.
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Access, href } from "./App";
+// The Tagging page has the same gallery, with something of its own in some places (Extra).
+import { ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { Access, Tab, href } from "./App";
 import AlertDialog, { Clip } from "./AlertDialog";
 import { AuthError, Picture, PicturePage, PictureTag, Session, call, gatewayUrl } from "./api";
 import Description, { Descriptions, useDescriptions } from "./Description";
 import Icon from "./Icon";
 import { Choice, Dates, PERIODS, Period, dayOf, duringText, periodText, spanOf, today, wrongDates } from "./controls";
 import { usePoll } from "./hooks";
+import { useKept } from "./kept";
+import type { Steps } from "./LargeView";
 import Pager from "./Pager";
 import type { PerPage } from "./pdf";
 import { Job, Saved, TAGS, alertOf, clipNote, details, download, inGallery, makePdf, pictureName, shortStamp, stamp, tagOf } from "./pictures";
@@ -17,6 +20,21 @@ const SIZES = [6, 12, 24, 48]; // pictures on a page
 const STORE = "voicebot.gallery-size"; // in this browser
 const LIST_SIZE = 500; // the most that the gateway lists at once
 const MOST = 1000; // in one file, so that it is ready within minutes
+
+/** What another page makes of the gallery. */
+export type Extra = {
+  tab: Tab; // the addresses of its pictures
+  kinds: PictureTag[];
+  upsideDown: boolean; // how the camera hangs: then its small pictures are turned here
+  /** Goes with each question to the gateway; `all`: the one that no picture is left out with, and `onAll` chooses it. */
+  query: string; all: string; onAll: () => void;
+  /** Beside the other filters. It calls `changed` after `query` became another one. */
+  filter: (changed: () => void) => ReactNode;
+  below: (p: Picture) => ReactNode;
+  large: (p: Picture, steps: Steps, about: { clip: Clip | null; note: string; playing: boolean }) => ReactNode;
+  /** In the bar of the selected pictures. */
+  many: (pictures: Picture[], reload: () => Promise<unknown>) => ReactNode;
+};
 
 /** With `from`, a date, the days from there to `to` count; without it, the last `hours`. An empty `to` is that one day. */
 type Search = { tag: PictureTag | null; hours: number; from: string; to: string };
@@ -38,14 +56,15 @@ function savedSize(): number {
 }
 
 /** `picture`: the one that the address names. */
-export default function Gallery({ session, onAuthError, picture }: Access & { picture: string | null }) {
-  const [search, setSearch] = useState<Search>({ tag: null, hours: 168, from: "", to: "" });
-  const [page, setPage] = useState(0), [size, setSize] = useState(savedSize);
+export default function Gallery({ session, onAuthError, picture, extra }: Access & { picture: string | null; extra?: Extra }) {
+  const kept = (what: string) => extra ? `${extra.tab} gallery of ${session.device}: ${what}` : null; // who goes through many photos comes back to the same place
+  const [search, setSearch] = useKept<Search>(kept("search"), { tag: null, hours: 168, from: "", to: "" });
+  const [page, setPage] = useKept(kept("page"), 0), [size, setSize] = useState(savedSize);
   const { tag, hours, from, to } = search;
   const { typing, wrong } = wrongDates(search), badDates = typing || wrong;
   const [sought, setSought] = useState(picture); // its page is being looked for
-  const query = `/v1/admin/sentinel/pictures?${queryOf(search)}`;
-  const { data, error, stale } = usePoll<PicturePage>(session, badDates || sought ? null : `${query}&limit=${size}&offset=${page * size}`, 30_000, onAuthError);
+  const query = `/v1/admin/sentinel/pictures?${queryOf(search)}${extra?.query ?? ""}`;
+  const { data, error, stale, reload } = usePoll<PicturePage>(session, badDates || sought ? null : `${query}&limit=${size}&offset=${page * size}`, 30_000, onAuthError);
   const list = data?.pictures ?? [], counts = data?.counts;
   const all = counts && Object.values(counts).reduce((a, b) => a + b, 0);
   const total = (tag ? counts?.[tag] : all) ?? 0;
@@ -63,9 +82,10 @@ export default function Gallery({ session, onAuthError, picture }: Access & { pi
   useEffect(() => {
     if (!sought) return;
     let left = false;
-    find(session, sought, search).then((found) => {
+    find(session, sought, search, extra).then((found) => {
       if (left) return;
       if (found) {
+        if (found.all) extra?.onAll();
         setSearch(found.search);
         setPage(Math.floor(found.newer / size));
         setOpened((o) => (o?.id === sought ? o : { id: sought, playing: false }));
@@ -85,7 +105,9 @@ export default function Gallery({ session, onAuthError, picture }: Access & { pi
     else if (opened && data && !stale && !sought && !turning && searches.current < 3) seek(opened.id);
   }, [opened, open, data, stale, sought]);
   const named = opened?.id ?? sought;
-  useEffect(() => { history.replaceState(null, "", named ? inGallery(session.device, named) : href("Camera", session.device)); }, [named, session.device]);
+  useEffect(() => {
+    history.replaceState(null, "", named && !extra ? inGallery(session.device, named) : href(extra?.tab ?? "Camera", session.device, named ?? undefined));
+  }, [named, session.device]);
 
   // In the large view, the arrows go on to the pictures of the next page.
   const [turning, setTurning] = useState<"newer" | "older" | null>(null);
@@ -135,7 +157,8 @@ export default function Gallery({ session, onAuthError, picture }: Access & { pi
 
   const during = from ? duringText(search) : `in the last ${periodText(hours)}`;
   const kinds = [{ value: "", label: `All${all == null ? "" : ` ${all}`}` },
-    ...(Object.keys(TAGS) as PictureTag[]).map((t) => ({ value: t as string, label: `${TAGS[t]}${counts ? ` ${counts[t]}` : ""}` }))];
+    ...(extra?.kinds ?? Object.keys(TAGS) as PictureTag[]).map((t) => ({ value: t as string, label: `${TAGS[t]}${counts ? ` ${counts[t] ?? 0}` : ""}` }))];
+  const steps = { position: open >= 0 && !stale ? `${page * size + open + 1} of ${total}` : undefined, onNewer: newer, onOlder: older, onClose: close };
   return (
     <section className="card">
       <h2>
@@ -150,6 +173,7 @@ export default function Gallery({ session, onAuthError, picture }: Access & { pi
         <div role="group" aria-label="Why it was taken">
           <Choice options={kinds} value={tag ?? ""} onChange={(t) => choose({ tag: (t || null) as PictureTag | null })} />
         </div>
+        {extra?.filter(() => choose({}))}
         <div className="row">
           <Period hours={from ? 0 : hours} onChange={(h) => choose({ hours: h, from: "", to: "" })} />
           <Dates days={{ from, to }} onChange={choose} />
@@ -164,37 +188,41 @@ export default function Gallery({ session, onAuthError, picture }: Access & { pi
       {(error || gathering.error) && <p className="error">{error ?? gathering.error}</p>}
       {data && !list.length && (
         <p className="muted">
-          No pictures{tag ? ` with the tag ${TAGS[tag]}` : ""} in this period.
+          No pictures{tag ? ` with the tag ${TAGS[tag]}` : ""}{extra && extra.query !== extra.all ? " with what you chose" : ""} in this period.
           {tag === "air" && <> The limits of the alarms are on the <a href={href("Alerts")}>Alerts page</a>.</>}
         </p>
       )}
-      <ul className={stale ? "gallery refreshing" : "gallery"}>
+      <ul className={`gallery ${stale ? "refreshing" : ""} ${extra?.upsideDown ? "upside-down" : ""}`}>
         {list.map((p) => (
           <Shot key={p.alert_id} session={session} picture={p} descriptions={descriptions} selected={selection.has(p)} onOpen={() => show(p)} onPlay={() => show(p, true)}
-                onSelect={(on, range) => selection.toggle(p, on, range)} />
+                onSelect={(on, range) => selection.toggle(p, on, range)}>{extra?.below(p)}</Shot>
         ))}
       </ul>
       {pages > 1 && <Pager of="pictures" page={page} pages={pages} onPage={setPage} />}
-      <SelectionBar session={session} onAuthError={onAuthError} pictures={selection.pictures} onClear={selection.clear} />
-      {opened && shown && (
-        <AlertDialog session={session} onAuthError={onAuthError} alert={alertOf(shown, session.device ?? "")} onNewer={newer} onOlder={older} onClose={close}
-                     position={open >= 0 && !stale ? `${page * size + open + 1} of ${total}` : undefined}
+      <SelectionBar session={session} onAuthError={onAuthError} pictures={selection.pictures} onClear={selection.clear}>
+        {extra?.many(selection.pictures, reload)}
+      </SelectionBar>
+      {opened && shown && (extra ? extra.large(shown, steps, { clip: clipOf(shown), note: clipNote(shown), playing: opened.playing }) : (
+        <AlertDialog session={session} onAuthError={onAuthError} alert={alertOf(shown, session.device ?? "")} {...steps}
                      photo={{ clip: clipOf(shown), note: clipNote(shown), playing: opened.playing, actions: (
                        <Actions session={session} onAuthError={onAuthError} picture={shown} selected={selection.has(shown)} onSelect={(on) => selection.toggle(shown, on)} />
                      ) }} />
-      )}
+      ))}
     </section>
   );
 }
 
-/** On which page of the gallery a picture is: with the search of now, or if it is not in that, among all since then. */
-async function find(session: Session, id: string, search: Search): Promise<{ search: Search; newer: number } | null> {
-  const place = (s: Search) => call<{ ts: number; newer: number | null }>(session, `/v1/admin/sentinel/pictures/${encodeURIComponent(id)}/place?${queryOf(s)}`);
+/** On which page of the gallery a picture is: with the search of now, or if it is not in that, among all since then. `all`: also without the filter of `extra`. */
+async function find(session: Session, id: string, search: Search, extra?: Extra): Promise<{ search: Search; newer: number; all?: boolean } | null> {
+  const place = (s: Search, more = extra?.query ?? "") =>
+    call<{ ts: number; newer: number | null }>(session, `/v1/admin/sentinel/pictures/${encodeURIComponent(id)}/place?${queryOf(s)}${more}`);
   try {
     const { ts, newer } = await place(search);
     if (newer != null) return { search, newer };
     const wider = since(ts), there = await place(wider);
-    return there.newer == null ? null : { search: wider, newer: there.newer };
+    if (there.newer != null) return { search: wider, newer: there.newer };
+    const anyhow = extra && extra.query !== extra.all ? await place(wider, extra.all) : null;
+    return anyhow?.newer == null ? null : { search: wider, newer: anyhow.newer, all: true };
   } catch (e) {
     if (e instanceof Error && e.message.includes("no such picture")) return null;
     throw e;
@@ -228,8 +256,9 @@ function Tag({ picture }: { picture: Picture }) {
   return <span className={`badge sev photo-tag ${level}`}>{text}</span>;
 }
 
-function Shot({ session, picture: p, descriptions, selected, onOpen, onPlay, onSelect }: {
+function Shot({ session, picture: p, descriptions, selected, onOpen, onPlay, onSelect, children }: {
   session: Session; picture: Picture; descriptions: Descriptions; selected: boolean; onOpen: () => void; onPlay: () => void; onSelect: (on: boolean, range: boolean) => void;
+  children: ReactNode;
 }) {
   return (
     <li className={selected ? "selected" : ""}>
@@ -239,6 +268,7 @@ function Shot({ session, picture: p, descriptions, selected, onOpen, onPlay, onS
         <span className="muted small">{shortStamp(p.ts)} · {details(p)}</span>
       </button>
       <Description id={p.alert_id} all={descriptions} />
+      {children}
       <div className="shot-over">
         <label className="pick" title="Select. With Shift: all up to here">
           <input type="checkbox" checked={selected} aria-label={`Select: ${pictureName(p)}, ${tagOf(p).text}`}
@@ -284,10 +314,10 @@ function useFiles({ session, onAuthError }: Access) {
   return { work, result, run, forget: useCallback(() => setResult(null), []) };
 }
 
-function SelectionBar({ session, onAuthError, pictures, onClear }: Access & { pictures: Picture[]; onClear: () => void }) {
+function SelectionBar({ session, onAuthError, pictures, onClear, children }: Access & { pictures: Picture[]; onClear: () => void; children: ReactNode }) {
   const { work, result, run, forget } = useFiles({ session, onAuthError });
   const [perPage, setPerPage] = useState<PerPage>(6);
-  const n = pictures.length;
+  const n = pictures.length, second = children ? "ghost" : undefined; // what the page adds comes first
   useEffect(forget, [n, forget]); // it was about another selection
   if (work) {
     return (
@@ -302,9 +332,10 @@ function SelectionBar({ session, onAuthError, pictures, onClear }: Access & { pi
   return (
     <div className="selection">
       <strong role="status">{n} selected</strong>
-      <button disabled={n > MOST} onClick={() => run(pictures, download)}>{n === 1 ? "Download" : "Download ZIP"}</button>
+      {children}
+      <button className={second} disabled={n > MOST} onClick={() => run(pictures, download)}>{n === 1 ? "Download" : "Download ZIP"}</button>
       <span className="selection-pdf">
-        <button disabled={n > MOST} onClick={() => run(pictures, (job) => makePdf(job, perPage))}>Create PDF</button>
+        <button className={second} disabled={n > MOST} onClick={() => run(pictures, (job) => makePdf(job, perPage))}>Create PDF</button>
         <select aria-label="Pictures per page of the PDF" value={perPage} onChange={(e) => setPerPage(Number(e.target.value) as PerPage)}>
           {[2, 6, 12].map((p) => <option key={p} value={p}>{p} per page</option>)}
         </select>
@@ -333,6 +364,7 @@ function Actions({ session, onAuthError, picture: p, selected, onSelect }: Acces
     <>
       <label><input type="checkbox" checked={selected} onChange={(e) => onSelect(e.target.checked)} />Select</label>
       <button className="ghost" disabled={!!work} onClick={() => run([p], download)}>{work ? "Loading…" : "Download photo"}</button>
+      {p.tag !== "combined" && <a className="button ghost" href={href("Tagging", session.device, p.alert_id)}>Tag this photo</a>}
       {result?.bad && <span className="error small" role="status">{result.text}</span>}
     </>
   );

@@ -61,6 +61,11 @@ about AIR_DEVICE_ID.
                                  how many are newer; null if it is not in it
   GET  /v1/admin/sentinel/descriptions?ids=&ids=  what the detection program wrote about these photos
   POST /v1/admin/photos/summary  {"start", "end", "tz", "device"}: what all descriptions of a period say together (app/photo_summary.py)
+  GET  /v1/admin/tagging?tz=     what the user tagged in the photos of a camera, and the list of what can happen (app/tools/photo_tags.py).
+                                 With ?tagged=all|none|any|secure|insecure|<key of a name>, /pictures has the tags and only those photos
+  GET, PUT /v1/admin/tagging/photos/{id}   what is in one photo; POST /v1/admin/tagging/photos adds the same to many
+  PUT  /v1/admin/tagging/behaviours        that list; POST .../rename: another name, in all photos; POST .../people: a number for a person
+  GET  /v1/admin/tagging/found?start=&end= what the detection program found in the photos of a period; GET .../export: all tags
   GET  /v1/admin/cat?start=&end=&tz=&device=  how often the cat was seen, by day and by hour, and its photos (app/cat.py)
   GET/PUT /v1/admin/combinations tasks of the cameras and what they mean together (app/tools/combinations.py)
   POST /v1/sentinel/seen         what a camera answers to its tasks (X-Device-Key)
@@ -114,7 +119,7 @@ import logging
 import re
 import time
 from collections import OrderedDict
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
@@ -139,11 +144,12 @@ from app.home_agents import Refused, Team
 from app.langchain_agents import COMMON, Model, NotAvailable, Talk
 from app.charts import MOST as MOST_CHARTS, Chart
 from app.config import Settings, get_settings
+from app.media import photo_key
 from app.memory import ConversationMemory
 from app.photo_summary import FILES_AT_ONCE, MOST as MOST_PHOTOS, PhotoSummary, described, taken
 from app.runtime import RuntimeSettings
 from app.tools import (
-    air, air_peaks, air_table, alarm_lights, alert_details, alerts, checks, combinations, device_link, device_setup, devices, knowledge, live, microphones, music, net_source, outdoors, pi_health, pi_watch, registry, sentinel, temperature, transit,
+    air, air_peaks, air_table, alarm_lights, alert_details, alerts, checks, combinations, device_link, device_setup, devices, knowledge, live, microphones, music, net_source, outdoors, photo_tags, pi_health, pi_watch, registry, sentinel, temperature, transit,
 )
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -1531,25 +1537,24 @@ def _media_of(state):
     return state.media
 
 
-PHOTO_FILES = {"full": ".jpg", "thumb": ".thumb.jpg", "result": ".result.json"}  # the last: app/tools/alert_details.py
-
-
-def media_key(device: str, alert_id: str, variant: str) -> str:
-    return f"{device}/alerts/{alert_id}{PHOTO_FILES[variant]}"
-
-
-async def _photo(request: Request, s: Settings, alert_id: str, variant: str) -> bytes | None:
+async def _stored(request: Request, s: Settings, alert_id: str, variant: str) -> photo_tags.File | None:
     """An alert's photo, or what is stored next to it. A Pi that does not say its name yet has its photos stored under
     AIR_DEVICE_ID, which may have been another name (its default) when they were uploaded."""
     state, store, device = request.app.state, media_store(request), s.air_device_id
-    data = await store.get(media_key(device, alert_id, variant))
+    data = await store.get(photo_key(device, alert_id, variant))
+    if data is not None:
+        return photo_tags.File(device, data)
     for folder in {state.settings.air_device_id, Settings.model_fields["air_device_id"].default} - {device}:
-        if data is None:
-            data = await store.get(media_key(folder, alert_id, variant))
-            # Two cameras can see something in the same second: it is then the other's photo.
-            if data and await air.read_doc(state.http, s.for_device(folder), f"{folder}-{alert_id}"):
-                data = None
-    return data
+        data = await store.get(photo_key(folder, alert_id, variant))
+        # Two cameras can see something in the same second: it is then the other's photo.
+        if data is not None and not await air.read_doc(state.http, s.for_device(folder), f"{folder}-{alert_id}"):
+            return photo_tags.File(folder, data)
+    return None
+
+
+async def _photo(request: Request, s: Settings, alert_id: str, variant: str) -> bytes | None:
+    found = await _stored(request, s, alert_id, variant)
+    return found and found.data
 
 
 def _image_path(s: Settings, alert_id: str, variant: str) -> str:
@@ -1597,7 +1602,7 @@ async def upload_alert_image(
     if variant == "full" and x_event_time is not None and alert_id.startswith("motion-"):
         await _movement_reported(request, alert_id, x_event_time, x_camera_mode)
     store = media_store(request)
-    key = media_key(s.air_device_id, alert_id, variant)
+    key = photo_key(s.air_device_id, alert_id, variant)
     try:
         await store.put(key, data, "image/jpeg")
     except media.MediaError as exc:
@@ -1658,8 +1663,8 @@ async def _combination_came_true(state, item: combinations.Combination, alert_id
     if photo:
         try:
             store = _media_of(state)
-            await store.put(media_key(device, alert_id, "thumb"), combinations.thumbnail(photo), "image/jpeg")
-            await store.put(media_key(device, alert_id, "full"), photo, "image/jpeg")
+            await store.put(photo_key(device, alert_id, "thumb"), combinations.thumbnail(photo), "image/jpeg")
+            await store.put(photo_key(device, alert_id, "full"), photo, "image/jpeg")
             stored = True
         except (HTTPException, media.MediaError) as exc:
             log.warning("photo of %s not stored: %s", alert_id, getattr(exc, "detail", exc))
@@ -1881,26 +1886,50 @@ async def check_a_movement(request: Request, s: OfDevice, alert_id: str, body: C
         raise _cosmos_error(exc, writing=True) from exc
 
 
-Tag = Literal["movement", "combined", "air", "sensor"]
+class Gallery:
+    """Which pictures a gallery shows, besides the period: those with this tag. On the Tagging page (`tagged`) each picture of this
+    camera alone, with what the user says about it (app/tools/photo_tags.py)."""
+
+    def __init__(
+        self, tag: Literal["movement", "combined", "air", "sensor"] | None = None,
+        tagged: str | None = Query(None, pattern=photo_tags.WANTED), as_of: int | None = Query(None, ge=0, le=photo_tags.FOREVER),
+    ):
+        self.tagged, self.as_of = tagged, as_of
+        self.all_kinds = tuple(sentinel.PICTURES) if tagged is None else photo_tags.OF_ONE_CAMERA
+        self.kinds = (tag,) if tag else self.all_kinds
+        if tag and tag not in self.all_kinds:
+            raise HTTPException(422, "such a picture is put together from several cameras")
+
+    async def tags(self, http: httpx.AsyncClient, s: Settings, during: tuple[int, int]) -> tuple[sentinel.Only | None, dict[str, dict]]:
+        if self.tagged is None:
+            return None, {}
+        docs = await photo_tags.docs(http, s, *during, emptied=True)
+        return photo_tags.chosen(docs, self.tagged, self.as_of), {d["alert_id"]: photo_tags.shown(d) for d in docs}
+
+
+OfGallery = Annotated[Gallery, Depends()]
 
 
 @app.get("/v1/admin/sentinel/pictures", dependencies=[Admin])
 async def sentinel_pictures(
-    request: Request, s: OfDevice, during: During, tag: Tag | None = None,
-    limit: int = Query(24, ge=1, le=500), offset: Offset = 0,
+    request: Request, s: OfDevice, during: During, gallery: OfGallery, limit: int = Query(24, ge=1, le=500), offset: Offset = 0,
 ) -> dict:
     _cosmos_ready(s)
+    http = request.app.state.http
     try:
-        rows, counts = await sentinel.pictures(request.app.state.http, s, *during, tag, limit, offset)
+        only, tags = await gallery.tags(http, s, during)
+        rows, counts = await sentinel.pictures(http, s, *during, gallery.kinds, limit, offset, only)
     except httpx.HTTPError as exc:
         raise _cosmos_error(exc) from exc
     _link_photos(s, rows)
     _link_clips(request, s, rows)
-    return {"device_id": s.air_device_id, "counts": counts, "offset": offset, "limit": limit, "pictures": rows}
+    if gallery.tagged is not None:
+        rows = [{**r, "tags": tags.get(r["alert_id"])} for r in rows]
+    return {"device_id": s.air_device_id, "counts": {k: counts[k] for k in gallery.all_kinds}, "offset": offset, "limit": limit, "pictures": rows}
 
 
 @app.get("/v1/admin/sentinel/pictures/{alert_id}/place", dependencies=[Admin])
-async def place_of_a_picture(request: Request, s: OfDevice, alert_id: str, during: During, tag: Tag | None = None) -> dict:
+async def place_of_a_picture(request: Request, s: OfDevice, alert_id: str, during: During, gallery: OfGallery) -> dict:
     if not ALERT_ID.match(alert_id):
         raise HTTPException(422, "bad alert id")
     _cosmos_ready(s)
@@ -1909,7 +1938,8 @@ async def place_of_a_picture(request: Request, s: OfDevice, alert_id: str, durin
         doc = await alert_details.find(http, s, alert_id)
         if doc is None:
             raise HTTPException(404, "no such picture")
-        return {"ts": int(doc["ts"]), "newer": await sentinel.place(http, s, doc, *during, tag)}
+        only, _ = await gallery.tags(http, s, during)
+        return {"ts": int(doc["ts"]), "newer": await sentinel.place(http, s, doc, *during, gallery.kinds, only)}
     except httpx.HTTPError as exc:
         raise _cosmos_error(exc) from exc
 
@@ -1938,6 +1968,173 @@ async def photo_descriptions(request: Request, s: OfDevice, ids: Annotated[list[
 
 async def _described(request: Request, s: Settings, alert_id: str) -> dict | None:
     return alert_details.photo_result(await _photo(request, s, alert_id, "result"))
+
+
+# ---------------------------------------------------------------- the user's tags of the photos (app/tools/photo_tags.py)
+
+
+@contextmanager
+def _tagging(writing: bool = False):
+    """What the dashboard says when Cosmos DB or the media storage does not do it."""
+    try:
+        yield
+    except media.MediaError as exc:
+        raise HTTPException(502, f"media storage: {exc}") from exc
+    except httpx.HTTPError as exc:
+        raise _cosmos_error(exc, writing) from exc
+
+
+def _desk(request: Request, s: Settings) -> photo_tags.Desk:
+    _cosmos_ready(s)
+    return photo_tags.Desk(request.app.state.http, s, media_store(request), partial(_stored, request, s), time.time())
+
+
+@app.get("/v1/admin/tagging", dependencies=[Admin])
+async def all_tags(request: Request, s: OfDevice, tz: str = Query("UTC", max_length=60)) -> dict:
+    """What is tagged in the photos of this camera, and the list of what can happen."""
+    _cosmos_ready(s)
+    http, zone, now = request.app.state.http, _zone(tz), time.time()
+    with _tagging():
+        docs, listed = await asyncio.gather(photo_tags.docs(http, s), photo_tags.behaviours(http, s))
+    told = photo_tags.statistics(docs, zone)
+    for photo in (p for name in told["names"] for hour in name["rare"] for p in hour["photos"]):
+        photo["thumb_url"] = signed_image_url(s, photo["alert_id"], "thumb", now)
+    return {"device_id": s.air_device_id, "now": int(now), **listed, **told}
+
+
+@app.get("/v1/admin/tagging/photos/{alert_id}", dependencies=[Admin])
+async def photo_to_tag(request: Request, s: OfDevice, alert_id: str) -> dict:
+    """What the detection program found in this photo, and what the user said about it."""
+    if not ALERT_ID.match(alert_id):
+        raise HTTPException(422, "bad alert id")
+    desk = _desk(request, s)
+    with _tagging():
+        found, tags = await asyncio.gather(alert_details.part(_described(request, s, alert_id)), desk.read(alert_id))
+    return {"alert_id": alert_id, "found": found, "tags": tags.model_dump()}
+
+
+@app.put("/v1/admin/tagging/photos/{alert_id}", dependencies=[Admin])
+async def tag_a_photo(request: Request, s: OfDevice, alert_id: str, body: photo_tags.Tags) -> dict:
+    desk = _desk(request, s)
+    with _tagging(writing=True):
+        photo = (await photo_tags.photos(request.app.state.http, s, [alert_id])).get(alert_id)
+        if photo is None:
+            raise HTTPException(404, "no such photo")
+        return {"tags": (await desk.change(photo, lambda _: body)).model_dump()}
+
+
+class ManyPhotos(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    photos: dict[str, photo_tags.More] = Field(min_length=1, max_length=50, description="by alert id")
+
+
+@app.post("/v1/admin/tagging/photos", dependencies=[Admin])
+async def tag_many_photos(request: Request, s: OfDevice, body: ManyPhotos) -> dict:
+    """Adds to the tags of these photos. The same once more changes nothing, so what failed can simply be sent again.
+
+    `kept`: how many were marked the other way, secure or not, and stay so because of `only_unsaid`."""
+    desk = _desk(request, s)
+    with _tagging(writing=True):
+        photos = await photo_tags.photos(request.app.state.http, s, list(body.photos))
+        now = await _all_of(desk.change(photo, lambda tags, more=body.photos[i]: tags.and_also(more)) for i, photo in photos.items())
+    kept = sum(body.photos[i].secure not in (None, tags.secure) for i, tags in zip(photos, now))
+    return {"stored": len(photos), "missing": len(body.photos) - len(photos), "kept": kept}
+
+
+async def _all_of(work) -> list:
+    """Ends when nothing is running any more, also when something went wrong."""
+    results = await asyncio.gather(*work, return_exceptions=True)
+    for result in results:
+        if isinstance(result, BaseException):
+            raise result
+    return results
+
+
+class BehaviourList(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    behaviours: list[photo_tags.Behaviour] = Field(max_length=photo_tags.MOST_BEHAVIOURS)
+    version: int = Field(ge=0, description="of the list that was changed")
+
+    @field_validator("behaviours")
+    @classmethod
+    def _all_different(cls, some: list[photo_tags.Behaviour]) -> list[photo_tags.Behaviour]:
+        if len({b.name.lower() for b in some}) != len(some):
+            raise ValueError("two behaviours have the same name")
+        return some
+
+
+@app.put("/v1/admin/tagging/behaviours", dependencies=[Admin])
+async def change_behaviours(request: Request, body: BehaviourList) -> dict:
+    """What can happen in front of the cameras. Photos that are tagged with one that is not in the list any more keep it."""
+    s = request.app.state.settings
+    _cosmos_ready(s)
+    try:
+        with _tagging(writing=True):
+            return await photo_tags.store_behaviours(request.app.state.http, s, media_store(request), body.behaviours, body.version, time.time())
+    except photo_tags.Changed:
+        raise HTTPException(409, "The list was changed in another window. Look at it, then try again.") from None
+
+
+@app.post("/v1/admin/tagging/people", dependencies=[Admin])
+async def number_of_a_person(request: Request) -> dict:
+    """For somebody who is tagged by name for the first time. Who that is stays in the browser."""
+    s = request.app.state.settings
+    _cosmos_ready(s)
+    with _tagging(writing=True):
+        return {"person": await photo_tags.next_person(request.app.state.http, s, time.time())}
+
+
+RENAMED_AT_ONCE = 40
+
+
+@app.post("/v1/admin/tagging/rename", dependencies=[Admin])
+async def rename_a_tag(request: Request, body: photo_tags.Rename) -> dict:
+    """In the photos of all cameras, some at a time: to be sent again as long as some are `left`."""
+    state, left, now = request.app.state, 0, []
+    _cosmos_ready(state.settings)
+    with _tagging(writing=True):
+        for name in await _device_names(request.app):
+            s = state.settings.for_device(name)
+            desk, key = _desk(request, s), photo_tags.key_of(body.what, body.old)
+            for doc in await photo_tags.docs(state.http, s):
+                if key not in photo_tags.keys_of(doc):
+                    continue
+                if len(now) < RENAMED_AT_ONCE:
+                    now.append(desk.change(doc, lambda tags: tags.renamed(body)))
+                else:
+                    left += 1
+        await _all_of(now)
+    return {"renamed": len(now), "left": left}
+
+
+@app.get("/v1/admin/tagging/found", dependencies=[Admin])
+async def found_in_photos(request: Request, s: OfDevice, during: During) -> dict:
+    """All that the detection program found in the photos of a period, for the page to put together what looks alike."""
+    _cosmos_ready(s)
+    media_store(request)
+    http, turn, now = request.app.state.http, asyncio.Semaphore(FILES_AT_ONCE), time.time()
+
+    async def look(photo: dict) -> dict:
+        async with turn:
+            return await alert_details.part(_described(request, s, photo["alert_id"]))
+    with _tagging():
+        taken_then, docs = await asyncio.gather(taken(http, s, [s.air_device_id], *during), photo_tags.docs(http, s, *during))
+        photos = [p for p in taken_then if p["kind"] in photo_tags.OF_ONE_CAMERA and ALERT_ID.match(p["alert_id"])][-MOST_PHOTOS:]
+        results = await asyncio.gather(*map(look, photos))
+    tagged = {d["alert_id"]: d for d in docs}
+    return {
+        "device_id": s.air_device_id, "pictures": len(photos), "processed": sum(r["data"] is not None for r in results), "unreadable": sum(bool(r["error"]) for r in results),
+        "photos": [{"alert_id": p["alert_id"], "ts": p["ts"], "rotate": r["data"]["rotate"], "thumb_url": signed_image_url(s, p["alert_id"], "thumb", now),
+                    "things": photo_tags.found_in(r["data"], tagged.get(p["alert_id"]))} for p, r in zip(photos, results) if r["data"] and r["data"]["detections"]]}
+
+
+@app.get("/v1/admin/tagging/export", dependencies=[Admin])
+async def export_tags(request: Request, s: OfDevice) -> dict:
+    _cosmos_ready(s)
+    http = request.app.state.http
+    with _tagging():
+        docs, listed = await asyncio.gather(photo_tags.docs(http, s), photo_tags.behaviours(http, s))
+    return photo_tags.export(docs, listed["behaviours"], time.time())
 
 
 @app.get("/v1/admin/sentinel/alerts/{alert_id}/image")

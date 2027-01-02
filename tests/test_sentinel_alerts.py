@@ -275,6 +275,8 @@ class FakeCosmos:
                  and (since <= d.get("ts", 0) < until or (ongoing and d.get("active") is True))]
         if "@id" in given:
             found = [d for d in self.docs.values() if given["@id"] in (d["id"], d.get("alert_id"))]
+        if "ARRAY_CONTAINS(@ids, c.alert_id)" in body["query"]:
+            found = [d for d in found if (d.get("alert_id") in given["@ids"]) != ("NOT ARRAY_CONTAINS" in body["query"])]
         if "COUNT(1)" in body["query"]:
             return httpx.Response(200, json={"Documents": [len(found)]})
         if "ORDER BY c.ts DESC" in body["query"]:

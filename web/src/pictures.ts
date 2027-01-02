@@ -173,7 +173,7 @@ async function load(session: Session, p: Picture, signal: AbortSignal): Promise<
   return undefined;
 }
 
-function save(file: Blob, name: string) {
+export function save(file: Blob, name: string) {
   const link = document.createElement("a");
   link.href = URL.createObjectURL(file);
   link.download = name;

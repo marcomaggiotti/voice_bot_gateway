@@ -816,3 +816,69 @@ button.link { justify-self: start; margin: 0; padding: 0; background: transparen
 .air-table h3, .air-table .alert-dates { margin: 0; }
 .air-table input[type="checkbox"], .air-table select { width: auto; }
 .air-table .time { white-space: nowrap; }
+
+/* ---- tagging the photos ---- */
+.tag-line { display: flex; align-items: baseline; gap: .35rem; margin-top: .25rem; font-size: .8rem; min-width: 0; }
+.tag-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gallery-search select.active { border-color: var(--accent); background: var(--selected); font-weight: 600; }
+.upside-down img { transform: rotate(180deg); }
+.many { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+@media (max-width: 599.9px) { .selection { gap: .4rem; padding: .5rem .6rem; } .selection button:not(.link), .selection select { padding: .45rem .6rem; font-size: .88rem; } }
+.selection select { width: auto; max-width: 12rem; }
+.tag-search { flex-wrap: wrap; align-items: center; gap: .5rem 1rem; }
+.tag-search label { display: inline-flex; align-items: center; gap: .4rem; }
+.tag-search input { width: auto; }
+.alert-dialog.tagging[open] { display: flex; flex-direction: column; height: calc(100dvh - 2rem); } /* the photo stays where it is when the form grows */
+.saved-line { flex: none; position: sticky; bottom: 0; z-index: 2; min-height: 2.2rem; margin: auto 0 0; padding: .4rem 1.1rem; text-align: right; font-size: .85rem; background: var(--surface-1); border-top: 1px solid var(--border); }
+.saved-line button { padding: .15rem .6rem; }
+kbd { margin-left: .25rem; padding: 0 .3rem; border: 1px solid var(--border); border-radius: 4px; color: var(--text-secondary); font: inherit; font-size: .72rem; font-weight: 400; }
+@media (hover: none), (max-width: 599.9px) { kbd, .keys { display: none; } } /* a phone has no keys */
+.pick-marks polygon, .pick-marks ~ .photo-label { cursor: pointer; }
+.pick-marks polygon { pointer-events: all; }
+.pick-marks polygon:hover { fill-opacity: .45; }
+.photo-frame polygon.unnamed { stroke-dasharray: 6 4; }
+.photo-frame polygon.chosen { stroke-width: 4; stroke-dasharray: none; }
+.photo-label.unnamed { opacity: .8; font-style: italic; }
+.photo-label.chosen { opacity: 1; outline: 2px solid #fff; z-index: 1; }
+.draw-area { position: absolute; inset: 0; z-index: 2; cursor: crosshair; touch-action: none; }
+.draw-area span { position: absolute; border: 2px solid #fff; background: rgb(255 255 255 / .18); box-shadow: 0 0 0 1px #000, inset 0 0 0 1px #000; }
+.things { display: grid; gap: .3rem; }
+.things + p { margin-top: .5rem; }
+.thing { display: block; width: 100%; padding: .4rem .6rem; text-align: left; background: transparent; color: var(--text-primary); border: 1px solid var(--border); }
+.thing:hover:not(:disabled) { border-color: var(--accent); }
+.things .chosen .thing { border-color: var(--accent); background: var(--selected); }
+.name-form { display: grid; gap: .6rem; margin: .5rem 0 .8rem; }
+.name-form p { margin: 0; }
+.name-form .row { align-items: center; flex-wrap: wrap; }
+.small-option { min-height: 2rem; padding: .15rem .7rem; font-size: .85rem; }
+.tag-form textarea { width: 100%; resize: vertical; }
+.look-alikes { display: grid; grid-template-columns: minmax(0, 1fr) minmax(15rem, 20rem); gap: 1rem 1.5rem; align-items: start; }
+.crops { display: flex; flex-wrap: wrap; gap: .5rem; }
+.crop { display: grid; gap: .1rem; max-width: 9rem; font-size: .72rem; color: inherit; }
+.crop button { padding: 0; border-radius: 6px; background: transparent; }
+.crop button:disabled { opacity: 1; }
+.crop img { display: block; height: 76px; max-width: 9rem; object-fit: cover; border-radius: 6px; }
+.crop > a, .crop > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.left-out img { opacity: .25; }
+.left-out button { background: repeating-linear-gradient(45deg, transparent 0 7px, var(--critical) 7px 9px); }
+.when th, .when td { padding: .3rem .35rem; }
+.when .hour { width: 1.9rem; min-width: 1.7rem; padding: .3rem 0; text-align: center; font-size: .75rem; font-variant-numeric: tabular-nums; color: var(--text-primary); }
+.when thead .hour { color: var(--text-secondary); }
+.when td.hour { border: 2px solid var(--surface-1); border-radius: 5px; }
+.when td.odd { outline: 2px solid var(--serious); outline-offset: -3px; font-weight: 700; }
+.when tbody th { text-align: left; font-weight: 400; color: var(--text-primary); min-width: 9rem; }
+.when .kind th { padding-top: .8rem; font-weight: 600; color: var(--text-secondary); }
+.when .examples { white-space: nowrap; }
+.when-legend { margin-top: .6rem; }
+.when-name { overflow-wrap: anywhere; }
+.rename { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+.rename input { width: 12rem; }
+.rename button { padding: .3rem .7rem; }
+.odd-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr)); gap: 1rem; }
+.odd-list p { margin: 0; }
+.happens { display: grid; gap: .2rem; margin: .5rem 0 .9rem; padding: 0; list-style: none; }
+.happens li { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem 1rem; padding: .3rem 0; border-bottom: 1px solid var(--border); }
+.happens .when-name { flex: 1 1 12rem; }
+.happens .switch { width: auto; min-height: 0; padding: .3rem .6rem; }
+.happens .switch .muted { min-width: 1.6rem; } /* "On" and "Off" */
+@media (max-width: 760px) { .look-alikes { grid-template-columns: minmax(0, 1fr); } }

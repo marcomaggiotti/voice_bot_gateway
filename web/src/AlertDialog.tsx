@@ -1,5 +1,5 @@
 // One alert: its photo with the objects that were found in it, and all that is known about that moment.
-import { ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ReactNode, useEffect, useRef, useState } from "react";
 import { Access, href } from "./App";
 import { AlertDetails, Detection, HomeAlert, Part, PhotoResult, gatewayUrl } from "./api";
 import { duration, usePoll } from "./hooks";
@@ -7,6 +7,7 @@ import CheckMovement from "./CheckMovement";
 import { SourceDetails } from "./NetSource";
 import { Facts } from "./Facts";
 import Icon from "./Icon";
+import LargeView, { COLOURS, Marks, Steps, Upright } from "./LargeView";
 import { nameOf, shortStamp } from "./pictures";
 import Sparkline from "./Sparkline";
 
@@ -28,35 +29,17 @@ export const KindTag = ({ alert: a }: { alert: Pick<HomeAlert, "title" | "level"
 
 export type Clip = { url: string; download: string };
 
-/** Without `onNewer` or `onOlder` there is none in that direction. `photo`: what the gallery knows about it. */
-export default function AlertDialog({ session, onAuthError, alert, position, onNewer, onOlder, onClose, photo }: Access & {
-  alert: HomeAlert; position?: string; onNewer?: () => void; onOlder?: () => void; onClose: () => void;
-  photo?: { clip: Clip | null; note: string; playing: boolean; actions: ReactNode };
+/** `photo`: what the gallery knows about it. */
+export default function AlertDialog({ session, onAuthError, alert, photo, ...steps }: Access & Steps & {
+  alert: HomeAlert; photo?: { clip: Clip | null; note: string; playing: boolean; actions: ReactNode };
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  useLayoutEffect(() => { dialog.current?.showModal(); }, []); // before a clip in it takes the focus
-  useLayoutEffect(() => { // at once, so that no key is lost right after a picture appears
-    const key = (e: KeyboardEvent) => { // not on the dialog: a button that gets disabled loses the focus
-      if (e.target instanceof HTMLVideoElement || (e.target instanceof Element && e.target.closest(".spark"))) return; // there the arrows have another use
-      if (e.key === "ArrowLeft") onNewer?.();
-      if (e.key === "ArrowRight") onOlder?.();
-    };
-    window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
-  }, [onNewer, onOlder]);
   const query = new URLSearchParams({ device: alert.device, alert_id: alert.alert_id });
   const { data, error, stale } = usePoll<AlertDetails>(session, `/v1/admin/alerts/details?${query}`, alert.active ? 60_000 : 0, onAuthError);
   const details = stale ? null : data;
 
   return (
-    <dialog ref={dialog} className={alert.image_url ? "alert-dialog" : "alert-dialog no-photo"} aria-label={`${nameOf(alert)}, ${alert.title}`} onClose={onClose}
-            onMouseDown={(e) => { if (e.target === dialog.current) dialog.current.close(); }}>
-      <header>
-        <h2><span className="alert-name">{nameOf(alert)}</span> <KindTag alert={alert} /> <AlertBadge alert={alert} />{position && <span className="muted small"> {position}</span>}</h2>
-        <button className="ghost" disabled={!onNewer} onClick={onNewer} aria-label="Newer">←</button>
-        <button className="ghost" disabled={!onOlder} onClick={onOlder} aria-label="Older">→</button>
-        <button onClick={() => dialog.current?.close()}>Close</button>
-      </header>
+    <LargeView {...steps} className={alert.image_url ? "" : "no-photo"} label={`${nameOf(alert)}, ${alert.title}`}
+               title={<><span className="alert-name">{nameOf(alert)}</span> <KindTag alert={alert} /> <AlertBadge alert={alert} /></>}>
       <div className="alert-body">
         {alert.image_url && <PhotoOf key={alert.id} src={gatewayUrl(session, alert.image_url)} details={details} waiting={!details && !error} {...photo} />}
         <div className="alert-about" aria-busy={!details && !error}>
@@ -74,15 +57,14 @@ export default function AlertDialog({ session, onAuthError, alert, position, onN
           )}
         </div>
       </div>
-    </dialog>
+    </LargeView>
   );
 }
 
 // ------------------------------------------------------------------------------ the photo
 
-const COLOURS: Record<Detection["category"], string> = { person: "#c62828", pet: "#1b7a3a", other: "#1f63b0" }; // white text is readable on each
-const percent = (part: number) => `${part * 100}%`;
 const sure = (d: { confidence: number }) => `${Math.round(d.confidence * 100)}%`;
+const markOf = (d: Detection, i: number) => ({ key: String(i), kind: d.category, box: d.box, outline: d.outline, label: `${d.label} ${sure(d)}` });
 
 function PhotoOf({ src, details, waiting, clip, note, playing: from, actions }: {
   src: string; details: AlertDetails | null; waiting: boolean; clip?: Clip | null; note?: string; playing?: boolean; actions?: ReactNode;
@@ -98,9 +80,10 @@ function PhotoOf({ src, details, waiting, clip, note, playing: from, actions }: 
       {playing && !clipFailed
         ? <video ref={video} src={playing} controls autoPlay playsInline onError={() => setClipFailed(true)} aria-label="Clip of the movement" />
         : (
-          <Turned src={src} result={result ?? null} marked={marked} waiting={waiting}>
+          <Upright src={src} rotate={result?.rotate ?? 0} alt={result?.description || "Photo of the alert"} waiting={waiting}
+                   over={marked && result && <Marks marks={result.detections.map(markOf)} />}>
             {clip && !clipFailed && <button className="play" onClick={() => setPlaying(clip.url)} aria-label="Play the clip"><Icon name="play" /></button>}
-          </Turned>
+          </Upright>
         )}
       <div className="row pager-start">
         {!!result?.detections.length && !playing && (
@@ -114,42 +97,6 @@ function PhotoOf({ src, details, waiting, clip, note, playing: from, actions }: 
         <a className="small" href={src} target="_blank" rel="noopener">Open the photo alone</a>
       </div>
     </div>
-  );
-}
-
-/** Upright, as the detection program saw it: the outlines only fit then. */
-function Turned({ src, result, marked, waiting, children }: { src: string; result: PhotoResult | null; marked: boolean; waiting: boolean; children: ReactNode }) {
-  const [size, setSize] = useState<{ w: number; h: number } | null>(null);
-  const [failed, setFailed] = useState(false);
-  if (failed) return <span className="nophoto">Photo not uploaded yet</span>;
-  const { w, h } = size ?? { w: 4, h: 3 }, rotate = result?.rotate ?? 0, sideways = rotate % 180 !== 0;
-  const ratio = sideways ? h / w : w / h;
-  return (
-    <div className={waiting || !size ? "photo-frame waiting" : "photo-frame"} style={{ aspectRatio: ratio, width: `min(100%, ${72 * ratio}vh)` }}>
-      <img src={src} alt={result?.description || "Photo of the alert"} onError={() => setFailed(true)}
-           onLoad={(e) => setSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
-           style={{ width: sideways ? percent(w / h) : "100%", height: sideways ? percent(h / w) : "100%", transform: `translate(-50%, -50%) rotate(${rotate}deg)` }} />
-      {marked && size && result && <Objects found={result.detections} />}
-      {children}
-    </div>
-  );
-}
-
-function Objects({ found }: { found: Detection[] }) {
-  return (
-    <>
-      <svg viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true">
-        {found.map(({ category, box: [l, t, r, b], outline }, i) => (
-          <polygon key={i} points={(outline.length ? outline : [[l, t], [r, t], [r, b], [l, b]]).map((p) => p.join()).join(" ")}
-                   stroke={COLOURS[category]} fill={COLOURS[category]} fillOpacity={outline.length ? .3 : 0} />
-        ))}
-      </svg>
-      {found.map((d, i) => { // to the left of the box's right side when there is little room on its right
-        const [l, t, r] = d.box, late = l > .7;
-        return <span key={i} className={late ? "photo-label left" : "photo-label"} aria-hidden="true"
-                     style={{ left: percent(late ? r : l), top: percent(Math.min(t, .95)), background: COLOURS[d.category] }}>{d.label} {sure(d)}</span>;
-      })}
-    </>
   );
 }
 

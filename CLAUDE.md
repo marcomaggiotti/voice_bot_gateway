@@ -56,6 +56,14 @@ What the code does not say. Setup and endpoints are in README.md.
   `StoredResult` in its `detect_local/web.py`, ours `PhotoResult` in `app/tools/alert_details.py`. The gateway never writes that file, and
   the agents do not get it: it says what goes on in the home. Only the Summary page sends the descriptions to OpenAI, without the photos,
   when the user presses its button (`app/photo_summary.py`). They are not logged, also not on the Activity page.
+- **The tags of the Tagging page are for a model of another project** (the user's wish, 2 January 2027). Nothing here is trained with them, and
+  `secure` changes no alert unless the user asks for that. That project reads the stored files (README, "Tags for a model"): add fields, do not rename any.
+  In the code, `PictureTag` and `?tag=` are why a photo was taken; what the user says about it is `photo_tags.py`, `tagging.ts` and `?tagged=`.
+- **Who a person is never leaves the browser** (the user's wish: names not in Azure). Stored and sent is only `person-N`, which `photo_tags.py` enforces;
+  `web/src/people.ts` has the names. Names of pets and things are stored, but not logged, in no address (a filter is a `key`), and not given to an agent.
+- **No new folder at the top of the media storage:** the detection program takes each one for a camera. So `behaviours.json` is in none.
+- The Tagging page uses the gallery of the Camera page, with something of its own in some places (`Extra` in `Gallery.tsx`). Only its own links
+  open there; a photo anywhere else still opens with `inGallery`.
 - There can be several Pis with the same sensor. Every dashboard page about a sensor therefore gets the
   device picker (README, "Adding a page for a new sensor"), and nothing in the dashboard may depend on
   `AIR_DEVICE_ID`: it is only the default for calls that name no device.

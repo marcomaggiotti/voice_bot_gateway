@@ -136,14 +136,41 @@ export type HomeAlert = {
 };
 /** A part of the details that can be missing without the others; `error` says why. Both null: there is nothing. */
 export type Part<T> = { data: T | null; error: string | null };
-export type Detection = {
-  label: string; category: "person" | "pet" | "other"; confidence: number; box: [number, number, number, number]; outline: [number, number][];
-};
+/** Left, top, right, bottom, each a part (0 to 1) of the photo. */
+export type Box = [number, number, number, number];
+export type Point = [number, number];
+export type Turn = 0 | 90 | 180 | 270;
+export type Detection = { label: string; category: "person" | "pet" | "other"; confidence: number; box: Box; outline: Point[] };
 /** What the detection program on the user's PC stored next to a photo. Boxes are parts of the photo turned clockwise by `rotate`. */
 export type PhotoResult = {
   description: string; finding: string; reason: string; action: string; detections: Detection[]; processed: string | null;
-  wish: { objects: string[]; instructions: string; closely: boolean }; detector: string; vision: string; rotate: 0 | 90 | 180 | 270;
+  wish: { objects: string[]; instructions: string; closely: boolean }; detector: string; vision: string; rotate: Turn;
 };
+/** What the user says about a photo on the Tagging page (app/tools/photo_tags.py). A person is "person", "person-1"...: see people.ts. */
+export type ThingKind = Detection["category"];
+export type Thing = { name: string; kind: ThingKind; box: Box; outline: Point[]; drawn: boolean };
+export type Tags = { things: Thing[]; behaviours: string[]; secure: boolean | null; note: string; rotate: Turn };
+/** The same without the places, as the gallery shows it. */
+export type TagsShown = Omit<Tags, "things" | "rotate"> & { things: Pick<Thing, "name" | "kind">[] };
+/** What is added to the tags of a photo, without having seen them. `only_unsaid`: `secure` only where nothing is said yet. */
+export type MoreTags = { things?: Omit<Thing, "outline" | "drawn">[]; rotate?: Turn; behaviours?: string[]; secure?: boolean; only_unsaid?: boolean };
+/** Something that can happen in front of the cameras, and whether it is normal there. */
+export type Behaviour = { name: string; secure: boolean };
+export type NamedKind = ThingKind | "behaviour";
+/** How often something is tagged, and at which hours of the day. `key` stands for it in an address. */
+export type TaggedName = {
+  what: NamedKind; name: string; key: string; examples: number; photos: number; hours: number[];
+  rare: { hour: number; photos: { alert_id: string; ts: number; thumb_url: string }[] }[];
+};
+export type AllTags = {
+  device_id: string; now: number; behaviours: Behaviour[]; version: number; tagged: number; secure: number; insecure: number; names: TaggedName[]; rotate: Turn | null;
+};
+/** One photo on that page: what the detection program found in it (null: not processed yet), and what the user said. */
+export type PhotoToTag = { alert_id: string; found: Part<PhotoResult>; tags: Tags };
+/** What the detection program found in the photos of a period. `name`: how the user calls it, if they said so. */
+export type FoundThing = { label: string; category: ThingKind; confidence: number; box: Box; name: string | null; kind: ThingKind | null };
+export type FoundPhoto = { alert_id: string; ts: number; rotate: Turn; thumb_url: string; things: FoundThing[] };
+export type FoundThings = { pictures: number; processed: number; unreadable: number; photos: FoundPhoto[] };
 type Dust = { ts: number; pm25: number | null; pm10: number | null };
 export type AlertDetails = {
   alert: HomeAlert; metric: "pm25" | "pm10" | null; threshold: number | null; peak: number | null; peak_ts: number | null; score: number | null;
@@ -186,9 +213,11 @@ export type AlertPage = {
   alerts: HomeAlert[]; total: number; active: number; counts: Record<AlertKind, number>; report: AlertReport | null; agent: boolean;
 };
 /** A picture that the camera took. Its tag says why: a movement, tasks of the cameras that came true together, an air alarm that began, or trouble with the air sensor. */
-export type Picture = ((MotionAlert & { tag: "movement" }) | (CombinedAlert & { tag: "combined" }) | (PmAlarm & { tag: "air" }) | (SensorAlert & { tag: "sensor" })) & { code?: string };
+/** `tags`: only on the Tagging page; null: nothing said about it. */
+export type Picture = ((MotionAlert & { tag: "movement" }) | (CombinedAlert & { tag: "combined" }) | (PmAlarm & { tag: "air" }) | (SensorAlert & { tag: "sensor" }))
+  & { code?: string; tags?: TagsShown | null };
 export type PictureTag = Picture["tag"];
-export type PicturePage = { pictures: Picture[]; counts: Record<PictureTag, number> };
+export type PicturePage = { pictures: Picture[]; counts: Partial<Record<PictureTag, number>> };
 export type Sensitivity = "low" | "medium" | "high";
 export type CameraMode = "auto" | "day" | "night";
 export type PiSettings = {

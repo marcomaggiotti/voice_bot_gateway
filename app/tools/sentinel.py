@@ -24,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import math
 import time
+from typing import NamedTuple
 
 import httpx
 
@@ -47,6 +48,13 @@ PICTURES = {
     "sensor": "c.type = 'sensor_alert' AND c.image = true",
 }
 OPTIONS = ("features", "features_at")  # sent like a setting (app/tools/devices.py), but not one of the camera's
+
+
+class Only(NamedTuple):
+    """Only these pictures, by their alert ids, or all without them."""
+
+    ids: list[str]
+    these: bool
 
 
 def heard(status: dict) -> float:
@@ -82,24 +90,25 @@ async def overview(http: httpx.AsyncClient, settings, now: float | None = None) 
 
 
 async def _page(http: httpx.AsyncClient, settings, which: str, since: int, until: int, limit: int,
-                offset: int) -> list[dict]:
+                offset: int, only: Only | None = None) -> list[dict]:
     """Documents of [since, until), newest first."""
-    rows = await _docs(http, settings, f"SELECT * {_during(which)} ORDER BY c.ts DESC OFFSET @offset LIMIT @limit", [
-        *_period(since, until), {"name": "@offset", "value": offset}, {"name": "@limit", "value": limit}])
+    rows = await _docs(http, settings, f"SELECT * {_during(which, only)} ORDER BY c.ts DESC OFFSET @offset LIMIT @limit", [
+        *_period(since, until, only), {"name": "@offset", "value": offset}, {"name": "@limit", "value": limit}])
     return [_clean(r) for r in rows]
 
 
-async def _count(http: httpx.AsyncClient, settings, which: str, since: int, until: int) -> int:
-    parts = await _docs(http, settings, f"SELECT VALUE COUNT(1) {_during(which)}", _period(since, until))
+async def _count(http: httpx.AsyncClient, settings, which: str, since: int, until: int, only: Only | None = None) -> int:
+    parts = await _docs(http, settings, f"SELECT VALUE COUNT(1) {_during(which, only)}", _period(since, until, only))
     return sum(parts)  # a count can come in several parts
 
 
-def _during(which: str) -> str:
-    return f"FROM c WHERE ({which}) AND c.ts >= @since AND c.ts < @until"
+def _during(which: str, only: Only | None = None) -> str:
+    among = "" if only is None else f" AND {'' if only.these else 'NOT '}ARRAY_CONTAINS(@ids, c.alert_id)"
+    return f"FROM c WHERE ({which}) AND c.ts >= @since AND c.ts < @until{among}"
 
 
-def _period(since: int, until: int) -> list[dict]:
-    return [{"name": "@since", "value": since}, {"name": "@until", "value": until}]
+def _period(since: int, until: int, only: Only | None = None) -> list[dict]:
+    return [{"name": "@since", "value": since}, {"name": "@until", "value": until}, *([{"name": "@ids", "value": only.ids}] if only else [])]
 
 
 async def motion_alerts(http: httpx.AsyncClient, settings, since: int, until: int, limit: int,
@@ -111,30 +120,29 @@ async def motion_alerts(http: httpx.AsyncClient, settings, since: int, until: in
     return [{**row, "code": code_of(row)} for row in rows], total
 
 
-async def pictures(http: httpx.AsyncClient, settings, since: int, until: int, tag: str | None, limit: int,
-                   offset: int = 0) -> tuple[list[dict], dict[str, int]]:
+async def pictures(http: httpx.AsyncClient, settings, since: int, until: int, tags: tuple[str, ...], limit: int,
+                   offset: int = 0, only: Only | None = None) -> tuple[list[dict], dict[str, int]]:
     """One page of the camera's pictures in [since, until), newest first, each with its `tag`: why the
-    camera took it, and `code`: the type of alert (app/tools/alerts.py). All of them, or those with one tag. And how many there are with each."""
-    which = _with_tag(tag)
+    camera took it, and `code`: the type of alert (app/tools/alerts.py). Those with one of `tags`. And how many there are with each tag."""
     rows, *counts = await asyncio.gather(
-        _page(http, settings, which, since, until, limit, offset),
-        *(_count(http, settings, p, since, until) for p in PICTURES.values()))
-    tags = {"motion_alert": "movement", "combination_alert": "combined", "pm_alarm": "air", "pm_peak": "air", "sensor_alert": "sensor"}
-    return [{**row, "tag": tags[row["type"]], "code": code_of(row)} for row in rows], dict(zip(PICTURES, counts))
+        _page(http, settings, _with_tag(tags), since, until, limit, offset, only),
+        *(_count(http, settings, p, since, until, only) for p in PICTURES.values()))
+    of = {"motion_alert": "movement", "combination_alert": "combined", "pm_alarm": "air", "pm_peak": "air", "sensor_alert": "sensor"}
+    return [{**row, "tag": of[row["type"]], "code": code_of(row)} for row in rows], dict(zip(PICTURES, counts))
 
 
-def _with_tag(tag: str | None) -> str:
-    return PICTURES[tag] if tag else " OR ".join(f"({p})" for p in PICTURES.values())
+def _with_tag(tags: tuple[str, ...]) -> str:
+    return " OR ".join(f"({PICTURES[t]})" for t in tags)
 
 
-async def place(http: httpx.AsyncClient, settings, doc: dict, since: int, until: int, tag: str | None) -> int | None:
+async def place(http: httpx.AsyncClient, settings, doc: dict, since: int, until: int, tags: tuple[str, ...], only: Only | None = None) -> int | None:
     """How many pictures come before this one in the list of `pictures`; None: it is not in it."""
     ts, alert_id = doc["ts"], doc.get("alert_id")
     if not since <= ts < until:
         return None
     after = math.nextafter(ts, math.inf)  # two alarms can begin with the same reading
-    newer, same = await asyncio.gather(_count(http, settings, _with_tag(tag), after, until),
-                                       _page(http, settings, _with_tag(tag), ts, after, 100, 0))
+    newer, same = await asyncio.gather(_count(http, settings, _with_tag(tags), after, until, only),
+                                       _page(http, settings, _with_tag(tags), ts, after, 100, 0, only))
     return next((newer + i for i, d in enumerate(same) if d.get("alert_id") == alert_id), None)
 
 

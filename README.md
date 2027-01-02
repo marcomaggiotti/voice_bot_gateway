@@ -83,6 +83,22 @@ pages open with it too if that device has their sensor. **All cameras** shows th
     keeps them, so every browser shows the same ones. They also work before any photo was checked, with all movements.
   - Below are the statistics: mean per day with its 95% interval, standard deviation, median, and a Rayleigh test of whether the times gather
     around one time of the day. **Print or save as PDF** makes a report of it, and **Data (CSV)** has every movement, for a spreadsheet.
+- **Tagging:** the gallery of a camera once more, to say what is in its photos: examples for a model that knows what is normal there.
+  Another program of yours learns from them ([Tags for a model](#tags-for-a-model)). Here they are only collected: no alert depends on them.
+  - **Photos:** a click opens a photo, turned upright. What your detection program found is outlined: click it, in the photo or in the
+    list, and type a name. **Draw a box** around what it missed, also in a photo that it did not process. Then choose what happens, from a list of your
+    own ("walking past", "cat eating"), whether that is **Secure** or **Not secure**, and write a note. Each change is saved at once.
+    Keys: ← → for the other photos, S and N, 1 to 9 for the list, B draws a box, T turns the photo.
+  - **Many at once:** select photos, then **Secure**, **Not secure**, or what happens in them. One that you marked the other way before
+    stays as it is until you ask for it. The filters are: not tagged yet, tagged, secure, not secure, or with one name. What you tag
+    stays in the list until you choose the filter again.
+  - **Look-alikes:** puts together what the detection program found in the photos of a period, to name a whole group; click what does not belong
+    there. It compares colours, shape and place in the small photos, in your browser, and knows nobody: two cats of the same colour can be in one
+    group, and the same cat by day and at night is in two. It takes the newest 1500 photos at most.
+  - **What is tagged:** how many examples each name has, and at which hours it was there; what was unusual for the time of day (something that is
+    in 20 photos or more, but in at most 5% of them around that hour); other names; your list of what can happen; and all tags as a file.
+  - **Who somebody is stays in your browser.** The gateway and the storage only get `person-1`, `person-2`. Another browser shows "Person 1" and asks
+    who it is. Write no names into the notes and into your list, as these are stored, and tell the people whom you tag.
 - **Alerts:** everything that raised an alert at home, from all devices in one list: movements with their
   photo, air alarms, trouble with an air sensor, devices that were offline or partly not working, and
   what the network monitor found (medium and above), of the last 24 hours, 7 or 30 days, or from one date to another, and at a time of the day, such as 22:00 to 06:00 on each night; 8 on a page. Below it: the PM2.5 / PM10 alarm limits and the list of alarms and
@@ -189,6 +205,43 @@ A click on an alert opens its photo in the gallery (one without a photo opens on
   if it has that sensor.
 - **Weather outside:** temperature, humidity, rain, wind, air pressure and fine dust in that hour, for the home location of the
   Settings page. From the models of Open-Meteo, up to 91 days back.
+
+## Tags for a model
+
+What you say about a photo on the **Tagging** page is stored next to it in the media storage, for the program that trains or compares with it. That
+program is another project: this one trains nothing and reads no model. `<device>/alerts/<alert id>.tags.json`, beside the `.jpg` of the same name:
+
+```json
+{
+  "format": 1,
+  "photo": "garden_pi/alerts/motion-20261229-123300.jpg", "camera": "garden_pi",
+  "taken": "2026-12-29T12:33:00+00:00", "trigger": "movement", "mode": "day", "tagged": "2027-01-02T14:47:37+00:00",
+  "things": [
+    {"name": "Minou", "kind": "pet", "box": [0.41, 0.62, 0.58, 0.83], "outline": [[0.41, 0.7], [0.44, 0.62], [0.58, 0.83]], "drawn": false},
+    {"name": "person-1", "kind": "person", "box": [0.6, 0.1, 0.8, 0.98], "outline": [], "drawn": true}
+  ],
+  "behaviours": ["cat eating"], "secure": true, "note": "", "rotate": 180
+}
+```
+
+| Field | What it is |
+| --- | --- |
+| `things` | who and what is in the photo. `kind` is `person`, `pet` or `other`. A person is `person-1`, `person-2`…, or `person` if nobody said who |
+| `box`, `outline` | left, top, right, bottom, and the points around it, as parts (0 to 1) of the photo **after** it was turned clockwise by `rotate` degrees (0, 90, 180 or 270). Without an outline that list is empty |
+| `drawn` | the box was drawn by hand, as the detection program had not found it |
+| `behaviours` | what happens, in the words of your list |
+| `secure` | `true`: normal in front of this camera; `false`: not normal; `null`: you did not say it |
+| `trigger` | why the photo was taken: `movement`, `air` (an air alarm or peak) or `sensor` (a problem of the air sensor) |
+| `mode` | `day` or `night` (without colours), `null` if unknown |
+
+- A photo without this file is not tagged, which says nothing about it. In a tagged one, something without a name can still be there.
+- Each change writes the file again. It is deleted when nothing is said about the photo any more.
+- `behaviours.json`, at the top of the container and not in a folder, is your list for all cameras: `{"format": 1, "changed", "behaviours": [{"name", "secure"}]}`.
+  `secure` is what a photo with it is unless you said something else. A photo can have one that is not in the list any more.
+- **Save all tags as a file** on the page gives those of one camera at once: `{"format": 1, "exported", "behaviours", "photos": [...], "people": {"person-1": "Anna"}}`.
+  The photos are as above, but without the outlines. Who the people are is only in that file, as far as this browser knows it.
+
+The gateway keeps a copy in Cosmos DB, to find and count the tags (`app/tools/photo_tags.py`). It does not expire, unlike the alerts themselves.
 
 ## Sentinel alerts: photos, clips and live view
 
@@ -511,10 +564,18 @@ The `/v1/admin/*` endpoints used by the dashboard accept only `ADMIN_API_KEY`.
 | POST | `/v1/admin/agents/<key>/ask` | `{"text": "..."}` | its `answer` and the `talk` (admin key) |
 | POST | `/v1/admin/photos/summary` | `{"start": 1798000000, "end": 1798086400, "tz": "Europe/Zurich", "device": null}` | all descriptions of the photos of a period (`photos`), and the `summary` that the AI wrote of them, or null without any. `device`: only that camera (admin key) |
 | GET | `/v1/admin/cat?start=&end=&tz=&device=` | none | the movement photos with a cat in a period of at most 90 days: `total`, `days`, `hours`, `rush_hours`, `seen` (the photos) and how many photos were `checked` (admin key) |
+| GET | `/v1/admin/tagging?tz=` | none | what is tagged in the photos of a camera: `names` with their examples and hours, your list (`behaviours`, and its `version`), how many are `secure` (admin key) |
+| GET, PUT | `/v1/admin/tagging/photos/<alert id>` | `{"things": [], "behaviours": [], "secure": true, "note": "", "rotate": 180}` | the [tags](#tags-for-a-model) of a photo; GET also gives what the detection program found in it (admin key) |
+| POST | `/v1/admin/tagging/photos` | `{"photos": {"<alert id>": {"secure": true, "only_unsaid": true}}}` | adds to the tags of up to 50 photos. `kept`: so many were marked the other way and stay so, with `only_unsaid` (admin key) |
+| PUT | `/v1/admin/tagging/behaviours` | `{"behaviours": [{"name", "secure"}], "version": 3}` | your list of what can happen. Refused with an older `version` (admin key) |
+| POST | `/v1/admin/tagging/people` | none | the next free `person-1`, `person-2`… (admin key) |
+| POST | `/v1/admin/tagging/rename` | `{"what": "pet", "old": "cat", "new": "Minou"}` | in the photos of all cameras, some at a time: send it again while some are `left` (admin key) |
+| GET | `/v1/admin/tagging/found?hours=168` | none | all that the detection program found in the photos of a period (admin key) |
+| GET | `/v1/admin/tagging/export` | none | all tags of a camera, without the outlines (admin key) |
 | GET, PUT | `/v1/admin/charts/cat` | `{"charts": [...], "version": 3}` | the charts on the Cat page; null: those it starts with. A PUT with an older `version` is refused (admin key) |
 | GET | `/v1/admin/sentinel/pictures/<alert id>/place` | none | where a picture is in the gallery, with the same `?tag=` and period: `{"ts", "newer"}`, null if it is not in it (admin key) |
 | GET | `/v1/admin/sentinel/descriptions?ids=<alert id>&ids=…` | none | what the detection program wrote about up to 60 photos: `{"text", "error"}`, or null for one without a description (admin key) |
-| GET | `/v1/admin/sentinel/pictures?hours=168` | none | all pictures of the camera, newest first, each with its `tag`: `movement`, `air` or `sensor` (`&tag=` for one of them), and the `counts` of each. A movement whose clip is in the media storage has a signed `clip_url` and `clip_download_url`. The rest as the next one (admin key) |
+| GET | `/v1/admin/sentinel/pictures?hours=168` | none | all pictures of the camera, newest first, each with its `tag`: `movement`, `air` or `sensor` (`&tag=` for one of them), and the `counts` of each. `&tagged=` is `none`, `any`, `secure`, `insecure`, or the `key` of a name of `/v1/admin/tagging`. A movement whose clip is in the media storage has a signed `clip_url` and `clip_download_url`. The rest as the next one (admin key) |
 | GET | `/v1/admin/sentinel/alerts?hours=168` | none | movement alerts, newest first, with signed `thumb_url` / `image_url`, and their `total`. `start`/`end` (unix time) instead of `hours`; `limit` and `offset` for pages (admin key) |
 | GET | `/v1/admin/sentinel/checks` | none | the last movement, who moved, and the movements of the last 24 hours to check (admin key) |
 | GET, PUT | `/v1/admin/sentinel/alerts/<id>/check` | `{"verdict": "intrusion"}`, `"fine"` or `null` | what you say about a movement (admin key) |

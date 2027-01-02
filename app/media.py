@@ -70,6 +70,16 @@ class MediaStore(Protocol):
         The same arguments give the same link."""
 
 
+PHOTO_FILES = {"full": ".jpg", "thumb": ".thumb.jpg",
+               "result": ".result.json",  # what the user's detection program found in it: app/tools/alert_details.py
+               "tags": ".tags.json"}  # what the user says about it: app/tools/photo_tags.py
+
+
+def photo_key(folder: str, alert_id: str, variant: str) -> str:
+    """Where the photo of an alert is, or what is stored next to it. The folder is the camera's."""
+    return f"{folder}/alerts/{alert_id}{PHOTO_FILES[variant]}"
+
+
 def check_key(key: str) -> str:
     """Keys are built by the gateway; still, never let one leave its folder."""
     if not key or key.startswith("/") or "\\" in key or any(p in ("", ".", "..") for p in key.split("/")):
